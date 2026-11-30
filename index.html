@@ -5341,12 +5341,170 @@ function cableTable(jid){
       try{await saveVersion(jj,"Before new pull order");await db.collection("jobs").doc(jj.id).update({cables:ord,pullSort:ctabSort.slice(),updatedAt:Date.now()});ctabSort=[];saveCtabSort();toast("Pull order saved");}catch(err){writeErr(err);}}},"✓ Use this as the pull order"):null;
     const th=col=>h("th",{style:"text-align:left;white-space:nowrap;cursor:pointer;position:sticky;top:0;background:var(--panel);z-index:1",title:"Sort by "+col.l+" (use “+ then by” to add a second sort)",onclick:()=>{const cur=ctabSort[0];ctabSort=cur&&cur.k===col.k?[{k:col.k,d:-cur.d}].concat(ctabSort.slice(1)):[{k:col.k,d:1}].concat(ctabSort.filter(x=>x.k!==col.k));saveCtabSort();draw();}},
       col.l+(()=>{const i=ctabSort.findIndex(x=>x.k===col.k);return i<0?"":(ctabSort[i].d>0?" ▲":" ▼")+(ctabSort.length>1?String(i+1):"");})());
-    body.append(sortBar,fl,h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("span",{class:"status",style:"flex:1"},(list.length===cs.length?cs.length+" cables":list.length+" of "+cs.length+" cables")+(ctabSort.length?"":" · in pull order")),orderBtn),
+    body.append(sortBar,fl,h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("span",{class:"status",style:"flex:1"},(list.length===cs.length?cs.length+" cables":list.length+" of "+cs.length+" cables")+(ctabSort.length?"":" · in pull order")),MGR()?h("button",{type:"button",class:"btn ghost small",title:"Add info from another document to these cables",onclick:()=>{closeSheet();setTimeout(()=>cableInfoImport(jid),60);}},"＋ Add info from a document"):null,orderBtn),
       h("div",{style:"overflow:auto;max-height:65vh;border:1px solid var(--line);border-radius:8px"},h("table",{class:"mtable",style:"font-size:.85rem"},
         h("thead",{},h("tr",{},h("th",{style:"text-align:left;position:sticky;top:0;background:var(--panel);z-index:1",title:"Pull order"},"#"),cols.map(th))),
         h("tbody",{},list.map(c=>h("tr",{style:"cursor:pointer",title:"Open "+c.name,onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,c.name),60);}},
           h("td",{style:"text-align:left;padding:6px 8px;color:var(--muted)"},String(pos.get(c.id)+1)),cols.map(col=>h("td",{style:"text-align:left;white-space:nowrap;padding:6px 8px"+(col.k==="_done"&&col.get(c)==="✓ Done"?";color:var(--ok)":"")},col.get(c)||"–"))))))));}
   openView("Cable table",[h("div",{class:"full stack"},qIn,body)]);liveSheet=draw;draw();sheetBack=()=>cableTracker(jid);}
+/* ===== ADD INFO TO CABLES (Nov 30) =====
+   Read another document (Excel/CSV/paste, PDF, or a photo), find the column that names the cables (auto: the one that matches
+   the most cables one-to-one, exact → same letters+numbers in any order → contains), group each record's extra lines
+   (two-line cells, vertically centered cells) around its key line, then add every other column to c.extra. All on the device. */
+const ciN1=s=>String(s||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
+function ciToks(s){const t=String(s||"").toUpperCase().split(/[^A-Z0-9]+/).flatMap(w=>w.match(/[A-Z]+|\d+/g)||[]);
+  return {d:t.filter(x=>/^\d/.test(x)).map(x=>String(+x)),l:t.filter(x=>!/^\d/.test(x))};}
+const ciLEq=(a,b)=>a===b||(Math.min(a.length,b.length)>=3&&(a.endsWith(b)||b.endsWith(a)));
+function ciLetSame(a,b){if(!a.length||!b.length)return a.length===b.length;const used=new Set();let n=0;a.forEach(x=>{const i=b.findIndex((y,ix)=>!used.has(ix)&&ciLEq(x,y));if(i>=0){used.add(i);n++;}});return n===a.length&&n===b.length;}
+function ciLetIn(a,b){const used=new Set();return a.every(x=>{const i=b.findIndex((y,ix)=>!used.has(ix)&&ciLEq(x,y));if(i<0)return false;used.add(i);return true;});}
+const ciDigIn=(a,b)=>{const m={};b.forEach(x=>m[x]=(m[x]||0)+1);return a.every(x=>m[x]-->0);};
+/* index the job's cables by every field that is (nearly) one per cable */
+function ciIndex(j){const cs=cablesOf(j),fields=[["name","Cable ID"],["label","Label"],["from","From"],["to","To"],["tag","Tag"]];
+  cs.forEach(c=>Object.keys(c.extra||{}).forEach(k=>{if(!fields.some(f=>f[0]==="x:"+k))fields.push(["x:"+k,k]);}));
+  const get=(c,k)=>k.startsWith("x:")?String((c.extra||{})[k.slice(2)]||""):String(c[k]||"");
+  const ent=[];fields.forEach(([k,l])=>{const vals=cs.map(c=>get(c,k).trim()).filter(Boolean);if(!vals.length)return;
+    if(new Set(vals.map(ciN1)).size<Math.max(2,vals.length*0.8)&&cs.length>1)return;
+    cs.forEach(c=>{const v=get(c,k).trim();if(v)v.split(/\n/).forEach(p=>{if(ciN1(p).length>=2){const t=ciToks(p);ent.push({c,k,l,n:ciN1(p),t,ds:t.d.slice().sort().join(",")});}});});});
+  const byN=new Map(),byD=new Map();ent.forEach(e=>{if(!byN.has(e.n))byN.set(e.n,[]);byN.get(e.n).push(e);if(e.t.d.length){if(!byD.has(e.ds))byD.set(e.ds,[]);byD.get(e.ds).push(e);}});
+  return {ent,byN,byD};}
+function ciMatch(ix,v,onlyK){const n=ciN1(v);if(n.length<2)return null;
+  const one=list=>{list=list.filter(e=>!onlyK||e.k===onlyK);const ids=[...new Set(list.map(e=>e.c.id))];return ids.length===1?list[0]:ids.length>1?"many":null;};
+  let r=one(ix.byN.get(n)||[]);if(r)return r;
+  const t=ciToks(v);if(!t.d.length)return null;
+  r=one((ix.byD.get(t.d.slice().sort().join(","))||[]).filter(e=>e.t.l.length&&ciLetSame(e.t.l,t.l)));if(r)return r;
+  return one(ix.ent.filter(e=>e.t.d.length&&e.t.l.length&&ciDigIn(e.t.d,t.d)&&ciLetIn(e.t.l,t.l)));}
+/* rows = [{y, cells:[text…]}] in reading order. Returns {cols, recs:[{key,cable,vals}], keyCol, how, miss} */
+function ciAnalyze(rows,j,force){const ix=ciIndex(j),nc=Math.max(0,...rows.map(r=>r.cells.length));
+  let best={col:-1,n:0,k:""};
+  for(let c=0;c<nc;c++){if(force&&force.col!=null&&force.col!==c)continue;let n=0;const ks={};
+    let fill=0;rows.forEach(r=>{const m=ciMatch(ix,r.cells[c],force&&force.k);if(m&&m!=="many"){n++;fill+=r.cells.filter(Boolean).length;ks[m.k]=(ks[m.k]||0)+1;}});
+    /* most matches wins; on a tie, the column whose matches sit on the fullest lines (the record's main line) */
+    const sc=n*1000+Math.min(999,n?fill/n*10:0);
+    if(n&&sc>(best.sc||0))best={col:c,n,sc,k:Object.keys(ks).sort((a,b)=>ks[b]-ks[a])[0]};}
+  if(best.col<0)return {cols:[],recs:[],keyCol:-1,miss:[]};
+  const kc=best.col,keyRows=[];
+  rows.forEach((r,i)=>{const m=ciMatch(ix,r.cells[kc],force&&force.k);if(m&&m!=="many")keyRows.push({i,y:r.y,m});});
+  /* a key line could also be a partner line of the same record (e.g. a two-line cell): keep the first of a run with the same cable */
+  const ky=keyRows.filter((k,x)=>!(x&&keyRows[x-1].m.c.id===k.m.c.id&&k.i===keyRows[x-1].i+1));
+  const gaps=ky.slice(1).map((k,x)=>k.y-ky[x].y).filter(g=>g>0).sort((a,b)=>a-b),gap=gaps.length?gaps[Math.floor(gaps.length/2)]:2;
+  const thr=Math.max(1.01,gap*0.62),firstY=ky.length?ky[0].y:0;
+  /* also count key-column values that look like a key but matched no cable (or several): those become "not found" records */
+  const keyLike=v=>{const s=String(v||"").trim();return s.length>=3&&/\d/.test(s)&&/[A-Za-z]/.test(s)&&s.length<40;};
+  const anchors=ky.map(k=>({y:k.y,i:k.i,m:k.m}));
+  rows.forEach((r,i)=>{if(r.y<firstY-thr||anchors.some(a=>a.i===i)||keyRows.some(k=>k.i===i))return;const v=r.cells[kc];
+    if(keyLike(v)&&r.cells.filter(Boolean).length>=2&&!anchors.some(a=>Math.abs(a.y-r.y)<thr*0.9))anchors.push({y:r.y,i,m:null,key:String(v).trim()});});
+  anchors.sort((a,b)=>a.y-b.y);
+  const recs=anchors.map(a=>({key:a.m?String(rows[a.i].cells[kc]).trim():a.key,cable:a.m?a.m.c:null,parts:Array.from({length:nc},()=>[])}));
+  /* header = the last full-ish row above the first record that isn't a cable (3+ cells, mostly words) */
+  const firstA=anchors.length?anchors[0].y:0;let headY=-1e9;
+  rows.forEach(r=>{if(r.y>=firstA)return;const f=r.cells.map(x=>String(x||"").trim()).filter(Boolean);
+    if(f.length>=3&&f.filter(x=>/[A-Za-z]/.test(x)).length>=f.length*0.6&&!ciMatch(ix,r.cells[kc]))headY=Math.max(headY,r.y);});
+  const headRows=[];
+  rows.forEach((r,i)=>{if(r.y<=headY){headRows.push(r);return;}let bi=-1,bd=1e9;anchors.forEach((a,x)=>{const d=Math.abs(a.y-r.y)+(a.y>r.y?0.001:0);if(d<bd){bd=d;bi=x;}});
+    if(bi<0||bd>thr){if(r.y<firstY)headRows.push(r);return;}
+    r.cells.forEach((t,c)=>{t=String(t||"").trim();if(t&&t.length<=80)recs[bi].parts[c].push(t);});});
+  /* column names: bottom-most header text in that column; repeats get the group header above-left */
+  const hr=headRows.slice(-6),names=[];
+  for(let c=0;c<nc;c++){let nm="";for(let x=hr.length-1;x>=0;x--){const t=String(hr[x].cells[c]||"").trim();if(t&&!/^\d+$/.test(t)){nm=t;
+break;}}
+    names.push(nm.replace(/[.~*\[\]`]/g," ").replace(/\s+/g," ").trim()||"Column "+(c+1));}
+  const dup=names.map(n=>names.filter(x=>x.toLowerCase()===n.toLowerCase()).length>1);
+  names.forEach((n,c)=>{if(!dup[c])return;
+    for(let x=hr.length-2;x>=0;x--){let g="";for(let cc=c;cc>=0;cc--){const t=String(hr[x].cells[cc]||"").trim();if(t){g=t;break;}}if(g&&g.toLowerCase()!==n.toLowerCase()){names[c]=g.replace(/[.~*\[\]`]/g," ").replace(/\s+/g," ").trim()+" · "+n;break;}}});
+  names.forEach((n,c)=>{const same=names.map((x,i)=>[x,i]).filter(x=>x[0].toLowerCase()===n.toLowerCase());if(same.length>1)same.forEach(([,i],k)=>{if(k)names[i]=n+" ("+(k+1)+")";});});
+  recs.forEach(r=>{r.vals=r.parts.map(p=>p.join(" ").replace(/\s+/g," ").trim());delete r.parts;});
+  const fld=(ix.ent.find(e=>e.k===best.k)||{}).l||"";
+  return {cols:names,recs,keyCol:kc,how:{col:names[kc],field:fld,k:best.k},nc};}
+/* ---- turning files into rows ---- */
+function ciRowsFromSheet(aoa){return aoa.map((r,i)=>({y:i,cells:(r||[]).map(x=>x==null?"":String(x).replace(/\s*\n\s*/g," ").trim())}));}
+/* positioned words (PDF text or OCR) → rows with columns. items: {s,x,w,y,h} with y measured from the top */
+function ciRowsFromItems(items){items=items.filter(it=>String(it.s||"").trim());if(!items.length)return [];
+  items.sort((a,b)=>a.y-b.y||a.x-b.x);const hs=items.map(i=>i.h).sort((a,b)=>a-b),H=hs[Math.floor(hs.length/2)]||8;
+  const lines=[];items.forEach(it=>{const l=lines.find(L=>Math.abs(L.y-it.y)<H*0.45);if(l){l.its.push(it);}else lines.push({y:it.y,its:[it]});});
+  /* words close together on a line are one phrase */
+  const ph=[];lines.forEach(L=>{L.its.sort((a,b)=>a.x-b.x);let cur=null;L.its.forEach(it=>{if(cur&&it.x-(cur.x+cur.w)<H*0.9){cur.s+=(it.x-(cur.x+cur.w)>H*0.12?" ":"")+it.s;cur.w=it.x+it.w-cur.x;}else{cur={s:it.s,x:it.x,w:it.w,y:L.y,h:it.h};ph.push(cur);}});});
+  /* columns = union of phrase extents, ignoring very wide phrases (titles, notes) */
+  /* columns come from the busy lines (the table's rows); titles and group headings only fill gaps */
+  const per=new Map();ph.forEach(p=>per.set(p.y,(per.get(p.y)||0)+1));const busy=Math.max(...per.values()),dense=p=>per.get(p.y)>=Math.max(3,busy*0.4);
+  let iv=[];ph.filter(dense).sort((a,b)=>a.x-b.x).forEach(p=>{const l=iv[iv.length-1];if(l&&p.x<=l.b+H*0.3)l.b=Math.max(l.b,p.x+p.w);else iv.push({a:p.x,b:p.x+p.w});});
+  ph.filter(p=>!dense(p)&&p.w<H*25).forEach(p=>{if(!iv.some(v=>Math.min(v.b,p.x+p.w)-Math.max(v.a,p.x)>-H*0.3))iv.push({a:p.x,b:p.x+p.w});});
+  iv.sort((a,b)=>a.a-b.a);
+  const colOf=p=>{let bi=0,bo=-1e9;iv.forEach((v,i)=>{const o=Math.min(v.b,p.x+p.w)-Math.max(v.a,p.x);const sc=o>0?o:-Math.min(Math.abs(v.a-(p.x+p.w)),Math.abs(p.x-v.b));if(sc>bo){bo=sc;bi=i;}});return bi;};
+  const ly=[...new Set(ph.map(p=>p.y))].sort((a,b)=>a-b);
+  return ly.map(y=>{const cells=Array(iv.length).fill("");ph.filter(p=>p.y===y).forEach(p=>{const c=colOf(p);cells[c]=(cells[c]?cells[c]+" ":"")+p.s;});return {y,cells};});}
+async function ciRowsFromPdf(file,note){await loadPdfLibs();const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;const pages=[];
+  for(let p=1;p<=pdf.numPages;p++){note("Reading page "+p+" of "+pdf.numPages+"…");const pg=await pdf.getPage(p),vp=pg.getViewport({scale:1}),tc=await pg.getTextContent();
+    pages.push(ciRowsFromItems(tc.items.map(it=>({s:it.str,x:it.transform[4],w:it.width,y:vp.height-it.transform[5],h:Math.abs(it.transform[3])||it.height||8}))));}
+  return pages;}
+let ocrLib=null;
+function loadOCR(){if(window.Tesseract)return Promise.resolve();return ocrLib||(ocrLib=loadScriptOnce("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js").catch(e=>{ocrLib=null;throw e;}));}
+async function ciRowsFromPhoto(file,note){const f=await viewablePhoto(file);
+  note("Loading the text reader (first time takes a bit)…");await loadOCR();
+  const r=await Tesseract.recognize(f,"eng",{logger:m=>{if(m.status==="recognizing text")note("Reading the photo… "+Math.round((m.progress||0)*100)+"%");}});
+  const words=((r&&r.data&&r.data.words)||[]).filter(w=>w.confidence>30).map(w=>Object.assign({},w,{text:String(w.text||"").replace(/^[|\[\]_=~—-]+(?=\w)|(?<=\w)[|_=~—]+$/g,"")})).filter(w=>/[A-Za-z0-9]/.test(w.text));
+  return [ciRowsFromItems(words.map(w=>({s:w.text,x:w.bbox.x0,w:w.bbox.x1-w.bbox.x0,y:(w.bbox.y0+w.bbox.y1)/2,h:w.bbox.y1-w.bbox.y0})))];}
+function cableInfoImport(jid){
+  const j0=S.jobs.find(x=>x.id===jid);if(!j0)return;
+  const box=h("div",{class:"full stack",style:"gap:10px"}),out=h("div",{class:"stack",style:"gap:10px"}),msg=h("p",{class:"status",style:"margin:0"});
+  const file=h("input",{type:"file",id:"ciFile",accept:".xlsx,.xls,.csv,.tsv,.txt,.pdf,image/*"});
+  const paste=h("textarea",{id:"ciPaste",placeholder:"Or copy the cells in Excel / Google Sheets and paste here",style:"min-height:60px;font-size:.85rem"});
+  let groups=null,src="",force=null,res=null,pick=null,keepOld=false,wbk=null,ren={};
+  const nmOf=x=>(ren[x.n]||x.n).replace(/[.~*\[\]`]/g," ").replace(/\s+/g," ").trim()||x.n;
+  const note=t=>{msg.textContent=t;};
+  function run(){out.textContent="";const j=S.jobs.find(x=>x.id===jid);if(!j||!groups)return;
+    /* each page / sheet is read on its own (headers repeat), then put together */
+    let all=null;groups.forEach(rows=>{const r=ciAnalyze(rows,j,force);if(!r.recs.length)return;
+      if(!all){all=r;return;}const map=r.cols.map((n,c)=>{let i=all.cols.findIndex(x=>x.toLowerCase()===n.toLowerCase());if(i<0){all.cols.push(n);i=all.cols.length-1;}return i;});
+      r.recs.forEach(rc=>{const v=Array(all.cols.length).fill("");rc.vals.forEach((x,c)=>{if(x)v[map[c]]=x;});rc.vals=v;all.recs.push(rc);});});
+    if(all)all.recs.forEach(rc=>{while(rc.vals.length<all.cols.length)rc.vals.push("");});
+    res=all;note("");
+    if(!res||!res.recs.some(r=>r.cable)){out.append(h("p",{class:"err",style:"margin:0"},"Couldn't match any rows to "+j.name+"'s cables."),
+        h("p",{class:"status",style:"margin:0"},"Check it's the right job, or that the document uses the same names as the cable list (cable ID, label, or from/to). "+(src==="photo"?"For photos: take it straight on, close up, in good light, or use the Excel/PDF version.":"")));return;}
+    const recs=res.recs,ok=recs.filter(r=>r.cable),miss=recs.filter(r=>!r.cable),dupe=ok.length-new Set(ok.map(r=>r.cable.id)).size;
+    const cols=res.cols.map((n,c)=>({n,c})).filter(x=>x.c!==res.keyCol&&ok.some(r=>r.vals[x.c]));
+    if(!pick)pick=new Set(cols.map(x=>x.n));
+    const existing=(c,n)=>String((c.extra||{})[n]||"").trim();
+    let chg=0,fresh=0;ok.forEach(r=>cols.forEach(x=>{if(!pick.has(x.n))return;const v=r.vals[x.c],o=existing(r.cable,nmOf(x));if(!v)return;if(!o)fresh++;else if(o!==v)chg++;}));
+    const keySel=h("select",{"aria-label":"Column that names the cables",style:"max-width:220px"},res.cols.map((n,c)=>h("option",{value:String(c),selected:c===res.keyCol},n)));
+    keySel.addEventListener("change",()=>{force={col:+keySel.value};pick=null;run();});
+    out.append(...[
+      h("div",{class:"panel stack",style:"gap:6px"},
+        h("div",{},h("strong",{style:"color:var(--ok)"},"✓ "+new Set(ok.map(r=>r.cable.id)).size+" of "+cablesOf(j).length+" cables matched"),miss.length?h("span",{style:"color:var(--over)"}," · "+miss.length+" rows not found"):null,dupe?h("span",{class:"status"}," · "+dupe+" listed twice (last one wins)"):null),
+        h("div",{style:"display:flex;gap:6px;align-items:center;flex-wrap:wrap"},h("span",{class:"status"},"Matched by"),keySel,h("span",{class:"status"},"↔ "+(res.how.field||"cable"))),
+        miss.length?h("details",{},h("summary",{class:"status"},"Rows not found ("+miss.length+")"),h("p",{class:"status",style:"margin:4px 0 0"},miss.slice(0,60).map(r=>r.key).join(", ")+(miss.length>60?" …":""))):null),
+      h("div",{class:"flabel"},"Columns to add to each cable"),
+      h("div",{class:"chips",style:"gap:6px"},cols.map(x=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(pick.has(x.n)),onclick:()=>{if(pick.has(x.n))pick.delete(x.n);else pick.add(x.n);run();}},x.n))),
+      h("div",{style:"overflow:auto;max-height:40vh;border:1px solid var(--line);border-radius:8px"},h("table",{class:"mtable",style:"font-size:.8rem"},
+        h("thead",{},h("tr",{},h("th",{style:"text-align:left"},"Cable"),cols.filter(x=>pick.has(x.n)).map(x=>{const inp=h("input",{value:ren[x.n]||x.n,"aria-label":"Column name for "+x.n,title:"Tap to rename this column",style:"font:inherit;font-weight:600;font-size:.78rem;min-width:70px;width:"+Math.max(7,(ren[x.n]||x.n).length+1)+"ch;padding:3px 4px;border:1px dashed var(--line);border-radius:5px;background:transparent;color:var(--ink)"});
+          inp.addEventListener("change",()=>{const v=inp.value.trim();if(v&&v!==x.n)ren[x.n]=v;else delete ren[x.n];});return h("th",{style:"text-align:left;white-space:nowrap"},inp);}))),
+        h("tbody",{},ok.slice(0,8).map(r=>h("tr",{},h("td",{style:"text-align:left;white-space:nowrap;font-weight:600"},r.cable.name),cols.filter(x=>pick.has(x.n)).map(x=>h("td",{style:"text-align:left;white-space:nowrap"},r.vals[x.c]||"–"))))))),
+      h("p",{class:"status",style:"margin:0"},"Tap a column name to rename it. ",ok.length>8?"Showing 8 of "+ok.length+". ":"","Adds "+fresh+" new values"+(chg?" and changes "+chg+" that are already there":"")+"."),
+      chg?h("label",{class:"check",for:"ciKeep",style:"text-transform:none;letter-spacing:0"},(()=>{const cb=h("input",{type:"checkbox",id:"ciKeep",checked:keepOld});cb.addEventListener("change",()=>{keepOld=cb.checked;});return cb;})(),"Keep what's already there (only fill blanks)"):null,
+      h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},h("button",{type:"button",class:"btn",disabled:!pick.size,onclick:apply},"Add to "+new Set(ok.map(r=>r.cable.id)).size+" cables"))].filter(Boolean));}
+  async function apply(e){const b=e.currentTarget;const j=S.jobs.find(x=>x.id===jid);if(!j||!res)return;b.disabled=true;
+    const cols=res.cols.map((n,c)=>({n,c})).filter(x=>x.c!==res.keyCol&&pick.has(x.n));
+    const byId=new Map();res.recs.forEach(r=>{if(r.cable)byId.set(r.cable.id,r);});let n=0;
+    const cables=cablesOf(j).map(c=>{const r=byId.get(c.id);if(!r)return c;const ex=Object.assign({},c.extra||{});let ch=false;
+      cols.forEach(x=>{const v=r.vals[x.c],k=nmOf(x);if(!v)return;if(keepOld&&String(ex[k]||"").trim())return;if(ex[k]!==v){ex[k]=v;ch=true;}});
+      if(!ch)return c;n++;return Object.assign({},c,{extra:ex});});
+    if(!n){toast("Nothing new to add");b.disabled=false;return;}
+    try{await saveVersion(j,"Before adding info from "+(src||"a file"));await db.collection("jobs").doc(j.id).update({cables,updatedAt:Date.now()});
+      logEvent("Added info to "+n+" cables on "+j.name+" from "+(src||"a file"),{ev:"cables",jobId:j.id});toast("Added info to "+n+" cables");closeSheet();setTimeout(()=>cableTable(jid),60);}
+    catch(err){writeErr(err);b.disabled=false;}}
+  async function useFile(f){out.textContent="";groups=null;force=null;pick=null;wbk=null;ren={};const nm=f.name||"";src=nm;
+    try{if(/\.pdf$/i.test(nm)||f.type==="application/pdf"){note("Reading the PDF on this device…");groups=await ciRowsFromPdf(f,note);}
+      else if(/^image\//.test(f.type)||/\.(jpe?g|png|heic|heif|webp)$/i.test(nm)){src="photo";groups=await ciRowsFromPhoto(f,note);}
+      else if(/\.(csv|tsv|txt)$/i.test(nm)){groups=[ciRowsFromSheet(parseDelimited(await f.text()))];}
+      else{note("Reading the spreadsheet…");await loadXLSX();wbk=XLSX.read(await f.arrayBuffer(),{type:"array"});
+        groups=wbk.SheetNames.map(n=>ciRowsFromSheet(XLSX.utils.sheet_to_json(wbk.Sheets[n],{header:1,raw:false,defval:""})));}
+      if(!groups||!groups.some(g=>g.length)){note("");out.append(h("p",{class:"err"},"Couldn't find any text in that file."+(src==="photo"?" Try a clearer photo.":" If it's a scanned PDF, take a photo of it instead.")));return;}
+      run();}
+    catch(err){note("");toast(src==="photo"?"Couldn't read the photo. Check your signal (the text reader downloads once) and try again.":"Couldn't read that file.");}}
+  file.addEventListener("change",()=>{const f=file.files[0];if(f)useFile(f);});
+  paste.addEventListener("input",()=>{const t=paste.value;if(!t.trim())return;src="pasted cells";groups=[ciRowsFromSheet(parseDelimited(t))];force=null;pick=null;run();});
+  box.append(h("p",{class:"status",style:"margin:0"},"Pick a document with more info about these cables (Excel, CSV, PDF, or a photo of the printout). The app finds the column that names each cable and adds the other columns to the matching cables. It's read on this device, not uploaded."),
+    h("div",{class:"field"},h("label",{for:"ciFile"},"Document"),file),paste,msg,out);
+  openView("Add info to cables · "+j0.name,[box]);$(".sheet").classList.add("wide");liveSheet=null;sheetBack=()=>cableTable(jid);}
 function cableTracker(jid,q0,f0){
   let remainingOnly=false,trackQ=q0||"",fCab=null,fSys="";
   try{fCab=localStorage.getItem("ctCab:"+jid);fSys=localStorage.getItem("ctSys:"+jid)||"";}catch(e){}
@@ -5408,7 +5566,7 @@ function cableTracker(jid,q0,f0){
     const findBar=h("div",{class:"nfind"},h("div",{class:"nsearch"},h("span",{"aria-hidden":"true"},"🔍"),qIn));
     const viewBar=h("div",{class:"nview",style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},
         h("div",{class:"seg",role:"group","aria-label":"Show"},h("button",{type:"button","aria-pressed":String(!remainingOnly),onclick:()=>{remainingOnly=false;draw();}},"All"),h("button",{type:"button","aria-pressed":String(remainingOnly),onclick:()=>{remainingOnly=true;draw();}},"Not done")),
-        have.length?gs:null,sortSel,isRackJob(j)?null:h("button",{type:"button",class:"btn ghost small",title:"See every column as a table you can sort and filter",onclick:()=>{closeSheet();setTimeout(()=>cableTable(jid),60);}},"▦ Table"),h("span",{id:"ctPending",class:"status"}));
+        have.length?gs:null,sortSel,isRackJob(j)?null:h("button",{type:"button",class:"btn ghost small",title:"See every column as a table you can sort and filter",onclick:()=>{closeSheet();setTimeout(()=>cableTable(jid),60);}},"▦ Table"),MGR()&&!isRackJob(j)?h("button",{type:"button",class:"btn ghost small",title:"Add info from another document (Excel, PDF or a photo) to these cables",onclick:()=>{closeSheet();setTimeout(()=>cableInfoImport(jid),60);}},"＋ Add info"):null,h("span",{id:"ctPending",class:"status"}));
     box.append(findBar,viewBar);
     requestAnimationFrame(()=>{const hd=$(".sheethd");if(hd)findBar.style.top=Math.max(0,hd.offsetHeight-18)+"px";});
 
