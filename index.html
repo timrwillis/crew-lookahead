@@ -4251,7 +4251,7 @@ const CABLE_FIELDS=[{k:"name",l:"Cable ID",re:/cable|^id$|label|tag|number|^#|ci
 const MAT_FIELDS=[{k:"item",l:"Item",re:/item|desc|description|material|name/},{k:"part",l:"Part #",re:/part|sku|cat.?#|catalog|mfg|model/},{k:"qty",l:"On hand",re:/qty|quantity|on.?hand|count|stock/},{k:"unit",l:"Unit",re:/unit|uom/},
   {k:"per",l:"Feet per unit",re:/per|ft.?\/|feet per|length/},{k:"location",l:"Location",re:/loc|location|where|bin|truck/},{k:"min",l:"Reorder at",re:/min|reorder|par/}];
 const GROUPS={sheet:"Sheet",row:"Row / wall",rack:"Rack",pull:"Pull",type:"Cable type",len:"Length"};
-const SORTS={"":"List order",row:"Row pulled to",rack:"Rack",len:"Length",name:"Cable ID"};
+const SORTS={"":"Pull order",row:"Row pulled to",rack:"Rack",len:"Length",name:"Cable ID"};
 function parseLen(x){if(x==null)return NaN;const s=String(x).trim().toLowerCase();const n=parseFloat(s.replace(/[^0-9.]/g,""));if(isNaN(n))return NaN;return /m(eter)?s?$/.test(s)&&!/ft|feet|'/.test(s)?n*3.281:n;}
 const fmtFt=n=>Math.round(n).toLocaleString()+" ft";
 function onHandFt(m){const per=+m.per>0?+m.per:(/^(ft|feet|foot|')$/i.test((m.unit||"").trim())?1:0);return per?Math.round((+m.qty||0)*per):null;}
@@ -5284,8 +5284,17 @@ const cableMatch=(j,c,q)=>{const ws=String(q||"").toLowerCase().split(/\s+/).fil
 /* back from a cable's checklist: the cable list, same filters, that cable open and in view */
 const backToCable=(jid,cid)=>()=>{openCab.add(cid);cableTracker(jid);setTimeout(()=>{const el=document.querySelector('.sheet [data-cid="'+cid+'"]');if(el)el.scrollIntoView({block:"center"});},120);};
 /* every cable as one table: tap a heading to sort, pick values to filter (incl. extra columns kept from the import) */
-let ctabSort={k:"",d:1},ctabF={},ctabQ="";
-try{ctabSort=JSON.parse(localStorage.getItem("ctabSort")||"null")||ctabSort;}catch(e){}
+/* ctabSort = sort levels [{k,d}]: first by the first one, ties broken by the next (e.g. Priority, then Length longest first) */
+let ctabSort=[],ctabF={},ctabQ="";
+try{const v=JSON.parse(localStorage.getItem("ctabSort")||"null");ctabSort=Array.isArray(v)?v:v&&v.k?[v]:[];}catch(e){}
+const saveCtabSort=()=>{try{localStorage.setItem("ctabSort",JSON.stringify(ctabSort));}catch(e){}};
+function ctabCmp(cols){const lv=ctabSort.map(x=>Object.assign({},x,{col:cols.find(c=>c.k===x.k)})).filter(x=>x.col);
+  const isLen=col=>col.k==="len"||/len|length|feet|ft|meter/i.test(col.l);
+  return (a,b)=>{for(const x of lv){const col=x.col;let r;
+    if(col.num)r=col.num(a)-col.num(b);
+    else{const va=col.get(a),vb=col.get(b);if(!va&&vb)return 1;if(va&&!vb)return -1;
+      r=isLen(col)&&!isNaN(parseFloat(va))&&!isNaN(parseFloat(vb))?parseFloat(va)-parseFloat(vb):natCmp(va,vb);}
+    if(r)return r*x.d;}return 0;};}
 function cableCols(j){const cs=cablesOf(j),ss=stepsOf(j),cols=[];
   const std=[["name","Cable ID"],["rack","Cabinet"],["from","From"],["to","To"],["type","Type"],["len","Length"],["pull","Pull"],["row","Row"],["note","Notes"]];
   std.forEach(([k,l])=>{if(k==="from"&&cs.every(c=>(c.from||"")===(c.rack||"")))return;if(k==="name"||cs.some(c=>cabVal(c,k)))cols.push({k,l:k==="rack"&&cs.some(c=>c.from&&c.from===c.rack)?"Cabinet (source)":l,get:c=>cabVal(c,k)});});
@@ -5312,15 +5321,31 @@ function cableTable(jid){
     if(Object.keys(ctabF).length||ctabQ)fl.append(h("button",{type:"button",class:"btn ghost small",onclick:()=>{ctabF={};ctabQ="";qIn.value="";draw();}},"Clear filters"));
     const q=ctabQ.trim().toLowerCase();
     let list=cs.filter(c=>Object.entries(ctabF).every(([k,v])=>{const col=cols.find(x=>x.k===k);return !col||col.get(c)===v;})&&(!q||cols.some(col=>col.get(c).toLowerCase().includes(q))));
-    const sc=cols.find(x=>x.k===ctabSort.k);
-    if(sc)list=list.slice().sort((a,b)=>{const r=sc.num?sc.num(a)-sc.num(b):(sc.k==="len"||/len|length|feet|ft|meter/i.test(sc.l))&&!isNaN(parseFloat(sc.get(a)))&&!isNaN(parseFloat(sc.get(b)))?parseFloat(sc.get(a))-parseFloat(sc.get(b)):natCmp(sc.get(a),sc.get(b));return r*ctabSort.d||natCmp(a.name,b.name);});
-    const th=col=>h("th",{style:"text-align:left;white-space:nowrap;cursor:pointer;position:sticky;top:0;background:var(--panel);z-index:1",title:"Sort by "+col.l,onclick:()=>{ctabSort=ctabSort.k===col.k?{k:col.k,d:-ctabSort.d}:{k:col.k,d:1};try{localStorage.setItem("ctabSort",JSON.stringify(ctabSort));}catch(e){}draw();}},
-      col.l+(ctabSort.k===col.k?(ctabSort.d>0?" ▲":" ▼"):""));
-    body.append(fl,h("div",{class:"status"},list.length===cs.length?cs.length+" cables · tap a heading to sort":list.length+" of "+cs.length+" cables"),
+    ctabSort=ctabSort.filter(x=>cols.some(c=>c.k===x.k));
+    const pos=new Map(cs.map((c,i)=>[c.id,i]));
+    if(ctabSort.length){const cmp=ctabCmp(cols);list=list.slice().sort((a,b)=>cmp(a,b)||pos.get(a.id)-pos.get(b.id));}
+    /* sort levels: Sort by … then by … then by … */
+    const sortCols=cols.filter(c=>c.k!=="_done"||true);
+    const lvRow=(x,i)=>{const cs_=h("select",{"aria-label":(i?"Then by":"Sort by")+" column",style:sel},i?null:h("option",{value:""},"Pull order (as saved)"),i?h("option",{value:""},"— remove —"):null,sortCols.map(c=>h("option",{value:c.k,selected:x&&x.k===c.k},c.l)));
+      cs_.addEventListener("change",()=>{if(!cs_.value)ctabSort=ctabSort.slice(0,i);else{const nx=ctabSort.slice();nx[i]={k:cs_.value,d:/len|length/i.test((cols.find(c=>c.k===cs_.value)||{}).l||"")?-1:1};ctabSort=nx.filter((v,ix)=>ix<=i||v.k!==cs_.value);}saveCtabSort();draw();});
+      const col=x&&cols.find(c=>c.k===x.k),lenish=col&&(col.k==="len"||/len|length/i.test(col.l));
+      const ds=x?h("select",{"aria-label":"Direction",style:sel},h("option",{value:"1",selected:x.d>0},lenish?"Shortest first":"A → Z / low first"),h("option",{value:"-1",selected:x.d<0},lenish?"Longest first":"Z → A / high first")):null;
+      if(ds)ds.addEventListener("change",()=>{ctabSort[i]=Object.assign({},ctabSort[i],{d:+ds.value});saveCtabSort();draw();});
+      return h("span",{style:"display:inline-flex;gap:4px;align-items:center"},h("span",{class:"status"},i?"then by":"Sort by"),cs_,ds);};
+    const sortBar=h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center"},ctabSort.length?ctabSort.map(lvRow):lvRow(null,0),
+      ctabSort.length&&ctabSort.length<4?h("button",{type:"button",class:"btn ghost small",onclick:()=>{const nx=cols.find(c=>!ctabSort.some(x=>x.k===c.k)&&c.k!=="_done");if(nx){ctabSort=ctabSort.concat({k:nx.k,d:1});saveCtabSort();draw();}}},"+ then by"):null);
+    /* save the sorted order as the job's pull order (every cable, not only the filtered ones) */
+    const orderBtn=MGR()&&ctabSort.length?h("button",{type:"button",class:"btn small",title:"Reorder the job's cable list so the crew pulls in this order",onclick:async()=>{const jj=S.jobs.find(x=>x.id===jid);if(!jj)return;
+      const all=cablesOf(jj),p0=new Map(all.map((c,i)=>[c.id,i])),cmp=ctabCmp(cableCols(jj)),ord=all.slice().sort((a,b)=>cmp(a,b)||p0.get(a.id)-p0.get(b.id));
+      if(!confirm("Make this the pull order for all "+ord.length+" cables on "+jj.name+"?\n\n"+ctabSort.map((x,i)=>(i?"then ":"")+((cols.find(c=>c.k===x.k)||{}).l||x.k)+(x.d<0?" (high/long first)":"")).join(", ")+"\n\nThe cable list, check-off lists and label sheets will follow this order. You can undo it in the job's History."))return;
+      try{await saveVersion(jj,"Before new pull order");await db.collection("jobs").doc(jj.id).update({cables:ord,pullSort:ctabSort.slice(),updatedAt:Date.now()});ctabSort=[];saveCtabSort();toast("Pull order saved");}catch(err){writeErr(err);}}},"✓ Use this as the pull order"):null;
+    const th=col=>h("th",{style:"text-align:left;white-space:nowrap;cursor:pointer;position:sticky;top:0;background:var(--panel);z-index:1",title:"Sort by "+col.l+" (use “+ then by” to add a second sort)",onclick:()=>{const cur=ctabSort[0];ctabSort=cur&&cur.k===col.k?[{k:col.k,d:-cur.d}].concat(ctabSort.slice(1)):[{k:col.k,d:1}].concat(ctabSort.filter(x=>x.k!==col.k));saveCtabSort();draw();}},
+      col.l+(()=>{const i=ctabSort.findIndex(x=>x.k===col.k);return i<0?"":(ctabSort[i].d>0?" ▲":" ▼")+(ctabSort.length>1?String(i+1):"");})());
+    body.append(sortBar,fl,h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("span",{class:"status",style:"flex:1"},(list.length===cs.length?cs.length+" cables":list.length+" of "+cs.length+" cables")+(ctabSort.length?"":" · in pull order")),orderBtn),
       h("div",{style:"overflow:auto;max-height:65vh;border:1px solid var(--line);border-radius:8px"},h("table",{class:"mtable",style:"font-size:.85rem"},
-        h("thead",{},h("tr",{},cols.map(th))),
+        h("thead",{},h("tr",{},h("th",{style:"text-align:left;position:sticky;top:0;background:var(--panel);z-index:1",title:"Pull order"},"#"),cols.map(th))),
         h("tbody",{},list.map(c=>h("tr",{style:"cursor:pointer",title:"Open "+c.name,onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,c.name),60);}},
-          cols.map(col=>h("td",{style:"text-align:left;white-space:nowrap;padding:6px 8px"+(col.k==="_done"&&col.get(c)==="✓ Done"?";color:var(--ok)":"")},col.get(c)||"–"))))))));}
+          h("td",{style:"text-align:left;padding:6px 8px;color:var(--muted)"},String(pos.get(c.id)+1)),cols.map(col=>h("td",{style:"text-align:left;white-space:nowrap;padding:6px 8px"+(col.k==="_done"&&col.get(c)==="✓ Done"?";color:var(--ok)":"")},col.get(c)||"–"))))))));}
   openView("Cable table",[h("div",{class:"full stack"},qIn,body)]);liveSheet=draw;draw();sheetBack=()=>cableTracker(jid);}
 function cableTracker(jid,q0,f0){
   let remainingOnly=false,trackQ=q0||"",fCab=null,fSys="";
