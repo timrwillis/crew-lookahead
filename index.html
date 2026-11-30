@@ -5756,6 +5756,10 @@ function cableEditor(j){
     return [...m.entries()].sort((a,b)=>a[0]===NOCAB?1:b[0]===NOCAB?-1:natCmp(a[0],b[0])).map(([r,g])=>[r,[...g.entries()].sort((a,b)=>sysRank({sysOrder},a[0])-sysRank({sysOrder},b[0])||natCmp(a[0],b[0]))]);}
   function drawCables(){cabBox.textContent="";cabCount.textContent=cables.length+" cable"+(cables.length===1?"":"s");
     if(!cables.length)cabBox.append(h("div",{class:"status"},"No cables yet. Type a cabinet and a system below and tap + Add, or import a spreadsheet, paste a list, or make a range."));
+    /* cables brought in before Source Location filled the cabinet: one tap fills it */
+    const noCab=cables.filter(c=>!c.rack&&c.from);
+    if(noCab.length)cabBox.append(h("div",{class:"panel",style:"padding:8px 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;grid-column:1/-1"},h("span",{class:"status",style:"flex:1;min-width:200px"},noCab.length+" cable"+(noCab.length>1?"s have":" has")+" no cabinet. Use each one's source location ("+[...new Set(noCab.map(c=>c.from))].slice(0,3).join(", ")+(new Set(noCab.map(c=>c.from)).size>3?"…":"")+") as its cabinet?"),
+      h("button",{type:"button",class:"btn small",onclick:()=>{noCab.forEach(c=>{c.rack=c.from;});drawCables();toast("Cabinets filled in. Tap Save to keep them.");}},"Use source location")));
     const groups=grpOf();
     groups.forEach(([r,syss])=>{const n=syss.reduce((a,[,ix])=>a+ix.length,0),open=openCabs.has(r)||groups.length===1;
       const card=h("div",{class:"cgcab"+(open?" open":"")});
@@ -6722,7 +6726,7 @@ async function rackCreate(W){if(!db)return;const R=W.rk,pl=rackPlan(R);const nid
   catch(e){writeErr(e);}}
 
 /* cabinets (IDFs): the job's own list first, then any rack named on a cable */
-function cabsOf(j){const own=Array.isArray(j.cabinets)?j.cabinets.slice():[];cablesOf(j).forEach(c=>{if(c.rack&&!own.includes(c.rack))own.push(c.rack);});return own;}
+function cabsOf(j){const own=Array.isArray(j.cabinets)?j.cabinets.slice():[],more=[];cablesOf(j).forEach(c=>{if(c.rack&&!own.includes(c.rack)&&!more.includes(c.rack))more.push(c.rack);});return own.concat(more.sort(natCmp));}
 function cabinetEditor(list,onChange){const box=h("div",{class:"stack",style:"gap:6px"}),chips=h("div",{class:"chips",style:"gap:6px"});
   const inp=h("input",{id:"cabAdd",placeholder:"Add a cabinet, e.g. 1.14 (commas for several)",autocomplete:"off"});
   const add=()=>{inp.value.split(/[,;]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{if(!list.includes(x))list.push(x);});inp.value="";draw();onChange&&onChange();};
