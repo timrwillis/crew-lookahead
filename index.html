@@ -6339,7 +6339,7 @@ function manageProfiles(back){const box=h("div",{class:"stack",style:"gap:8px"})
   openView("Job profiles",[box]);liveSheet=null;draw();}
 function jobWizard(){
   const W={steps:CAB_STEPS_DEFAULT.map(n=>({name:n})),rk:rackInit(),cabs:[],kind:"",name:"",start:TODAY(),weeks:2,recs:null,syss:[],sum:null,warn:[],fiber:null,phases:[],crew:new Set(),
-    prof:null,newProf:false,scan:{},scanOn:false,saveProf:false,saveNew:true,otherSave:false,otherName:""};
+    prof:null,newProf:false,scan:{},scanOn:false,saveProf:false,saveNew:true,otherSave:false,otherName:"",profSave:"job",newName:""};
   let scr="kind",pi=0;
   const body=h("div",{class:"full stack",style:"gap:12px"});
   const nid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
@@ -6363,9 +6363,13 @@ function jobWizard(){
   function profChanged(){const p=W.prof;if(!p)return false;const d=curProfData();
     if(W.kind==="other")return JSON.stringify(d.phases)!==JSON.stringify((p.phases||[]).map(x=>({name:x.name,tasks:(x.tasks||[]).slice()})));
     return stepNames(d.steps).join("|")!==p.steps.join("|")||(W.kind==="fiber"&&scanKey(d.scan)!==scanKey(p.scan));}
+  /* name check for "Save as a new profile" (runs before the job is made) */
+  function newNameOk(){if(W.prof.isNew||W.profSave!=="new")return true;const n=W.newName.trim();
+    if(!n){toast("Name the new profile, or pick “This job only”");const el=$("#wzNewName");if(el)el.focus();return false;}
+    if(wizProfiles().some(x=>x.name.toLowerCase()===n.toLowerCase())){toast("There's already a profile called "+n+". Pick another name.");return false;}return true;}
   async function saveWizProf(){const p=W.prof,d=curProfData();
-    if(p.builtin==="other"){if(!W.otherSave||!W.otherName.trim())return;if(wizProfiles().some(x=>x.name.toLowerCase()===W.otherName.trim().toLowerCase()&&x.builtin)){toast("That name is taken by a built-in profile");return;}return saveProfile(W.otherName,d);}
-    if(p.isNew?!W.saveNew:!(W.saveProf&&profChanged()))return;
+    if(!p.isNew&&W.profSave==="new"){const n=W.newName.trim();if(!n)return;if(p.icon&&p.custom)d.icon=p.icon;return saveProfile(n,d);}
+    if(p.isNew?!W.saveNew:!(W.profSave==="update"&&profChanged()))return;
     if(p.builtin){d.builtin=p.builtin;return saveProfile(p.name,d);}
     if(p.raw){const keep=Object.assign({},p.raw);delete keep.id;delete keep.name;return saveProfile(p.name,Object.assign(keep,d));}
     return saveProfile(p.name,d);}
@@ -6485,13 +6489,16 @@ function jobWizard(){
         h("p",{class:"status",style:"margin:0"},W.start&&end?"Shows time off and other jobs between "+fmtS(W.start)+" and "+fmtS(end)+".":""),nav("Next",null,h("button",{type:"button",class:"btn ghost",onclick:()=>{W.crew.clear();next();}},"Skip")));return;}
     if(scr==="review"){const ncab=W.kind==="cat6"?(W.recs||[]).filter(x=>!x.tagOnly).length:W.kind==="fiber"?(W.fiber||[]).length:0;
       const profBox=(()=>{const p=W.prof;if(!p)return null;
-        if(p.builtin==="other"){const cb=h("input",{type:"checkbox",id:"wzOS",checked:W.otherSave}),nm=h("input",{id:"wzOSName",value:W.otherName,placeholder:"Profile name",autocomplete:"off"});
-          cb.addEventListener("change",()=>{W.otherSave=cb.checked;nm.hidden=!cb.checked;});nm.addEventListener("input",()=>W.otherName=nm.value);nm.hidden=!W.otherSave;
-          return h("div",{class:"panel stack",style:"gap:6px"},h("label",{class:"check",for:"wzOS",style:"text-transform:none;letter-spacing:0"},cb,"Save these phases as a profile for next time"),nm);}
-        if(!p.isNew&&!profChanged())return h("p",{class:"status",style:"margin:0"},"Using the “"+p.name+"” profile as is.");
-        const cb=h("input",{type:"checkbox",id:"wzSP",checked:p.isNew?W.saveNew:W.saveProf});cb.addEventListener("change",()=>{if(p.isNew)W.saveNew=cb.checked;else W.saveProf=cb.checked;});
-        return h("div",{class:"panel"},h("label",{class:"check",for:"wzSP",style:"text-transform:none;letter-spacing:0"},cb,p.isNew?"Save “"+p.name+"” as a profile for next time":"Also save these changes to the “"+p.name+"” profile"),
-          p.isNew?null:h("p",{class:"status",style:"margin:4px 0 0"},"You changed the setup from the profile. Leave this unchecked to change this job only."));})();
+        if(p.isNew){const cb=h("input",{type:"checkbox",id:"wzSP",checked:W.saveNew});cb.addEventListener("change",()=>{W.saveNew=cb.checked;});
+          return h("div",{class:"panel"},h("label",{class:"check",for:"wzSP",style:"text-transform:none;letter-spacing:0"},cb,"Save “"+p.name+"” as a profile for next time"));}
+        const ch=profChanged(),canUpd=p.builtin!=="other"&&ch;if(W.profSave==="update"&&!canUpd)W.profSave="job";
+        const nm=h("input",{id:"wzNewName",value:W.newName,placeholder:"e.g. CC rack torpedo pull",autocomplete:"off"});nm.addEventListener("input",()=>W.newName=nm.value);
+        const opt=(v,t)=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(W.profSave===v),onclick:()=>{W.profSave=v;draw();if(v==="new")setTimeout(()=>{const el=$("#wzNewName");if(el)el.focus();},30);}},t);
+        return h("div",{class:"panel stack",style:"gap:8px"},h("div",{class:"flabel"},"Profile"),
+          h("p",{class:"status",style:"margin:0"},ch?"You changed the setup from “"+p.name+"”.":"Using “"+p.name+"” as is."),
+          h("div",{class:"chips",style:"gap:6px"},opt("job","This job only"),canUpd?opt("update","Update “"+p.name+"”"):null,opt("new","＋ Save as a new profile")),
+          W.profSave==="new"?h("div",{class:"field"},h("label",{for:"wzNewName"},"New profile name"),nm):null,
+          W.profSave==="new"?h("p",{class:"status",style:"margin:0"},"“"+p.name+"” stays as it is. The new one shows under Your profiles next time."):null);})();
       if(W.kind==="racks"){body.append(...q("Look right?"),rackReview(W),profBox||h("span"),nav(null,null,h("button",{type:"button",class:"btn",onclick:create},"Create job")));return;}
       body.append(...q("Look right?"),h("div",{class:"panel stack",style:"gap:6px"},
         h("div",{},h("strong",{},W.name)," · starts "+fmtS(W.start)+" · about "+W.weeks+" week"+(W.weeks>1?"s":"")),
@@ -6507,6 +6514,7 @@ function jobWizard(){
     let phases=W.phases.map(p=>({id:p.id,name:p.name.trim(),afterPrev:true}));
     let tasks=[];W.phases.forEach(p=>{(p.tasks.length?p.tasks:[p.name]).forEach(n=>tasks.push({id:nid("t"),name:n,phase:p.id,doneOn:"",after:[],startedOn:"",crew:[],crewLog:{},addedBy:myId||"",addedAt:Date.now()}));});
     let steps=isCable()?W.phases.filter(p=>p.perCable).map(p=>({id:p.id,name:p.name.trim()})):[];
+    if(W.prof&&!newNameOk())return;
     if(W.prof){try{await saveWizProf();}catch(e){}}
     if(W.kind==="racks")return rackCreate(W);
     let scanMap=null;
