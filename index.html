@@ -5620,22 +5620,27 @@ function bulkSignOff(jid,sid0,filt){
 /* ===== CABLE LABELS (for the EZ-Mark label printer) =====
    Each cable gets two label lines. By default they're built from the cable's From / To
    (job.labelFmt: which end goes on top, keep or drop RU numbers, separator); any line typed by hand is saved on the cable (c.label). */
-const LABEL_DEF={top:"to",ru:false,sep:","};
+const LABEL_DEF={top:"to",ru:false,sep:",",l1:"",l2:""};
 const labelFmt=j=>Object.assign({},LABEL_DEF,(j&&j.labelFmt)||{});
 function labelSide(txt,f){let t=String(txt||"").replace(/\([^)]*\)/g," ");if(!f.ru)t=t.replace(/\bRU\s*#?\d+\b/gi," ");
   const parts=t.split(/[\s,;]+/).filter(Boolean);return parts.join(f.sep===" "?" ":f.sep);}
 /* Cat6 label-workbook cables: line 1 = cabinet + port (1.14-1.801), line 2 = device name when there is one (cameras) */
 const isPortCable=c=>!!(c&&c.rack&&c.type&&!c.to);
-function labelAuto(j,c,fm){if(isPortCable(c))return [c.name,c.from||""];const f=fm||labelFmt(j),a=labelSide(c.from,f),b=labelSide(c.to,f);return f.top==="to"?[b,a]:[a,b];}
+/* job.labelFmt.l1 / l2: which column fills each line ("" = automatic, "none" = blank, "x:<name>" = an imported column) */
+const colVal=(c,k)=>!k||k==="none"?"":k.indexOf("x:")===0?String((c.extra||{})[k.slice(2)]||"").trim():cabVal(c,k);
+function labelAuto(j,c,fm){const f=fm||labelFmt(j);if(f.l1||f.l2){const b=labelAuto0(j,c,f);return [f.l1?colVal(c,f.l1):b[0],f.l2?colVal(c,f.l2):b[1]];}return labelAuto0(j,c,f);}
+function labelAuto0(j,c,fm){if(isPortCable(c))return [c.name,c.from||""];const f=fm||labelFmt(j),a=labelSide(c.from,f),b=labelSide(c.to,f);return f.top==="to"?[b,a]:[a,b];}
 const swapOf=(f,c)=>!!(f&&(f.swapSys?f.swapSys[(c&&c.type)||"_"]:f.swap));
 function labelLines(j,c,fm){const auto=labelAuto(j,c,fm),own=Array.isArray(c.label)?c.label:[],l=[own[0]||auto[0]||"",own[1]||auto[1]||""];return swapOf(fm||labelFmt(j),c)?[l[1],l[0]]:l;}
 let xlsxLib=null;
 function loadXlsx(){if(window.XLSX)return Promise.resolve(window.XLSX);if(xlsxLib)return xlsxLib;
   xlsxLib=new Promise((res,rej)=>{const sc=document.createElement("script");sc.src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
     sc.onload=()=>res(window.XLSX);sc.onerror=()=>{xlsxLib=null;rej(new Error("xlsx"));};document.head.append(sc);});return xlsxLib;}
+/* every row is a label: no header row, no blank rows; one column when line 2 is empty on every label */
+function labelRows(ls){ls=ls.filter(l=>l[0]||l[1]);if(ls.every(l=>!l[1]))return ls.map(l=>[l[0]]);if(ls.every(l=>!l[0]))return ls.map(l=>[l[1]]);return ls.map(l=>[l[0],l[1]]);}
 async function labelsExcel(j,cabs){try{const X=await loadXlsx();
-  const rows=[["Cable","Line 1","Line 2"],...cabs.map(c=>{const l=labelLines(j,c);return [c.name,l[0],l[1]];})];
-  const ws=X.utils.aoa_to_sheet(rows);ws["!cols"]=[{wch:22},{wch:34},{wch:34}];const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,"Labels");
+  const rows=labelRows(cabs.map(c=>labelLines(j,c)));if(!rows.length){toast("No labels to put on the sheet");return;}
+  const ws=X.utils.aoa_to_sheet(rows);ws["!cols"]=rows[0].length>1?[{wch:34},{wch:34}]:[{wch:34}];const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,"Labels");
   X.writeFile(wb,(j.name||"cables").replace(/[^\w\- ]+/g,"").trim()+" labels.xlsx");toast("Label sheet downloaded");}
   catch(e){toast("Couldn't make the Excel file. Check your signal and try again.");}}
 /* print-ready label workbook for the EZ-Mark, laid out like the label workbook that came in:
@@ -5652,6 +5657,7 @@ async function pullLabelWorkbook(j,o){o=o||{};try{const X=await loadXlsx();if(!c
   const add=(name,rows,two)=>{if(!rows.length)return;const ws=X.utils.aoa_to_sheet(rows);ws["!cols"]=two?[{wch:26},{wch:26}]:[{wch:26}];
     let nm=name.replace(/[\[\]:*?\/\\]/g," ").slice(0,31).trim()||"Sheet",n2=nm,i=2;while(used.has(n2))n2=nm.slice(0,28)+" "+i++;used.add(n2);X.utils.book_append_sheet(wb,ws,n2);nSheets++;nLab+=rows.length;};
   pullLabelGroups(j).forEach(g=>{if(pick&&!pick.has(g.key))return;const ord=pullOrder(g.list,o.loose);if(!ord.length)return;
+    const fx=labelFmt(j);if(fx.l1||fx.l2){const rr=labelRows(ord.map(c=>labelLines(j,c)));add(g.key,rr,rr.length&&rr[0].length>1);return;}
     const portStyle=g.list.every(isPortCable);
     if(!portStyle){add(g.key,ord.map(c=>labelLines(j,c)),true);return;}
     const withDev=ord.some(c=>c.from),withOwn=ord.some(hasOwnLines);
@@ -5676,7 +5682,7 @@ function pullLabelSheet(jid,pre){const j=S.jobs.find(x=>x.id===jid);if(!j)return
         return h("button",{type:"button",class:"chipbtn","aria-pressed":String(sel.has(g.key)),disabled:!n,title:two?"2 columns":"1 column"+(g.list.some(hasOwnLines)?" + AP Labels sheet":""),onclick:()=>{sel.has(g.key)?sel.delete(g.key):sel.add(g.key);draw();}},
           (g.type||g.key)+" · "+n+(g.list.some(hasOwnLines)?" + AP labels":""));}))),
       h("label",{class:"check",for:"plLoose",style:"text-transform:none;letter-spacing:0"},(()=>{const c=h("input",{type:"checkbox",id:"plLoose",checked:loose});c.addEventListener("change",()=>{loose=c.checked;draw();});return c;})(),"Also add labels not in a pull yet (after the pulls)"),
-      h("p",{class:"status",style:"margin:0"},"BMS and WAPs: one column (1.14-1.801). Cameras: two columns (port and camera name, flipped if you swapped them on the Labels screen). AP names: their own “AP Labels” sheet with two columns. No header row and no blank rows, so every row is a label."),
+      (labelFmt(j).l1||labelFmt(j).l2)?h("p",{class:"status",style:"margin:0"},"Each sheet prints the columns you picked on the Labels screen (line 1 in column A, line 2 in column B; one column if line 2 is Nothing). No header row and no blank rows, so every row is a label."):h("p",{class:"status",style:"margin:0"},"BMS and WAPs: one column (1.14-1.801). Cameras: two columns (port and camera name, flipped if you swapped them on the Labels screen). AP names: their own “AP Labels” sheet with two columns. No header row and no blank rows, so every row is a label."),
       h("button",{type:"button",class:"btn",disabled:!sel.size,onclick:()=>pullLabelWorkbook(S.jobs.find(x=>x.id===jid)||j,{keys:[...sel],loose})},sel.size?"⬇ Download "+sel.size+" sheet"+(sel.size>1?"s":""):"Pick at least one system"));}
   draw();openView("EZ-Mark labels by pull",[box]);}
 function cableLabels(jid){const m=MGR();let q="",edits={},fmt=null,fCab="",fSys="";
@@ -5686,7 +5692,7 @@ function cableLabels(jid){const m=MGR();let q="",edits={},fmt=null,fCab="",fSys=
   const opts=h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center"}),list=h("div",{class:"stack",style:"gap:6px"}),foot=h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;position:sticky;bottom:0;background:var(--panel);padding:8px 0"});
   const job=()=>S.jobs.find(x=>x.id===jid);
   const sel=(lbl,key,choices)=>{const f=fmt||labelFmt(job());const s_=h("select",{"aria-label":lbl,disabled:!m,style:"font:inherit;font-size:.85rem;padding:5px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)"},choices.map(([v,l])=>h("option",{value:v,selected:String(f[key])===String(v)},l)));
-    s_.addEventListener("change",()=>{fmt=Object.assign({},fmt||labelFmt(job()),{[key]:key==="ru"?s_.value==="true":s_.value});drawList();drawFoot();});return s_;};
+    s_.addEventListener("change",()=>{fmt=Object.assign({},fmt||labelFmt(job()),{[key]:key==="ru"?s_.value==="true":s_.value});if(key==="l1"||key==="l2")drawOpts();drawList();drawFoot();});return s_;};
   function drawOpts(){opts.textContent="";const j=job(),cs=j?cablesOf(j):[];
     const cabL=j?cabsOf(j).filter(cb=>cs.some(c=>c.rack===cb)):[];
     if(cabL.length){if(fCab&&!cabL.includes(fCab))fCab="";const sysL=[...new Set(cs.filter(c=>!fCab||c.rack===fCab).map(c=>c.type).filter(Boolean))].sort((a,b)=>sysRank(j,a)-sysRank(j,b)||natCmp(a,b));if(fSys&&!sysL.includes(fSys))fSys="";
@@ -5703,6 +5709,10 @@ function cableLabels(jid){const m=MGR();let q="",edits={},fmt=null,fCab="",fSys=
     opts.append(h("div",{class:"chips",style:"gap:6px;align-items:center;flex-basis:100%"},h("span",{class:"status"},"Swap line 1 and 2:"),shownSys.map(sy=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(cur(sy)),disabled:!m,
       title:"Flip line 1 and line 2 on every "+(sy==="_"?"":sy+" ")+"label",onclick:()=>{const base=fmt||labelFmt(job());const ss_={};allSys.forEach(x=>ss_[x]=base.swapSys?!!base.swapSys[x]:!!base.swap);ss_[sy]=!ss_[sy];
         fmt=Object.assign({},base,{swapSys:ss_});delete fmt.swap;drawOpts();drawList();drawFoot();}},"⇅ "+(sy==="_"?"All labels":sy)+(cur(sy)?" · flipped":"")))));
+    if(j&&cs.length){const cols=cableCols(j).filter(x=>x.k!=="_done").map(x=>[x.k,x.l]);
+      opts.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex-basis:100%"},h("span",{class:"status"},"Line 1 prints:"),sel("Line 1 column","l1",[["","Automatic"],...cols]),
+        h("span",{class:"status"},"Line 2 prints:"),sel("Line 2 column","l2",[["","Automatic"],["none","Nothing (one-line labels)"],...cols])));
+      if(f0.l1||f0.l2)return;}
     if(cs.length&&cs.every(isPortCable)){opts.append(h("span",{class:"status",style:"flex-basis:100%"},"Normally line 1 is the cabinet and port (1.14-1.801) and cameras add the camera name on line 2. Tap a system above to flip its two lines, then Save labels."));return;}
     opts.append(h("span",{class:"status"},"Top line:"),sel("Top line","top",[["to","To (destination)"],["from","From (source)"]]),
     sel("RU numbers","ru",[["false","Leave out RU"],["true","Keep RU"]]),sel("Separator","sep",[[",","comma ( , )"],[";","semicolon ( ; )"],[" ","space"]]));}
@@ -5718,7 +5728,7 @@ function cableLabels(jid){const m=MGR();let q="",edits={},fmt=null,fCab="",fSys=
       const upd={cables,updatedAt:Date.now()};if(fmt)upd.labelFmt=fmt;try{await db.collection("jobs").doc(j.id).update(upd);edits={};fmt=null;toast("Labels saved");drawFoot();drawList();}catch(err){writeErr(err);}}},"Save labels"));
     foot.append(h("button",{type:"button",class:"btn"+(m&&(nEd||fmtCh)?" ghost":""),onclick:()=>{if(Object.keys(edits).length||fmt){toast("Save first so the sheet matches");return;}const jj=job();if(jj)labelsExcel(jj,cablesOf(jj));}},"⬇ Excel for EZ-Mark"),
       h("button",{type:"button",class:"btn ghost",onclick:()=>{if(Object.keys(edits).length||fmt){toast("Save first so the sheet matches");return;}closeSheet();setTimeout(()=>pullLabelSheet(jid),60);}},"⬇ Sheets by pull"));}
-  box.append(h("p",{class:"status",style:"margin:0"},(cablesOf(job()||{}).every(isPortCable)?"Two lines per cable. ":"Two lines per cable, built from each cable's From and To. ")+(m?"Type over a line to change it; tap Save labels to keep it. ":"")+"The Excel file has one row per cable (Cable, Line 1, Line 2): in Easy-Mark, import it and match Line 1 / Line 2 to the label's text lines."),
+  box.append(h("p",{class:"status",style:"margin:0"},(cablesOf(job()||{}).every(isPortCable)?"Two lines per cable. ":"Two lines per cable, built from each cable's From and To. ")+(m?"Type over a line to change it; tap Save labels to keep it. ":"")+"Pick which column prints on each line. The Excel file has no column names: every row is one label (column A = line 1, column B = line 2), so nothing extra prints. In Easy-Mark, import it and match column A / B to the label's text lines."),
     opts,qIn,list,foot);
   drawOpts();drawList();drawFoot();
   openView("Labels · "+(job()||{}).name,[box]);$(".sheet").classList.add("wide");liveSheet=()=>{if(!Object.keys(edits).length&&!fmt)drawList();};}
