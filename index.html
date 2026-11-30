@@ -4286,6 +4286,7 @@ function importerBox(fields,onRows,opts){opts=opts||{};
     const hasHdr=hdr.checked,head=hasHdr?rows[0]:rows[0].map((_,i)=>"Column "+(i+1)),body=hasHdr?rows.slice(1):rows;
     const used=new Set(),map={};
     [...fields.slice(1),fields[0]].forEach(f=>{const i=head.findIndex((x,ix)=>!used.has(ix)&&f.re.test(String(x).trim().toLowerCase()));if(i>=0){map[f.k]=i;used.add(i);}});
+    if(opts.keepExtra&&map.rack==null&&map.from!=null)map.rack=map.from;
     if(map[fields[0].k]==null&&!hasHdr){const li=rows[0].findIndex(x=>LABEL_RE.test(String(x).trim()));map[fields[0].k]=li>=0?li:0;}
     const sels={};
     out.append(h("label",{class:"check",for:"impHdr",style:"text-transform:none;letter-spacing:0"},hdr,"First row is column names"),
@@ -4296,7 +4297,10 @@ function importerBox(fields,onRows,opts){opts=opts||{};
       h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},h("button",{type:"button",class:"btn small",onclick:()=>{
         const idx={};fields.forEach(f=>{const v=sels[f.k].value;if(v!=="")idx[f.k]=+v;});
         if(idx[fields[0].k]==null){toast("Pick which column is the "+fields[0].l+".");return;}
-        const recs=body.map(r=>{const o={};for(const k in idx)o[k]=(r[idx[k]]||"").trim();return o;}).filter(o=>o[fields[0].k]);
+        const usedIx=new Set(Object.values(idx));
+        const recs=body.map(r=>{const o={};for(const k in idx)o[k]=(r[idx[k]]||"").trim();
+          if(opts.keepExtra&&hasHdr){const ex={};head.forEach((hn,i)=>{const nm=String(hn||"").replace(/[.~*\[\]`]/g," ").replace(/^_+|_+$/g,"").replace(/\s+/g," ").trim(),v=String(r[i]||"").trim();if(nm&&v&&!usedIx.has(i))ex[nm]=v;});if(Object.keys(ex).length)o.extra=ex;}
+          return o;}).filter(o=>o[fields[0].k]);
         onRows(recs);rows=[];out.textContent="";paste.value="";file.value="";}},opts.go||"Import these rows")));}
   hdr.addEventListener("change",draw);
   paste.addEventListener("input",()=>{const t=paste.value;if(t.trim())useRows(parseDelimited(t));});
@@ -5279,6 +5283,45 @@ function cableHay(j,c){const ck=ckOf(j,c.id),lb=labelLines(j,c);return [c.name,c
 const cableMatch=(j,c,q)=>{const ws=String(q||"").toLowerCase().split(/\s+/).filter(Boolean);if(!ws.length)return true;const hs=cableHay(j,c),flat=hs.replace(/[^a-z0-9]/g,"");return ws.every(w=>hs.includes(w)||flat.includes(w.replace(/[^a-z0-9]/g,"")));};
 /* back from a cable's checklist: the cable list, same filters, that cable open and in view */
 const backToCable=(jid,cid)=>()=>{openCab.add(cid);cableTracker(jid);setTimeout(()=>{const el=document.querySelector('.sheet [data-cid="'+cid+'"]');if(el)el.scrollIntoView({block:"center"});},120);};
+/* every cable as one table: tap a heading to sort, pick values to filter (incl. extra columns kept from the import) */
+let ctabSort={k:"",d:1},ctabF={},ctabQ="";
+try{ctabSort=JSON.parse(localStorage.getItem("ctabSort")||"null")||ctabSort;}catch(e){}
+function cableCols(j){const cs=cablesOf(j),ss=stepsOf(j),cols=[];
+  const std=[["name","Cable ID"],["rack","Cabinet"],["from","From"],["to","To"],["type","Type"],["len","Length"],["pull","Pull"],["row","Row"],["note","Notes"]];
+  std.forEach(([k,l])=>{if(k==="from"&&cs.every(c=>(c.from||"")===(c.rack||"")))return;if(k==="name"||cs.some(c=>cabVal(c,k)))cols.push({k,l:k==="rack"&&cs.some(c=>c.from&&c.from===c.rack)?"Cabinet (source)":l,get:c=>cabVal(c,k)});});
+  const ex=[];cs.forEach(c=>{if(c.extra)Object.keys(c.extra).forEach(n=>{if(!ex.includes(n))ex.push(n);});});
+  ex.forEach(n=>{const l=cols.some(x=>x.l.toLowerCase()===n.toLowerCase())?n+" (2)":n;cols.push({k:"x:"+n,l,get:c=>String((c.extra||{})[n]||"").trim()});});
+  if(ss.length)cols.push({k:"_done",l:"Steps done",get:c=>{const n=ss.filter(st=>markOf(j,c.id,st.id)).length;return n===ss.length?"✓ Done":n+"/"+ss.length;},num:c=>ss.filter(st=>markOf(j,c.id,st.id)).length});
+  return cols;}
+function cableTable(jid){
+  const box=h("div",{class:"full stack"});
+  const qIn=h("input",{type:"search",placeholder:"Search any column","aria-label":"Search cables",autocomplete:"off",style:"width:100%",value:ctabQ});
+  qIn.addEventListener("input",()=>{ctabQ=qIn.value;draw();});
+  const sel="font:inherit;font-size:.82rem;padding:5px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);max-width:180px";
+  const body=h("div",{});
+  function draw(){const j=S.jobs.find(x=>x.id===jid);if(!j){closeSheet();return;}
+    $("#sheetTitle").textContent=j.name+" · cable table";
+    const cs=cablesOf(j),cols=cableCols(j);body.textContent="";
+    if(!cs.length){body.append(h("div",{class:"empty"},h("strong",{},"No cables yet"),MGR()?"Import a sheet in Cables & steps.":"A lead needs to add the cable list."));return;}
+    Object.keys(ctabF).forEach(k=>{if(!cols.some(c=>c.k===k))delete ctabF[k];});
+    /* filters: one drop-down per column that repeats values (cabinet, type, priority…) */
+    const fl=h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;align-items:center"});
+    cols.forEach(col=>{if(col.k==="name")return;const vals=[...new Set(cs.map(col.get).filter(Boolean))].sort(natCmp);if(vals.length<2||vals.length>80||vals.length===cs.length)return;
+      const s=h("select",{"aria-label":"Filter "+col.l,style:sel+(ctabF[col.k]?";border-color:var(--accent)":"")},h("option",{value:""},col.l+": all"),vals.map(v=>h("option",{value:v,selected:ctabF[col.k]===v},col.l+": "+v)));
+      s.addEventListener("change",()=>{if(s.value)ctabF[col.k]=s.value;else delete ctabF[col.k];draw();});fl.append(s);});
+    if(Object.keys(ctabF).length||ctabQ)fl.append(h("button",{type:"button",class:"btn ghost small",onclick:()=>{ctabF={};ctabQ="";qIn.value="";draw();}},"Clear filters"));
+    const q=ctabQ.trim().toLowerCase();
+    let list=cs.filter(c=>Object.entries(ctabF).every(([k,v])=>{const col=cols.find(x=>x.k===k);return !col||col.get(c)===v;})&&(!q||cols.some(col=>col.get(c).toLowerCase().includes(q))));
+    const sc=cols.find(x=>x.k===ctabSort.k);
+    if(sc)list=list.slice().sort((a,b)=>{const r=sc.num?sc.num(a)-sc.num(b):(sc.k==="len"||/len|length|feet|ft|meter/i.test(sc.l))&&!isNaN(parseFloat(sc.get(a)))&&!isNaN(parseFloat(sc.get(b)))?parseFloat(sc.get(a))-parseFloat(sc.get(b)):natCmp(sc.get(a),sc.get(b));return r*ctabSort.d||natCmp(a.name,b.name);});
+    const th=col=>h("th",{style:"text-align:left;white-space:nowrap;cursor:pointer;position:sticky;top:0;background:var(--panel);z-index:1",title:"Sort by "+col.l,onclick:()=>{ctabSort=ctabSort.k===col.k?{k:col.k,d:-ctabSort.d}:{k:col.k,d:1};try{localStorage.setItem("ctabSort",JSON.stringify(ctabSort));}catch(e){}draw();}},
+      col.l+(ctabSort.k===col.k?(ctabSort.d>0?" ▲":" ▼"):""));
+    body.append(fl,h("div",{class:"status"},list.length===cs.length?cs.length+" cables · tap a heading to sort":list.length+" of "+cs.length+" cables"),
+      h("div",{style:"overflow:auto;max-height:65vh;border:1px solid var(--line);border-radius:8px"},h("table",{class:"mtable",style:"font-size:.85rem"},
+        h("thead",{},h("tr",{},cols.map(th))),
+        h("tbody",{},list.map(c=>h("tr",{style:"cursor:pointer",title:"Open "+c.name,onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,c.name),60);}},
+          cols.map(col=>h("td",{style:"text-align:left;white-space:nowrap;padding:6px 8px"+(col.k==="_done"&&col.get(c)==="✓ Done"?";color:var(--ok)":"")},col.get(c)||"–"))))))));}
+  openView("Cable table",[h("div",{class:"full stack"},qIn,body)]);liveSheet=draw;draw();sheetBack=()=>cableTracker(jid);}
 function cableTracker(jid,q0,f0){
   let remainingOnly=false,trackQ=q0||"",fCab=null,fSys="";
   try{fCab=localStorage.getItem("ctCab:"+jid);fSys=localStorage.getItem("ctSys:"+jid)||"";}catch(e){}
@@ -5340,7 +5383,7 @@ function cableTracker(jid,q0,f0){
     const findBar=h("div",{class:"nfind"},h("div",{class:"nsearch"},h("span",{"aria-hidden":"true"},"🔍"),qIn));
     const viewBar=h("div",{class:"nview",style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},
         h("div",{class:"seg",role:"group","aria-label":"Show"},h("button",{type:"button","aria-pressed":String(!remainingOnly),onclick:()=>{remainingOnly=false;draw();}},"All"),h("button",{type:"button","aria-pressed":String(remainingOnly),onclick:()=>{remainingOnly=true;draw();}},"Not done")),
-        have.length?gs:null,sortSel,h("span",{id:"ctPending",class:"status"}));
+        have.length?gs:null,sortSel,isRackJob(j)?null:h("button",{type:"button",class:"btn ghost small",title:"See every column as a table you can sort and filter",onclick:()=>{closeSheet();setTimeout(()=>cableTable(jid),60);}},"▦ Table"),h("span",{id:"ctPending",class:"status"}));
     box.append(findBar,viewBar);
     requestAnimationFrame(()=>{const hd=$(".sheethd");if(hd)findBar.style.top=Math.max(0,hd.offsetHeight-18)+"px";});
 
@@ -5753,7 +5796,7 @@ function cableEditor(j){
       h("div",{class:"bulk",style:"margin-top:6px"},h("label",{for:"cbSlack",class:"status"},"Extra for slack/waste %"),sl,h("span",{class:"status"},"Set “Feet per unit” on material items (e.g. 1000 for a box) to compare.")));}
   const addStep=n=>{if(steps.some(x=>x.name.toLowerCase()===n.toLowerCase()))return;steps.push({id:nid("s"),name:n});drawSteps();};
   const addRecs=(recs,replace)=>{if(replace)cables=[];const byName=new Map(cables.map(c=>[c.name,c]));let add=0,upd=0;
-    recs.forEach(r=>{const name=(r.name||"").trim();if(!name)return;const ex=byName.get(name);if(r.tagOnly&&!ex)return;const data={};["rack","pull","len","type","from","to","note","sheet","tag"].forEach(k=>{if(r[k]!=null&&String(r[k]).trim()!=="")data[k]=String(r[k]).trim();});if(Array.isArray(r.label))data.label=r.label.slice();
+    recs.forEach(r=>{const name=(r.name||"").trim();if(!name)return;const ex=byName.get(name);if(r.tagOnly&&!ex)return;const data={};["rack","pull","len","type","from","to","note","sheet","tag"].forEach(k=>{if(r[k]!=null&&String(r[k]).trim()!=="")data[k]=String(r[k]).trim();});if(Array.isArray(r.label))data.label=r.label.slice();if(r.extra&&typeof r.extra==="object")data.extra=Object.assign({},(ex&&ex.extra)||{},r.extra);
       if(ex){Object.assign(ex,data);upd++;}else{const c=Object.assign({id:nid("c"),name},data);cables.push(c);byName.set(name,c);add++;}});
     drawCables();drawMat();toast((add?"Added "+add:"")+(add&&upd?", ":"")+(upd?"updated "+upd:"")+(add||upd?" cables":"Nothing new to add"));};
   const paste=h("textarea",{id:"cbPaste",placeholder:"One cable per line, in pull order\ne.g.\nKNC3A-C12-001\nKNC3A-C12-002",style:"min-height:80px"});
@@ -5766,7 +5809,7 @@ function cableEditor(j){
   const bv=h("input",{id:"bkVal",placeholder:"Value","aria-label":"Value"});
   const bulkApply=()=>{const a=Math.max(1,parseInt(bf.value)||1),b=Math.min(cables.length,parseInt(bt.value)||0);if(!cables.length||b<a){toast("Check the row numbers.");return;}
     for(let i=a-1;i<b;i++)cables[i][bk.value]=bv.value;drawCables();drawMat();toast("Set "+(b-a+1)+" cables");};
-  const impWrap=h("div",{hidden:true});impWrap.append(importerBox(CABLE_FIELDS,recs=>{addRecs(recs,false);impWrap.hidden=true;},{go:"Add these cables"}));
+  const impWrap=h("div",{hidden:true});impWrap.append(importerBox(CABLE_FIELDS,recs=>{addRecs(recs,false);impWrap.hidden=true;},{go:"Add these cables",keepExtra:true}));
   const lwbWrap=h("div",{hidden:true});lwbWrap.append(labelWorkbookBox(j,(recs,syss)=>{syss.forEach(x=>{if(!sysOrder.includes(x))sysOrder.push(x);});drawSys();addRecs(recs,false);lwbWrap.hidden=true;}));
   const sysBox=h("div",{class:"chips",style:"gap:6px;align-items:center"});
   function drawSys(){sysBox.textContent="";sysOrder.forEach((x,i)=>sysBox.append(h("span",{class:"chip"},(i+1)+". "+x,
@@ -5804,7 +5847,7 @@ function cableEditor(j){
       h("button",{type:"button",class:"btn ghost small",onclick:genRange},"Add range"))),
     h("div",{class:"field full"},h("span",{class:"flabel"},"Material check (from your Material list)"),matBox)],
     async()=>{const ss=steps.filter(x=>(x.name||"").trim()).map(x=>({id:x.id,name:x.name.trim(),split:isSplit(x)}));
-      const cc=cables.filter(x=>(x.name||"").trim()).map(x=>{const o={id:x.id,name:x.name.trim()};["rack","pull","len","type","from","to","note","sheet","tag"].forEach(k=>{if(x[k])o[k]=String(x[k]).trim();});if(Array.isArray(x.label)&&x.label.some(Boolean))o.label=x.label;return o;});
+      const cc=cables.filter(x=>(x.name||"").trim()).map(x=>{const o={id:x.id,name:x.name.trim()};["rack","pull","len","type","from","to","note","sheet","tag"].forEach(k=>{if(x[k])o[k]=String(x[k]).trim();});if(Array.isArray(x.label)&&x.label.some(Boolean))o.label=x.label;if(x.extra&&typeof x.extra==="object"&&Object.keys(x.extra).length)o.extra=x.extra;return o;});
       /* a new system goes into every cabinet: one task per cabinet, like the others */
       const upd={steps:ss,cables:cc,typeMat,slack,sysOrder:sysOrder.filter(Boolean),updatedAt:Date.now()};
       {const was=sysOrderOf(j),fresh=sysOrder.filter(x=>x&&!was.includes(x)),ph=phasesOf(j).filter(p=>p.cab);
@@ -6271,7 +6314,7 @@ function jobWizard(){
           h("div",{class:"field"},h("label",{for:"wzFile"},"Label workbook (.xlsx)"),file),sm,nav("Next",null,h("button",{type:"button",class:"btn ghost",onclick:()=>{W.recs=null;next();}},"Skip for now")));show();}
       else{const sm=h("div",{class:"status"},W.fiber?"✓ "+W.fiber.length+" cables loaded":"");
         body.append(...q("Load the cable list","Excel, CSV, or copy and paste from a sheet. Scans and the cable checklist get turned on for fiber."),
-          importerBox(CABLE_FIELDS,recs=>{W.fiber=recs;sm.textContent="✓ "+recs.length+" cables loaded";},{go:"Use these cables"}),sm,
+          importerBox(CABLE_FIELDS,recs=>{W.fiber=recs;sm.textContent="✓ "+recs.length+" cables loaded";},{go:"Use these cables",keepExtra:true}),sm,
           nav("Next",null,h("button",{type:"button",class:"btn ghost",onclick:()=>{W.fiber=null;next();}},"Skip for now")));}
       return;}
     if(scr==="cabinets"){
@@ -6330,7 +6373,7 @@ function jobWizard(){
       const plan=cabSysPlan(W.cabs,sy);phases=plan.phases;tasks=plan.tasks;}
     let cables=[];
     if(W.kind==="cat6"&&W.recs)cables=W.recs.filter(r=>!r.tagOnly).map(r=>{const o={id:nid("c"),name:r.name,rack:r.rack,type:r.type};["from","sheet","tag","label"].forEach(k=>{if(r[k])o[k]=r[k];});return o;});
-    if(W.kind==="fiber"&&W.fiber)cables=W.fiber.map(r=>{const o={id:nid("c"),name:String(r.name).trim()};["rack","pull","len","type","from","to","note"].forEach(k=>{if(r[k]&&String(r[k]).trim())o[k]=String(r[k]).trim();});return o;});
+    if(W.kind==="fiber"&&W.fiber)cables=W.fiber.map(r=>{const o={id:nid("c"),name:String(r.name).trim()};["rack","pull","len","type","from","to","note"].forEach(k=>{if(r[k]&&String(r[k]).trim())o[k]=String(r[k]).trim();});if(r.extra)o.extra=Object.assign({},r.extra);return o;});
     const body_={name:W.name.trim(),start:W.start||TODAY(),days:0,weeks:W.weeks,phases,tasks,crew:[...W.crew],projectId:"",loc:null,site:"",techs:W.crew.size,scope:"",conf:"locked",pri:3,notes:"",
       scanCk:W.kind==="fiber",kind:W.kind,cabinets:W.cabs.slice(),cables,steps,createdAt:Date.now(),updatedAt:Date.now(),by:myId||"",addedBy:myId||"",addedAt:Date.now()};
     if(W.kind==="cat6")body_.sysOrder=W.syss.length?W.syss:SYS_ORDER_DEFAULT.slice();
