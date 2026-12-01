@@ -1757,6 +1757,18 @@ function reviewPanel(grid){const list=toReview();if(!list.length)return;
 function moreBtn(title,items){items=items.filter(Boolean);if(!items.length)return null;
   return h("button",{type:"button",class:"btn ghost small more","aria-label":"More options",title:"More options",onclick:e=>{e.stopPropagation();
     openView(title,[h("div",{class:"full stack",style:"gap:8px"},items.map(([ic,l,f])=>h("button",{type:"button",class:"emenu",onclick:()=>{closeSheet();setTimeout(f,60);}},h("span",{class:"ic","aria-hidden":"true"},ic),h("span",{},h("strong",{},l)),h("span",{class:"go"},"›"))))]);}},"⋯");}
+/* nobody working a task: say where the people on it (or on the whole job) are today */
+function renameTask(jid,tid){const j=S.jobs.find(x=>x.id===jid),t=j&&tasksOf(j).find(x=>x.id===tid);if(!t)return;
+  const same=tasksOf(j).filter(x=>x.id!==t.id&&x.name===t.name);
+  openSheet("Rename task",[field({id:"rnName",label:"New name",value:t.name,full:true}),
+    same.length?field({id:"rnAll",label:"Also rename the other "+same.length+" “"+t.name+"” task"+(same.length>1?"s":"")+" on this job",type:"checkbox",value:true,full:true}):null].filter(Boolean),
+    async()=>{const nm=val("rnName").trim();if(!nm){formErr("Type a name");return false;}const all=same.length&&val("rnAll");const jj=S.jobs.find(x=>x.id===jid);
+      const tasks=tasksOf(jj).map(x=>x.id===t.id||(all&&x.name===t.name)?Object.assign({},x,{name:nm}):x);
+      await db.collection("jobs").doc(jid).update({tasks,updatedAt:Date.now()});logEvent("Renamed “"+t.name+"” to “"+nm+"”"+(all?" ("+(same.length+1)+" tasks)":"")+" · "+jj.name,{ev:"edit",jobId:jid});toast("Renamed");});}
+function whereCrew(j,t,d){const ids=[...new Set([...crewOn(t,d),...crewOn(j,d)])];if(!ids.length)return "No crew yet";
+  const out=ids.map(x=>{const n=(techById(x)||{}).name||"";if(!n)return "";if(offRec(x,d))return n+" (off today)";const a=assignOn(x,d);
+    if(a&&a!==j)return n+" (on "+a.name+" today)";if(a===j){const o=taskFor(j,x,d);return o&&o.id!==t.id?n+" (on "+o.name+")":"";}return n+" (not on today's board)";}).filter(Boolean);
+  return out.length?"Crew elsewhere: "+out.join(", "):"No crew yet";}
 function taskRow(j,t,d){
   const [st,lbl]=taskStatus(j,t,d);
   const crew=st==="active"?workingOn(j,d).filter(x=>(taskFor(j,x,d)||{}).id===t.id):crewOn(t,d);
@@ -1764,7 +1776,7 @@ function taskRow(j,t,d){
   const step=stepForTask(j,t),sp=step?stepCount(j,step.id)+"/"+cablesOf(j).length+" "+step.name.toLowerCase():"";
   const cs=tstate(j,t),csTxt=cs&&st!=="done"?(cs.state==="working"?"Working since "+fmtTime(cs.at):cs.state==="hold"?"Crew says on hold: "+(cs.reason||""):""):"";
   const sub=[csTxt,st==="wait"?waitTxt({job:j,task:t,waits:waitsOn(j,t,d)}):"",st==="hold"?(t.hold||j.hold||{}).reason||"":"",st==="done"&&t.doneOn?"Done "+fmtS(t.doneOn)+(t.crewDone&&t.doneBy?" by "+(names[t.doneBy]||"crew"):""):"",
-    crew.length?(st==="active"?"On it: ":"Crew: ")+crewNames(crew):(st==="done"||elsewhere.length?"":"No crew yet"),elsewhere.length?"Also on it: "+elsewhere.join(", "):"",step&&cablePill(j,t)?"":sp].filter(Boolean).join(" · ");
+    crew.length?(st==="active"?"On it: ":"Crew: ")+crewNames(crew):(st==="done"||elsewhere.length?"":whereCrew(j,t,d)),elsewhere.length?"Also on it: "+elsewhere.join(", "):"",step&&cablePill(j,t)?"":sp].filter(Boolean).join(" · ");
   const m=MGR(),btn=(l,f,pri)=>h("button",{type:"button",class:"btn "+(pri?"":"ghost ")+"small",onclick:f},l);
   return h("div",{class:"titem"+(st==="done"?" done":"")},
     h("span",{class:"st "+st},lbl),
@@ -1774,7 +1786,7 @@ function taskRow(j,t,d){
       m&&st==="wait"?btn("Start now",()=>startEarly(j,t)):null,
       m&&(st==="active"||st==="planned")?btn("Done",()=>taskDone(j,t),st==="active"):null,
       m&&st==="done"?btn("Reopen",()=>reopenTask(j,t)):null,
-      m&&st!=="done"?moreBtn(t.name,[st==="active"?["👷","Change crew",()=>crewForm(j,d)]:null,st==="active"?["⏸","Put on hold",()=>holdForm(j,t)]:null,st==="wait"?["✓","Mark done",()=>taskDone(j,t)]:null]):null));}
+      m&&st!=="done"?moreBtn(t.name,[["✏️","Rename",()=>renameTask(j.id,t.id)],st==="active"?["👷","Change crew",()=>crewForm(j,d)]:null,st==="active"?["⏸","Put on hold",()=>holdForm(j,t)]:null,st==="wait"?["✓","Mark done",()=>taskDone(j,t)]:null]):null));}
 function jobPanel(j){
   const d=TODAY(),pct=jobPct(j),m=MGR(),pj=projById(j.projectId),pg=jobProgress(j);
   const box=h("div",{class:"dpanel"});
@@ -6885,7 +6897,7 @@ const FIBER_STEP_SUGG=["Pull","Dress","Terminate/Splice","Label","Test","VFL","C
 function wizBuiltins(){return[
   {key:"cat6",name:"Cat6 cabinet pulls",kind:"cat6",icon:"🟦",desc:"Label workbook, pulls by cabinet and system",steps:CAB_STEPS_DEFAULT.slice(),scan:{}},
   {key:"reel",name:"Reel fiber pulls",kind:"fiber",icon:"🟨",desc:"Cable list, pulled off the reel",steps:["Pull","Dress","Terminate/Splice","Label","Test"],scan:{},task:"Fiber pulls"},
-  {key:"torpedo",name:"Torpedo pulls",kind:"fiber",icon:"🟧",desc:"Pre-terminated trunks",steps:["Pull","Dress","Label","VFL"],scan:{cable:true,src:true,dst:true},task:"Trunk pulls"},
+  {key:"torpedo",name:"Torpedo pulls",kind:"fiber",icon:"🟧",desc:"Pre-terminated trunks",steps:["Pull","Dress","Label","VFL"],scan:{cable:true,src:true,dst:true},task:"Fiber pull"},
   {key:"racks",name:"Rack install",kind:"racks",icon:"🗄",desc:"Zone, prints, rack labels, rows",steps:rackInit().steps.map(x=>x.name),scan:{}},
   {key:"other",name:"Other work",kind:"other",icon:"📋",desc:"No cables, just phases and tasks",steps:[],scan:{}}];}
 const KIND_NAME={cat6:"Cat6 style",fiber:"Fiber style",racks:"Rack install",other:"Other work"};
