@@ -6346,15 +6346,17 @@ function shotLabels(){const o=slOpts();let recs=[],shots=[],busy=false;
     return recs.map((r,i)=>[r,i]).sort((A,B)=>{const a=A[0].row[k]||"",b=B[0].row[k]||"";return (!a)-(!b)||natCmp(a,b)||A[1]-B[1];}).map(x=>x[0]);};
   const out=(flip)=>labelRowsOut(ordered().map(r=>{const l=lines(r);return flip?[l[1],l[0]]:l;}));
   function labelRowsOut(ls){return ls.filter(l=>l[0]||l[1]);}
-  async function download(flip){const rows=out(flip);if(!rows.length){toast("No labels yet");return;}
-    try{const X=await loadXlsx();const ws=X.utils.aoa_to_sheet(rows);ws["!cols"]=[{wch:30},{wch:30}];const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,"Labels");
+  /* one workbook, a tab per end: "Rack end" (line 1 on top) and "2-post end" (flipped) */
+  async function download(){const A=out(false),B=out(true);if(!A.length){toast("No labels yet");return;}
+    try{const X=await loadXlsx(),wb=X.utils.book_new();
+      [["Rack end",A],["2-post end",B]].forEach(([n,rows])=>{const ws=X.utils.aoa_to_sheet(rows);ws["!cols"]=[{wch:30},{wch:30}];X.utils.book_append_sheet(wb,ws,n);});
       const nm=(recs[0]&&recs[0].rack||"fiber").replace(/[^\w\- ]+/g,"").trim();
-      X.writeFile(wb,nm+" labels "+(flip?"2-post end":"rack end")+".xlsx");toast(rows.length+" labels downloaded");}
+      X.writeFile(wb,nm+" labels.xlsx");toast(A.length+" labels × 2 ends downloaded");}
     catch(e){toast("Couldn't make the Excel file. Check your signal and try again.");}}
   const inp=(r,k,w)=>{const e=h("input",{type:"text",value:r[k],"aria-label":k,style:"font:inherit;font-size:.85rem;padding:4px 6px;width:"+w+";border:1px solid var(--line);border-radius:6px;background:"+(r.hard.includes(k)?"#fff3b0;color:#222":"var(--panel);color:var(--ink)")});
     e.addEventListener("change",()=>{r[k]=e.value.trim();r.hard=r.hard.filter(x=>x!==k);draw();});return e;};
   function draw(){box.textContent="";
-    box.append(h("p",{style:"margin:0"},"Pick screenshots of the run sheet (as many as you want). Line 1 = Rack + PP #, line 2 = 2 Post Rack Location + SPP#. You get two EZ-Mark files: the rack end and the 2-post end (flipped). Use the same files for the cable wraps and the panel labels."),
+    box.append(h("p",{style:"margin:0"},"Pick screenshots of the run sheet (as many as you want). Line 1 = Rack + PP #, line 2 = 2 Post Rack Location + SPP#. You get one EZ-Mark Excel file with a tab for the rack end and a tab for the 2-post end (flipped). Use the same files for the cable wraps and the panel labels."),
       h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("button",{type:"button",class:"btn",disabled:busy,onclick:()=>phIn.click()},recs.length?"📷 Add more screenshots":"📷 Pick screenshots"),phIn,note,
         recs.length?h("button",{type:"button",class:"btn ghost small",disabled:busy,onclick:()=>confirmBox("Start over?","This clears the "+recs.length+" rows read so far.","Clear",()=>{recs=[];shots.forEach(u=>URL.revokeObjectURL(u));shots=[];draw();})},"Start over"):null),
       h("span",{class:"status"},"Screenshots are read on this device, not uploaded."));
@@ -6379,10 +6381,9 @@ function shotLabels(){const o=slOpts();let recs=[],shots=[],busy=false;
           h("td",{},h("button",{type:"button",class:"iconbtn","aria-label":"Remove this row",onclick:()=>{recs.splice(recs.indexOf(r),1);draw();}},"✕")));}))),
       shots.length?h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;align-items:center"},h("span",{class:"status"},"Your screenshots:"),shots.map((u,i)=>h("a",{href:u,target:"_blank",rel:"noopener",title:"Open screenshot "+(i+1)},h("img",{src:u,alt:"Screenshot "+(i+1),style:"height:46px;max-width:140px;object-fit:cover;border:1px solid var(--line);border-radius:6px"})))):null,
       h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;position:sticky;bottom:0;background:var(--panel);padding:8px 0"},
-        h("button",{type:"button",class:"btn",onclick:()=>download(false)},"⬇ Rack end (from)"),
-        h("button",{type:"button",class:"btn",onclick:()=>download(true)},"⬇ 2-post end (destination)"),
+        h("button",{type:"button",class:"btn",onclick:()=>download()},"⬇ Excel for EZ-Mark (both ends)"),
         h("button",{type:"button",class:"btn ghost small",onclick:async()=>{try{await navigator.clipboard.writeText(out(false).map(l=>l.join("\t")).join("\n"));toast("Copied. Paste into Excel (A1).");}catch(e){toast("Couldn't copy on this device");}}},"📋 Copy rack end")),
-      h("p",{class:"status",style:"margin:0"},"Each file: column A = line 1, column B = line 2, no header row, one row per label. In EZ-Mark, import it into the cable-wrap label and again into the panel label."));}
+      h("p",{class:"status",style:"margin:0"},"One file with two tabs: “Rack end” and “2-post end” (lines flipped). On each tab column A = line 1, column B = line 2, no header row, one row per label. In EZ-Mark, pick the tab when you import; use the same tabs for the cable wraps and the panel labels."));}
   draw();openView("🏷 Labels from screenshots",[box]);$(".sheet").classList.add("wide");}
 function cableLabels(jid){const m=MGR();let q="",edits={},fmt=null,fCab="",fSys="";
   try{fCab=localStorage.getItem("ctCab:"+jid)||"";fSys=localStorage.getItem("ctSys:"+jid)||"";}catch(e){}
