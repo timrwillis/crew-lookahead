@@ -5474,6 +5474,29 @@ function cableCols(j){const cs=cablesOf(j),ss=stepsOf(j),cols=[];
   ex.forEach(n=>{const l=cols.some(x=>x.l.toLowerCase()===n.toLowerCase())?n+" (2)":n;cols.push({k:"x:"+n,l,get:c=>String((c.extra||{})[n]||"").trim()});});
   if(ss.length)cols.push({k:"_done",l:"Steps done",get:c=>{const n=ss.filter(st=>markOf(j,c.id,st.id)).length;return n===ss.length?"✓ Done":n+"/"+ss.length;},num:c=>ss.filter(st=>markOf(j,c.id,st.id)).length});
   return cols;}
+/* edit one cable: every field plus the columns kept from the import (managers) */
+function editCable(jid,cid,back){const j=S.jobs.find(x=>x.id===jid),c0=j&&cablesOf(j).find(x=>x.id===cid);if(!c0)return;
+  const F=[["name","Cable ID"],["rack","Cabinet"],["from","From / source"],["to","To / destination"],["type",isRackJob(j)?"Rack type":"System / type"],["len","Length"],["pull","Pull"],["note","Notes"]];
+  const inp={},exIn=[],grid=h("div",{style:"display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px"});
+  const fld=(id,label,val,ph)=>{const i=h("input",{type:"text",id,value:val||"",placeholder:ph||"",autocomplete:"off",style:"width:100%"});return [i,h("div",{class:"field"},h("label",{for:id},label),i)];};
+  F.forEach(([k,l])=>{const [i,el]=fld("ec-"+k,l,c0[k]);inp[k]=i;grid.append(el);});
+  const exBox=h("div",{style:"display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px"});
+  const addEx=(n,v,isNew)=>{const id="ec-x"+exIn.length,val=h("input",{type:"text",id,value:v||"",autocomplete:"off",style:"width:100%"});
+    const nm=isNew?h("input",{type:"text",placeholder:"Column name","aria-label":"New column name",value:n||"",style:"width:100%;margin-bottom:4px"}):null;
+    exIn.push({n,nm,val});exBox.append(h("div",{class:"field"},nm||h("label",{for:id},n),val));return nm||val;};
+  Object.entries(c0.extra||{}).forEach(([n,v])=>addEx(n,v));
+  const save=async()=>{const jj=S.jobs.find(x=>x.id===jid);if(!jj)return;const cs=cablesOf(jj).slice(),ix=cs.findIndex(x=>x.id===cid);if(ix<0){toast("That cable was removed");closeSheet();return;}
+    const nmv=inp.name.value.trim();if(!nmv){toast("The cable needs an ID");inp.name.focus();return;}
+    if(cs.some((x,i)=>i!==ix&&String(x.name||"").trim().toLowerCase()===nmv.toLowerCase())){toast("Another cable is already called "+nmv);inp.name.focus();return;}
+    const c=Object.assign({},cs[ix]);F.forEach(([k])=>{const v=inp[k].value.trim();if(v)c[k]=v;else delete c[k];});c.name=nmv;
+    const ex={};exIn.forEach(e=>{const n=String(e.nm?e.nm.value:e.n).replace(/[.~*\[\]`]/g," ").replace(/\s+/g," ").trim(),v=e.val.value.trim();if(n&&v)ex[n]=v;});
+    if(Object.keys(ex).length)c.extra=ex;else delete c.extra;
+    cs[ix]=c;try{await db.collection("jobs").doc(jid).update({cables:cs,updatedAt:Date.now()});toast("Saved "+nmv);closeSheet();setTimeout(()=>(back||backToCable(jid,cid))(),60);}catch(err){writeErr(err);}};
+  openView("Edit cable · "+c0.name,[h("div",{class:"full stack",style:"gap:12px"},grid,
+    h("div",{class:"flabel"},"Other columns"),exBox,h("p",{class:"status",style:"margin:0"},"Clear a box to remove that value. Step check-offs stay with the cable even if you change its ID."),
+    h("div",{},h("button",{type:"button",class:"btn ghost small",onclick:()=>{const el=addEx("","",true);el.focus();}},"＋ Add a column")),
+    h("div",{class:"actions",style:"display:flex;gap:8px;justify-content:flex-end"},h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(()=>(back||backToCable(jid,cid))(),60);}},"Cancel"),h("button",{type:"button",class:"btn",onclick:save},"Save")))]);
+  sheetBack=back||backToCable(jid,cid);setTimeout(()=>inp.name.focus(),80);}
 function cableTable(jid){
   const box=h("div",{class:"full stack"});
   const qIn=h("input",{type:"search",placeholder:"Search any column","aria-label":"Search cables",autocomplete:"off",style:"width:100%",value:ctabQ});
@@ -5515,8 +5538,9 @@ function cableTable(jid){
       col.l+(()=>{const i=ctabSort.findIndex(x=>x.k===col.k);return i<0?"":(ctabSort[i].d>0?" ▲":" ▼")+(ctabSort.length>1?String(i+1):"");})());
     body.append(sortBar,fl,h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("span",{class:"status",style:"flex:1"},(list.length===cs.length?cs.length+" cables":list.length+" of "+cs.length+" cables")+(ctabSort.length?"":" · in pull order")),MGR()?h("button",{type:"button",class:"btn ghost small",title:"Add info from another document to these cables",onclick:()=>{closeSheet();setTimeout(()=>cableInfoImport(jid),60);}},"＋ Add info from a document"):null,orderBtn),
       h("div",{style:"overflow:auto;max-height:65vh;border:1px solid var(--line);border-radius:8px"},h("table",{class:"mtable",style:"font-size:.85rem"},
-        h("thead",{},h("tr",{},h("th",{style:"text-align:left;position:sticky;top:0;background:var(--panel);z-index:1",title:"Pull order"},"#"),cols.map(th))),
+        h("thead",{},h("tr",{},MGR()?h("th",{style:"position:sticky;top:0;background:var(--panel);z-index:1"},""):null,h("th",{style:"text-align:left;position:sticky;top:0;background:var(--panel);z-index:1",title:"Pull order"},"#"),cols.map(th))),
         h("tbody",{},list.map(c=>h("tr",{style:"cursor:pointer",title:"Open "+c.name,onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,c.name),60);}},
+          MGR()?h("td",{style:"padding:2px 4px"},h("button",{type:"button",class:"iconbtn","aria-label":"Edit "+c.name,title:"Edit "+c.name,style:"min-width:36px;min-height:32px",onclick:e=>{e.stopPropagation();closeSheet();setTimeout(()=>editCable(jid,c.id,()=>cableTable(jid)),60);}},"✏️")):null,
           h("td",{style:"text-align:left;padding:6px 8px;color:var(--muted)"},String(pos.get(c.id)+1)),cols.map(col=>h("td",{style:"text-align:left;white-space:nowrap;padding:6px 8px"+(col.k==="_done"&&col.get(c)==="✓ Done"?";color:var(--ok)":"")},col.get(c)||"–"))))))));}
   openView("Cable table",[h("div",{class:"full stack"},qIn,body)]);liveSheet=draw;draw();sheetBack=()=>cableTracker(jid);}
 /* ===== ADD INFO TO CABLES (Nov 30) =====
@@ -5861,7 +5885,7 @@ function cableTracker(jid,q0,f0){
             onclick:e=>scanIds.has(st.id)?(closeSheet(),setTimeout(()=>ckSheet(j.id,c.id,backToCable(j.id,c.id),scanKindsFor(j,st.id)),60)):sp?signOff(j.id,c.id,st.id):queueMark(j,c.id,st.id,e.currentTarget,()=>recolor(el,j,c))},m?"✓ "+st.name:scanIds.has(st.id)?"📷 "+st.name:sp?(pp.length?"✎ "+st.name+" ("+pp.length+")":"✎ "+st.name):st.name);}));
         el.append(steps);
         {const ck=ckOf(j,c.id),sn=ckScanN(ck),inn=ckItemN(ck);
-          el.append(h("div",{class:"cdet"},h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>ckSheet(j.id,c.id,backToCable(j.id,c.id),["serial","qr","src","dst"].filter(k=>!(ck[k]||"").trim())),60);}},"📋 Checklist & scans · "+sn+"/4 scanned · "+inn+"/5 checked"),ckProblems(ck).length?h("span",{style:"color:var(--over);margin-left:6px"},"⚠"):null));}
+          el.append(h("div",{class:"cdet"},MGR()?h("button",{type:"button",class:"btn ghost small",style:"margin-right:6px",onclick:()=>{closeSheet();setTimeout(()=>editCable(j.id,c.id),60);}},"✏️ Edit cable"):null,h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>ckSheet(j.id,c.id,backToCable(j.id,c.id),["serial","qr","src","dst"].filter(k=>!(ck[k]||"").trim())),60);}},"📋 Checklist & scans · "+sn+"/4 scanned · "+inn+"/5 checked"),ckProblems(ck).length?h("span",{style:"color:var(--over);margin-left:6px"},"⚠"):null));}
         if(ss.some(st=>markOf(j,c.id,st.id)))el.append(h("ol",{class:"ctl","aria-label":c.name+" history"},ss.map(st=>{const m=markOf(j,c.id,st.id);
           return h("li",{class:m?"on":""},h("span",{class:"ctn"},st.name),h("span",{class:"ctw"},m?(m.by?realName(m.by)||"Someone":"")+(m.at?" · "+fmt(new Date(m.at),{month:"short",day:"numeric"})+" "+fmtTime(m.at):""):"Not yet"));})));
         issuesOf(j,c.id).forEach(i=>{const ph=(i.photos||[]).map(id=>S.files.find(f=>f.id===id)).filter(Boolean);
