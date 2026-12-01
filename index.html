@@ -1571,6 +1571,7 @@ function quickAdd(){const can=CAN_POST(),m=MGR(),go=fn=>()=>{closeSheet();setTim
     m?["🗓","Time off","Add time off for someone",()=>offForm(null)]:(can?["🗓","Request time off","PTO, classes, advance notice",()=>requestForm()]:null),
     m?["👷","Add tech","Or a temporary helper",()=>techForm(null)]:null,
     m?["📦","Material item","Add to stock",()=>matForm(null)]:null,
+    m?["🏷","Labels from screenshots","Run-sheet screenshots → EZ-Mark files",()=>shotLabels()]:null,
     m?["🧰","Tool list","Tools for each step and the crew list",()=>toolLibSheet()]:null,
     ["💬","Send feedback","Something confusing, broken, or an idea",()=>feedbackForm()]].filter(Boolean);
   openView("Add",[h("div",{class:"full moregrid qagrid"},items.map(([ic,l,sub,fn])=>h("button",{type:"button",class:"moreitem",onclick:go(fn)},h("span",{class:"mi qi","aria-hidden":"true"},ic),h("span",{},h("strong",{},l),h("small",{},sub)))))]);}
@@ -6296,6 +6297,93 @@ function pullLabelSheet(jid,pre){const j=S.jobs.find(x=>x.id===jid);if(!j)return
       (labelFmt(j).l1||labelFmt(j).l2)?h("p",{class:"status",style:"margin:0"},"Each sheet prints the columns you picked on the Labels screen (line 1 in column A, line 2 in column B; one column if line 2 is Nothing). No header row and no blank rows, so every row is a label."):h("p",{class:"status",style:"margin:0"},"BMS and WAPs: one column (1.14-1.801). Cameras: two columns (port and camera name, flipped if you swapped them on the Labels screen). AP names: their own “AP Labels” sheet with two columns. No header row and no blank rows, so every row is a label."),
       h("button",{type:"button",class:"btn",disabled:!sel.size,onclick:()=>pullLabelWorkbook(S.jobs.find(x=>x.id===jid)||j,{keys:[...sel],loose})},sel.size?"⬇ Download "+sel.size+" sheet"+(sel.size>1?"s":""):"Pick at least one system"));}
   draw();openView("EZ-Mark labels by pull",[box]);}
+/* ---- Labels from screenshots (Dec 2026): screenshots of a fiber run sheet (Rack · PP # · … · SPP# · 2 Post Rack Location) → EZ-Mark Excel files.
+   Line 1 = rack + PP (PP→SPP if on), line 2 = 2-post location + SPP. Two files: rack end (line 1 on top) and 2-post end (flipped); the same files feed
+   cable wraps and panel labels. Read on this device with photoTable, nothing uploaded. Not tied to a job. */
+const SL_KEY="cl_shotlbl";
+function slOpts(){let o={};try{o=JSON.parse(localStorage.getItem(SL_KEY)||"{}")||{};}catch(e){}return Object.assign({sep:", ",pp2spp:true,sort:""},o);}
+function slSave(o){try{localStorage.setItem(SL_KEY,JSON.stringify({sep:o.sep,pp2spp:o.pp2spp,sort:o.sort}));}catch(e){}}
+/* which column is which: header names first, then what the values look like */
+function slMap(rows){const head=(rows[0]||[]).map(x=>String(x||"").trim()),body=rows.slice(1),n=Math.max(head.length,...body.map(r=>r.length));
+  const vals=i=>body.map(r=>String(r[i]||"").trim()).filter(Boolean),share=(i,re)=>{const v=vals(i);return v.length?v.filter(x=>re.test(x)).length/v.length:0;};
+  const m={},taken=new Set(),byHead=(k,re)=>{const i=head.findIndex((x,ix)=>!taken.has(ix)&&re.test(x));if(i>=0){m[k]=i;taken.add(i);}};
+  byHead("spp",/^s\s*p\s*p\s*[#*]?$/i);byHead("pp",/^p\s*p\s*[#*]?$/i);byHead("loc2",/2\s*post|post\s*rack|rack\s*loc/i);byHead("rack",/^rack$/i);
+  const best=(k,score)=>{if(m[k]!=null)return;let bi=-1,bs=0.5;for(let i=0;i<n;i++){if(taken.has(i))continue;const s=score(i);if(s>bs){bs=s;bi=i;}}if(bi>=0){m[k]=bi;taken.add(bi);}};
+  best("spp",i=>share(i,/^s\s*p\s*p\s*\d+$/i));best("pp",i=>share(i,/^p\s*p\s*\d+$/i));
+  /* locations: letters+numbers with 2+ dashes; 3+ dashes = the 2-post side (MCI12-1-283-162), fewer = the rack (MCI12-4-18) */
+  best("loc2",i=>share(i,/^[A-Z]+\d*(-\w+){3,}$/i));best("rack",i=>share(i,/^[A-Z]+\d*(-\w+){2}$/i));
+  if(m.rack==null)best("rack",i=>share(i,/^[A-Z]+\d*(-\w+){1,}$/i)&&!/tag/i.test(head[i]||"")?share(i,/^[A-Z]+\d*(-\w+){1,}$/i):0);
+  return m;}
+const slPort=(v,toSpp)=>{v=String(v||"").trim().replace(/\s+/g,"");if(!v)return "";const mm=v.match(/^(s?)pp(\d+\w*)$/i);if(!mm)return v;return ((toSpp||mm[1])?"SPP":"PP")+mm[2];};
+/* the site prefix (MCI12) is the same on both locations: snap misreads (MCI112, MC112) to the common one */
+function slFixPrefix(recs){const cnt={};recs.forEach(r=>["rack","loc2"].forEach(k=>{const p=(r[k]||"").split("-")[0];if(p)cnt[p]=(cnt[p]||0)+1;}));
+  const top=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a])[0];let n=0;if(!top)return 0;
+  recs.forEach(r=>["rack","loc2"].forEach(k=>{const v=r[k]||"",i=v.indexOf("-"),p=i<0?v:v.slice(0,i);if(!p||p===top||i<0)return;
+    if(ptDist(p.toUpperCase(),top.toUpperCase())<=1&&cnt[top]>=2*(cnt[p]||0)){r[k]=top+v.slice(i);n++;}}));return n;}
+function shotLabels(){const o=slOpts();let recs=[],shots=[],busy=false;
+  const box=h("div",{class:"full stack",style:"gap:10px"}),note=h("span",{class:"status"});
+  const phIn=h("input",{type:"file",accept:"image/*",multiple:true,style:"display:none"});
+  phIn.addEventListener("change",async()=>{const fs=[...phIn.files];phIn.value="";if(!fs.length||busy)return;busy=true;draw();
+    let prevMap=null,prevN=0,added=0,bad=0;
+    try{for(let i=0;i<fs.length;i++){const say=t=>{note.textContent=(fs.length>1?"Screenshot "+(i+1)+" of "+fs.length+": ":"")+(t||"");};
+        const res=await photoTable([fs[i]],say);const rows=res.rows||[];
+        let m=slMap(rows);const ncol=(rows[0]||[]).length;
+        if((m.rack==null||m.loc2==null)&&prevMap&&prevN===ncol)m=prevMap;
+        if(m.rack==null&&m.loc2==null){bad++;continue;}prevMap=m;prevN=ncol;
+        const url=URL.createObjectURL(fs[i]),si=shots.length;shots.push(url);
+        rows.slice(1).forEach((r,ri)=>{const g=k=>m[k]==null?"":String(r[m[k]]||"").trim(),fl=k=>m[k]!=null&&res.flags&&res.flags.has((ri+1)+","+m[k]);
+          const rec={rack:g("rack"),pp:g("pp"),loc2:g("loc2"),spp:g("spp"),shot:si,row:{},hard:["rack","pp","loc2","spp"].filter(fl)};
+          (rows[0]||[]).forEach((hn,ci)=>{const nm=String(hn||"").trim()||("Column "+(ci+1));if(!(nm in rec.row))rec.row[nm]=String(r[ci]||"").trim();});
+          if(!rec.rack&&!rec.loc2)return;recs.push(rec);added++;});}
+      note.textContent="";const nFix=slFixPrefix(recs);
+      if(!added)toast("Couldn't find Rack / 2-post rows in "+(fs.length>1?"those screenshots":"that screenshot")+". Try a straight screenshot of the sheet with the header row.");
+      else toast("Read "+added+" row"+(added>1?"s":"")+(nFix?" · fixed "+nFix+" misread location"+(nFix>1?"s":""):"")+(bad?" · "+bad+" screenshot"+(bad>1?"s":"")+" had no rows I could use":""));}
+    catch(e){console.error(e);note.textContent="";toast("Couldn't read the screenshot"+(fs.length>1?"s":"")+". Check your connection (the reader loads the first time) and try again.");}
+    finally{busy=false;draw();}});
+  const lines=r=>{const sep=o.sep;return [[r.rack,slPort(r.pp,o.pp2spp)].filter(Boolean).join(sep),[r.loc2,slPort(r.spp,true)].filter(Boolean).join(sep)];};
+  const sortCols=()=>{const s=new Set();recs.forEach(r=>Object.keys(r.row).forEach(k=>s.add(k)));return [...s];};
+  const ordered=()=>{const k=o.sort;if(!k||!sortCols().includes(k))return recs.slice();
+    return recs.map((r,i)=>[r,i]).sort((A,B)=>{const a=A[0].row[k]||"",b=B[0].row[k]||"";return (!a)-(!b)||natCmp(a,b)||A[1]-B[1];}).map(x=>x[0]);};
+  const out=(flip)=>labelRowsOut(ordered().map(r=>{const l=lines(r);return flip?[l[1],l[0]]:l;}));
+  function labelRowsOut(ls){return ls.filter(l=>l[0]||l[1]);}
+  async function download(flip){const rows=out(flip);if(!rows.length){toast("No labels yet");return;}
+    try{const X=await loadXlsx();const ws=X.utils.aoa_to_sheet(rows);ws["!cols"]=[{wch:30},{wch:30}];const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,"Labels");
+      const nm=(recs[0]&&recs[0].rack||"fiber").replace(/[^\w\- ]+/g,"").trim();
+      X.writeFile(wb,nm+" labels "+(flip?"2-post end":"rack end")+".xlsx");toast(rows.length+" labels downloaded");}
+    catch(e){toast("Couldn't make the Excel file. Check your signal and try again.");}}
+  const inp=(r,k,w)=>{const e=h("input",{type:"text",value:r[k],"aria-label":k,style:"font:inherit;font-size:.85rem;padding:4px 6px;width:"+w+";border:1px solid var(--line);border-radius:6px;background:"+(r.hard.includes(k)?"#fff3b0;color:#222":"var(--panel);color:var(--ink)")});
+    e.addEventListener("change",()=>{r[k]=e.value.trim();r.hard=r.hard.filter(x=>x!==k);draw();});return e;};
+  function draw(){box.textContent="";
+    box.append(h("p",{style:"margin:0"},"Pick screenshots of the run sheet (as many as you want). Line 1 = Rack + PP #, line 2 = 2 Post Rack Location + SPP#. You get two EZ-Mark files: the rack end and the 2-post end (flipped). Use the same files for the cable wraps and the panel labels."),
+      h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("button",{type:"button",class:"btn",disabled:busy,onclick:()=>phIn.click()},recs.length?"📷 Add more screenshots":"📷 Pick screenshots"),phIn,note,
+        recs.length?h("button",{type:"button",class:"btn ghost small",disabled:busy,onclick:()=>confirmBox("Start over?","This clears the "+recs.length+" rows read so far.","Clear",()=>{recs=[];shots.forEach(u=>URL.revokeObjectURL(u));shots=[];draw();})},"Start over"):null),
+      h("span",{class:"status"},"Screenshots are read on this device, not uploaded."));
+    if(!recs.length)return;
+    const sepIn=h("input",{type:"text",value:o.sep,"aria-label":"Between the location and the port",style:"width:60px;font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)"});
+    sepIn.addEventListener("change",()=>{o.sep=sepIn.value;slSave(o);draw();});
+    const pp=h("input",{type:"checkbox",id:"slPP",checked:o.pp2spp});pp.addEventListener("change",()=>{o.pp2spp=pp.checked;slSave(o);draw();});
+    const cols=sortCols(),srt=h("select",{"aria-label":"Sort by",style:"font:inherit;padding:5px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)"},h("option",{value:""},"Screenshot order"),cols.map(c=>h("option",{value:c,selected:o.sort===c},c)));
+    srt.addEventListener("change",()=>{o.sort=srt.value;slSave(o);draw();});
+    const seen=new Set(),dups=recs.filter(r=>{const k=lines(r).join("|").toUpperCase();if(seen.has(k))return true;seen.add(k);return false;});
+    const hardN=recs.reduce((a,r)=>a+r.hard.length,0),miss=recs.filter(r=>!r.rack||!r.pp||!r.loc2||!r.spp).length;
+    box.append(h("div",{style:"display:flex;gap:14px;flex-wrap:wrap;align-items:center"},
+        h("label",{class:"check",for:"slPP",style:"text-transform:none;letter-spacing:0"},pp,"Change PP to SPP on line 1"),
+        h("span",{style:"display:flex;gap:6px;align-items:center"},h("span",{class:"status"},"Between location and port:"),sepIn),
+        h("span",{style:"display:flex;gap:6px;align-items:center"},h("span",{class:"status"},"Sort by:"),srt)),
+      h("p",{class:"status",style:"margin:0"},recs.length+" labels per end."+(hardN?" "+hardN+" cell"+(hardN>1?"s":"")+" in yellow were hard to read: check them against the screenshot.":"")+(miss?" "+miss+" row"+(miss>1?"s are":" is")+" missing a piece.":"")+" Tap any cell to fix it. Look-alike characters (8/B, 0/O, 5/S) can get mixed up."),
+      dups.length?h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("span",{class:"status",style:"color:var(--over)"},dups.length+" label"+(dups.length>1?"s are":" is")+" on the list twice (screenshots that overlap?)."),h("button",{type:"button",class:"btn ghost small",onclick:()=>{recs=recs.filter(r=>!dups.includes(r));draw();toast("Removed "+dups.length);}},"Remove the extra "+(dups.length>1?"copies":"copy"))):null,
+      h("div",{class:"preview",style:"max-height:420px"},h("table",{},
+        h("tr",{style:"font-weight:600"},h("td",{},"#"),h("td",{},"Rack"),h("td",{},"PP #"),h("td",{},"2-post location"),h("td",{},"SPP#"),h("td",{},"Line 1 / Line 2 (rack end)"),h("td",{})),
+        ordered().map((r,i)=>{const l=lines(r);return h("tr",{style:(!r.rack||!r.pp||!r.loc2||!r.spp)?"outline:2px solid var(--over)":""},h("td",{},String(i+1)),h("td",{},inp(r,"rack","130px")),h("td",{},inp(r,"pp","64px")),h("td",{},inp(r,"loc2","150px")),h("td",{},inp(r,"spp","64px")),
+          h("td",{style:"font-weight:600;white-space:nowrap"},l[0],h("br"),l[1]),
+          h("td",{},h("button",{type:"button",class:"iconbtn","aria-label":"Remove this row",onclick:()=>{recs.splice(recs.indexOf(r),1);draw();}},"✕")));}))),
+      shots.length?h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;align-items:center"},h("span",{class:"status"},"Your screenshots:"),shots.map((u,i)=>h("a",{href:u,target:"_blank",rel:"noopener",title:"Open screenshot "+(i+1)},h("img",{src:u,alt:"Screenshot "+(i+1),style:"height:46px;max-width:140px;object-fit:cover;border:1px solid var(--line);border-radius:6px"})))):null,
+      h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;position:sticky;bottom:0;background:var(--panel);padding:8px 0"},
+        h("button",{type:"button",class:"btn",onclick:()=>download(false)},"⬇ Rack end (from)"),
+        h("button",{type:"button",class:"btn",onclick:()=>download(true)},"⬇ 2-post end (destination)"),
+        h("button",{type:"button",class:"btn ghost small",onclick:async()=>{try{await navigator.clipboard.writeText(out(false).map(l=>l.join("\t")).join("\n"));toast("Copied. Paste into Excel (A1).");}catch(e){toast("Couldn't copy on this device");}}},"📋 Copy rack end")),
+      h("p",{class:"status",style:"margin:0"},"Each file: column A = line 1, column B = line 2, no header row, one row per label. In EZ-Mark, import it into the cable-wrap label and again into the panel label."));}
+  draw();openView("🏷 Labels from screenshots",[box]);$(".sheet").classList.add("wide");}
 function cableLabels(jid){const m=MGR();let q="",edits={},fmt=null,fCab="",fSys="";
   try{fCab=localStorage.getItem("ctCab:"+jid)||"";fSys=localStorage.getItem("ctSys:"+jid)||"";}catch(e){}
   const box=h("div",{class:"full stack"});
@@ -6338,7 +6426,8 @@ function cableLabels(jid){const m=MGR();let q="",edits={},fmt=null,fCab="",fSys=
     if(m&&(nEd||fmtCh))foot.append(h("button",{type:"button",class:"btn",onclick:async()=>{const cables=cablesOf(j).map(c=>edits[c.id]?Object.assign({},c,{label:edits[c.id].some(Boolean)?edits[c.id]:null}):c);
       const upd={cables,updatedAt:Date.now()};if(fmt)upd.labelFmt=fmt;try{await db.collection("jobs").doc(j.id).update(upd);edits={};fmt=null;toast("Labels saved");drawFoot();drawList();}catch(err){writeErr(err);}}},"Save labels"));
     foot.append(h("button",{type:"button",class:"btn"+(m&&(nEd||fmtCh)?" ghost":""),onclick:()=>{if(Object.keys(edits).length||fmt){toast("Save first so the sheet matches");return;}const jj=job();if(jj)labelsExcel(jj,cablesOf(jj));}},"⬇ Excel for EZ-Mark"),
-      h("button",{type:"button",class:"btn ghost",onclick:()=>{if(Object.keys(edits).length||fmt){toast("Save first so the sheet matches");return;}closeSheet();setTimeout(()=>pullLabelSheet(jid),60);}},"⬇ Sheets by pull"));}
+      h("button",{type:"button",class:"btn ghost",onclick:()=>{if(Object.keys(edits).length||fmt){toast("Save first so the sheet matches");return;}closeSheet();setTimeout(()=>pullLabelSheet(jid),60);}},"⬇ Sheets by pull"),
+      h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(shotLabels,60);}},"📷 From screenshots"));}
   box.append(h("p",{class:"status",style:"margin:0"},(cablesOf(job()||{}).every(isPortCable)?"Two lines per cable. ":"Two lines per cable, built from each cable's From and To. ")+(m?"Type over a line to change it; tap Save labels to keep it. ":"")+"Pick which column prints on each line. The Excel file has no column names: every row is one label (column A = line 1, column B = line 2), so nothing extra prints. In Easy-Mark, import it and match column A / B to the label's text lines."),
     opts,qIn,list,foot);
   drawOpts();drawList();drawFoot();
