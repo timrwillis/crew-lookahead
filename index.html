@@ -4499,6 +4499,7 @@ function jobEditMenu(j){if(!j)return;if(!MGR()){jobForm(j);return;}const go=f=>(
     cabsOf(j).length?opt("🗂","Set up by cabinet & system",phasesOf(j).some(p=>p.cab)?"Rebuild: each cabinet with its own systems":"Each cabinet gets its own BMS, Cameras, WAPs…",()=>organizeByCabinet(j),!phasesOf(j).some(p=>p.cab)):null,
     opt("🗄","Cabinets",cabsOf(j).length?cabsOf(j).join(", "):"IDFs, racks or rooms this job feeds",()=>cabinetsForm(j)),
     opt("🏷","Load label workbook",cn?"Add or update labels from the Excel file":"Excel file with a sheet per cabinet and system",()=>cableJobSetup(j),!cn),
+    (!isRackJob(j)&&!isCat6Job(j)&&(j.kind==="fiber"||cn))?opt("📷","Cables from run-sheet screenshots",cn?"Replace or update the "+cn+" cables, and make the EZ-Mark labels":"Rack · PP # · SPP# · 2 Post Rack Location → cables + labels",()=>cableEditor(j,"shots")):null,
     opt("🧵","Cables & steps",cn?cn+" cables · steps, profile, material":"Type or paste a cable list instead",()=>cableEditor(j)),
     cablesOf(j).some(c=>c.rack)?opt("🧩","Build pulls",(()=>{const cs=cablesOf(j).filter(c=>c.rack),n=cs.filter(c=>!c.pull).length;return n?n+" of "+cs.length+" labels not in a pull yet":"Every label is in a pull";})(),()=>pullBuilder(j.id)):null,
     opt("📎","Documents",dn?dn+" files":"Photos, prints, PDFs",()=>docsGallery(j.id)),
@@ -4599,6 +4600,9 @@ function importerBox(fields,onRows,opts){opts=opts||{};
       photoUrls.length?h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;align-items:center"},h("span",{class:"status"},"Your photos:"),photoUrls.map((u,i)=>h("a",{href:u,target:"_blank",rel:"noopener",title:"Open photo "+(i+1)},h("img",{src:u,alt:"Photo "+(i+1),style:"height:46px;max-width:120px;object-fit:cover;border:1px solid var(--line);border-radius:6px"})))):null);}
   const phIn=h("input",{type:"file",accept:"image/*",multiple:true,style:"display:none"}),phNote=h("span",{class:"status"});
   const phBtn=h("button",{type:"button",class:"btn ghost small",onclick:()=>phIn.click()},"📷 From photos or screenshots");
+  /* fiber run-sheet screenshots → labels + cables in one go (shotLabelsBox) */
+  const slWrap=h("div",{hidden:true,class:"panel",style:"padding:10px"});
+  const slBtn=h("button",{type:"button",class:"btn ghost small",onclick:()=>{if(!slWrap.firstChild)slWrap.append(shotLabelsBox({canReplace:opts.canReplace,existing:opts.existing,onCables:(cs,o2)=>{onRows(cs,o2);slWrap.hidden=true;}}));slWrap.hidden=!slWrap.hidden;}},"🏷 Fiber run-sheet screenshots (labels + cables)");
   phIn.addEventListener("change",async()=>{const fs=[...phIn.files];phIn.value="";if(!fs.length)return;phBtn.disabled=true;
     try{photoUrls.forEach(u=>URL.revokeObjectURL(u));photoUrls=fs.map(f=>URL.createObjectURL(f));
       const res=await photoTable(fs,t=>{phNote.textContent=t;});
@@ -4614,7 +4618,8 @@ function importerBox(fields,onRows,opts){opts=opts||{};
       if(names.length>1){const ss=h("select",{id:"impSheet","aria-label":"Sheet"},names.map(n=>h("option",{value:n},n)));ss.addEventListener("change",()=>pick(ss.value));out.before(h("div",{class:"field"},h("label",{for:"impSheet"},"Sheet"),ss));}
       pick(names[0]);}catch(e){toast("Couldn't read that file. Try saving it as .xlsx or .csv.");}});
   box.append(h("div",{class:"field"},h("label",{for:"impFile"},"Excel or CSV file"),file),
-    !opts.photos?null:h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},phBtn,phIn,phNote,h("span",{class:"status",style:"flex-basis:100%"},"Pick one or more screenshots of the cable list (header row too, if it's in a separate shot). They're read on this device, not uploaded.")),
+    !opts.photos?null:h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},phBtn,slBtn,phIn,phNote,h("span",{class:"status",style:"flex-basis:100%"},"Pick one or more screenshots of the cable list (header row too, if it's in a separate shot). They're read on this device, not uploaded. Fiber run sheet (Rack · PP # · SPP# · 2 Post Rack Location)? Use 🏷 to build the labels and the cables together.")),
+    opts.photos?slWrap:null,
     paste,out);
   return box;}
 function materialImport(){
@@ -6302,7 +6307,7 @@ function pullLabelSheet(jid,pre){const j=S.jobs.find(x=>x.id===jid);if(!j)return
    cable wraps and panel labels. Read on this device with photoTable, nothing uploaded. Not tied to a job. */
 const SL_KEY="cl_shotlbl";
 function slOpts(){let o={};try{o=JSON.parse(localStorage.getItem(SL_KEY)||"{}")||{};}catch(e){}return Object.assign({sep:", ",pp2spp:true,sort:""},o);}
-function slSave(o){try{localStorage.setItem(SL_KEY,JSON.stringify({sep:o.sep,pp2spp:o.pp2spp,sort:o.sort}));}catch(e){}}
+function slSave(o){try{localStorage.setItem(SL_KEY,JSON.stringify({sep:o.sep,pp2spp:o.pp2spp,sort:o.sort,idFrom:o.idFrom}));}catch(e){}}
 /* which column is which: header names first, then what the values look like */
 function slMap(rows){const head=(rows[0]||[]).map(x=>String(x||"").trim()),body=rows.slice(1),n=Math.max(head.length,...body.map(r=>r.length));
   const vals=i=>body.map(r=>String(r[i]||"").trim()).filter(Boolean),share=(i,re)=>{const v=vals(i);return v.length?v.filter(x=>re.test(x)).length/v.length:0;};
@@ -6320,8 +6325,13 @@ function slFixPrefix(recs){const cnt={};recs.forEach(r=>["rack","loc2"].forEach(
   const top=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a])[0];let n=0;if(!top)return 0;
   recs.forEach(r=>["rack","loc2"].forEach(k=>{const v=r[k]||"",i=v.indexOf("-"),p=i<0?v:v.slice(0,i);if(!p||p===top||i<0)return;
     if(ptDist(p.toUpperCase(),top.toUpperCase())<=1&&cnt[top]>=2*(cnt[p]||0)){r[k]=top+v.slice(i);n++;}}));return n;}
-function shotLabels(){const o=slOpts();let recs=[],shots=[],busy=false;
-  const box=h("div",{class:"full stack",style:"gap:10px"}),note=h("span",{class:"status"});
+/* the run sheet's headers are two lines (Priority / Fiber, FTB Fiber / Count, SPP / Structured) and the reader keeps one: put the name back together */
+function slColName(nm,vals){const xs=vals.length&&vals.every(v=>/^x$/i.test(v)),sfx=(nm.match(/\s(\d+)$/)||[])[1],base=sfx?nm.replace(/\s\d+$/,""):nm,tail=sfx?" "+sfx:"";
+  if(/^(fiber|priority fiber)$/i.test(base)||(xs&&/^priority$/i.test(base)))return "Priority Fiber"+tail;
+  if(/^(count|fiber count|ftb)$/i.test(base))return "FTB Fiber Count"+tail;
+  if(/^structured$/i.test(base))return "SPP Structured"+tail;return nm;}
+function shotLabelsBox(opt){opt=opt||{};const o=slOpts();let recs=[],shots=[],busy=false;
+  const box=h("div",{class:"full stack",style:"gap:10px"}),put=(...k)=>box.append(...k.flat().filter(x=>x!=null&&x!==false)),note=h("span",{class:"status"});
   const phIn=h("input",{type:"file",accept:"image/*",multiple:true,style:"display:none"});
   phIn.addEventListener("change",async()=>{const fs=[...phIn.files];phIn.value="";if(!fs.length||busy)return;busy=true;draw();
     let prevMap=null,prevN=0,added=0,bad=0;
@@ -6333,7 +6343,7 @@ function shotLabels(){const o=slOpts();let recs=[],shots=[],busy=false;
         const url=URL.createObjectURL(fs[i]),si=shots.length;shots.push(url);
         rows.slice(1).forEach((r,ri)=>{const g=k=>m[k]==null?"":String(r[m[k]]||"").trim(),fl=k=>m[k]!=null&&res.flags&&res.flags.has((ri+1)+","+m[k]);
           const rec={rack:g("rack"),pp:g("pp"),loc2:g("loc2"),spp:g("spp"),shot:si,row:{},hard:["rack","pp","loc2","spp"].filter(fl)};
-          (rows[0]||[]).forEach((hn,ci)=>{const nm=String(hn||"").trim()||("Column "+(ci+1));if(!(nm in rec.row))rec.row[nm]=String(r[ci]||"").trim();});
+          (rows[0]||[]).forEach((hn,ci)=>{const nm=slColName(String(hn||"").trim()||("Column "+(ci+1)),rows.slice(1).map(x=>String(x[ci]||"").trim()).filter(Boolean));let nk=nm,q2=2;while(nk in rec.row)nk=nm+" "+q2++;rec.row[nk]=String(r[ci]||"").trim();});
           if(!rec.rack&&!rec.loc2)return;recs.push(rec);added++;});}
       note.textContent="";const nFix=slFixPrefix(recs);
       if(!added)toast("Couldn't find Rack / 2-post rows in "+(fs.length>1?"those screenshots":"that screenshot")+". Try a straight screenshot of the sheet with the header row.");
@@ -6355,8 +6365,31 @@ function shotLabels(){const o=slOpts();let recs=[],shots=[],busy=false;
     catch(e){toast("Couldn't make the Excel file. Check your signal and try again.");}}
   const inp=(r,k,w)=>{const e=h("input",{type:"text",value:r[k],"aria-label":k,style:"font:inherit;font-size:.85rem;padding:4px 6px;width:"+w+";border:1px solid var(--line);border-radius:6px;background:"+(r.hard.includes(k)?"#fff3b0;color:#222":"var(--panel);color:var(--ink)")});
     e.addEventListener("change",()=>{r[k]=e.value.trim();r.hard=r.hard.filter(x=>x!==k);draw();});return e;};
+  /* turn the label rows into cables (job setup / Cables & steps): ID, cabinet = rack, From/To + label lines = line 1/2, other columns kept */
+  const SL_SKIP=/^rack$|^p\s*p\s*[#*]?$|2\s*post|post\s*rack|^s\s*p\s*p\s*[#*]?$|^section$|length|^len\b/i;
+  const tagKey=()=>sortCols().find(k=>/tag/i.test(k)&&recs.some(r=>r.row[k]));
+  const idOf=(r,how)=>{const l=lines(r);if(how==="tag"){const k=tagKey();return k?String(r.row[k]||"").trim():"";}return how==="l2"?l[1]:l[0];};
+  const asCables=how=>ordered().map(r=>{const l=lines(r),c={name:idOf(r,how),rack:r.rack,from:l[0],to:l[1],label:[l[0],l[1]]},ex={};
+    Object.entries(r.row).forEach(([k,v])=>{v=String(v||"").trim();if(!v)return;if(/length|^len\b/i.test(k)){c.len=v+(/\(m\)|meter/i.test(k)&&!/[a-z]$/i.test(v)?" m":"");return;}if(!SL_SKIP.test(k))ex[k]=v;});
+    if(Object.keys(ex).length)c.extra=ex;return c;});
+  function cablePanel(){const tk=tagKey(),tagOk=tk&&recs.every(r=>String(r.row[tk]||"").trim())&&new Set(recs.map(r=>String(r.row[tk]).trim())).size===recs.length;
+    if(!o.idFrom||(o.idFrom==="tag"&&!tk))o.idFrom=tagOk?"tag":"l1";
+    const idSel=h("select",{"aria-label":"Cable ID from",style:"font:inherit;padding:5px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)"},
+      [tk?["tag",tk+" (e.g. "+(recs.find(r=>r.row[tk])||{row:{}}).row[tk]+")"]:null,["l1","Line 1 (rack + port)"],["l2","Line 2 (2-post + port)"]].filter(Boolean).map(([v,l])=>h("option",{value:v,selected:o.idFrom===v},l)));
+    idSel.addEventListener("change",()=>{o.idFrom=idSel.value;slSave(o);draw();});
+    const ex=typeof opt.existing==="function"?opt.existing():0,rp=h("input",{type:"checkbox",id:"slRep"});
+    const cs=asCables(o.idFrom),noId=cs.filter(c=>!c.name).length,cnt={};cs.forEach(c=>{if(c.name)cnt[c.name]=(cnt[c.name]||0)+1;});const dupId=Object.keys(cnt).filter(k=>cnt[k]>1);
+    return h("div",{class:"panel",style:"padding:10px;display:grid;gap:8px;border:2px solid var(--accent,#2b6cb0)"},
+      h("strong",{},"Make cables from these labels"),
+      h("p",{class:"status",style:"margin:0"},"Each row becomes a cable: cabinet = Rack, From = line 1, To = line 2, and its label prints these two lines. Other columns (priority, rack tag, fiber count…) come along so you can sort the cable table by them."),
+      h("div",{style:"display:flex;gap:6px;align-items:center;flex-wrap:wrap"},h("span",{class:"status"},"Cable ID:"),idSel),
+      noId||dupId.length?h("p",{class:"status",style:"margin:0;color:var(--over)"},(noId?noId+" row"+(noId>1?"s have":" has")+" no ID. ":"")+(dupId.length?"Same ID on more than one row: "+dupId.slice(0,4).join(", ")+(dupId.length>4?"…":"")+". Pick a different Cable ID or fix the rows.":"")):null,
+      opt.canReplace&&ex?h("label",{class:"check",for:"slRep",style:"text-transform:none;letter-spacing:0"},rp,"Replace the "+ex+" cables on this job (same ID = keeps its check-offs)"):null,
+      opt.canReplace&&ex?h("p",{class:"status",style:"margin:0"},"Not checked: cables with the same ID get updated, new ones get added."):null,
+      h("div",{},h("button",{type:"button",class:"btn",disabled:!!(noId||dupId.length),onclick:()=>{const go=()=>opt.onCables(asCables(o.idFrom),{replace:rp.checked});
+        if(rp.checked)confirmBox("Replace the cables?","The "+ex+" cables on this job get swapped for these "+cs.length+". Cables with the same ID keep their check-offs; the rest are removed when you save the job.","Replace",go);else go();}},"✓ Use these "+cs.length+" as cables")));}
   function draw(){box.textContent="";
-    box.append(h("p",{style:"margin:0"},"Pick screenshots of the run sheet (as many as you want). Line 1 = Rack + PP #, line 2 = 2 Post Rack Location + SPP#. You get one EZ-Mark Excel file with a tab for the rack end and a tab for the 2-post end (flipped). Use the same files for the cable wraps and the panel labels."),
+    put(h("p",{style:"margin:0"},"Pick screenshots of the run sheet (as many as you want). Line 1 = Rack + PP #, line 2 = 2 Post Rack Location + SPP#. You get one EZ-Mark Excel file with a tab for the rack end and a tab for the 2-post end (flipped). Use the same files for the cable wraps and the panel labels."),
       h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("button",{type:"button",class:"btn",disabled:busy,onclick:()=>phIn.click()},recs.length?"📷 Add more screenshots":"📷 Pick screenshots"),phIn,note,
         recs.length?h("button",{type:"button",class:"btn ghost small",disabled:busy,onclick:()=>confirmBox("Start over?","This clears the "+recs.length+" rows read so far.","Clear",()=>{recs=[];shots.forEach(u=>URL.revokeObjectURL(u));shots=[];draw();})},"Start over"):null),
       h("span",{class:"status"},"Screenshots are read on this device, not uploaded."));
@@ -6368,7 +6401,7 @@ function shotLabels(){const o=slOpts();let recs=[],shots=[],busy=false;
     srt.addEventListener("change",()=>{o.sort=srt.value;slSave(o);draw();});
     const seen=new Set(),dups=recs.filter(r=>{const k=lines(r).join("|").toUpperCase();if(seen.has(k))return true;seen.add(k);return false;});
     const hardN=recs.reduce((a,r)=>a+r.hard.length,0),miss=recs.filter(r=>!r.rack||!r.pp||!r.loc2||!r.spp).length;
-    box.append(h("div",{style:"display:flex;gap:14px;flex-wrap:wrap;align-items:center"},
+    put(h("div",{style:"display:flex;gap:14px;flex-wrap:wrap;align-items:center"},
         h("label",{class:"check",for:"slPP",style:"text-transform:none;letter-spacing:0"},pp,"Change PP to SPP on line 1"),
         h("span",{style:"display:flex;gap:6px;align-items:center"},h("span",{class:"status"},"Between location and port:"),sepIn),
         h("span",{style:"display:flex;gap:6px;align-items:center"},h("span",{class:"status"},"Sort by:"),srt)),
@@ -6383,8 +6416,10 @@ function shotLabels(){const o=slOpts();let recs=[],shots=[],busy=false;
       h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;position:sticky;bottom:0;background:var(--panel);padding:8px 0"},
         h("button",{type:"button",class:"btn",onclick:()=>download()},"⬇ Excel for EZ-Mark (both ends)"),
         h("button",{type:"button",class:"btn ghost small",onclick:async()=>{try{await navigator.clipboard.writeText(out(false).map(l=>l.join("\t")).join("\n"));toast("Copied. Paste into Excel (A1).");}catch(e){toast("Couldn't copy on this device");}}},"📋 Copy rack end")),
-      h("p",{class:"status",style:"margin:0"},"One file with two tabs: “Rack end” and “2-post end” (lines flipped). On each tab column A = line 1, column B = line 2, no header row, one row per label. In EZ-Mark, pick the tab when you import; use the same tabs for the cable wraps and the panel labels."));}
-  draw();openView("🏷 Labels from screenshots",[box]);$(".sheet").classList.add("wide");}
+      h("p",{class:"status",style:"margin:0"},"One file with two tabs: “Rack end” and “2-post end” (lines flipped). On each tab column A = line 1, column B = line 2, no header row, one row per label. In EZ-Mark, pick the tab when you import; use the same tabs for the cable wraps and the panel labels."),
+      opt.onCables?cablePanel():null);}
+  draw();return box;}
+function shotLabels(){openView("🏷 Labels from screenshots",[shotLabelsBox()]);$(".sheet").classList.add("wide");}
 function cableLabels(jid){const m=MGR();let q="",edits={},fmt=null,fCab="",fSys="";
   try{fCab=localStorage.getItem("ctCab:"+jid)||"";fSys=localStorage.getItem("ctSys:"+jid)||"";}catch(e){}
   const box=h("div",{class:"full stack"});
@@ -6435,7 +6470,7 @@ function cableLabels(jid){const m=MGR();let q="",edits={},fmt=null,fCab="",fSys=
   openView("Labels · "+(job()||{}).name,[box]);$(".sheet").classList.add("wide");liveSheet=()=>{if(!Object.keys(edits).length&&!fmt)drawList();};}
 
 /* ---- editor ---- */
-function cableEditor(j){
+function cableEditor(j,pre){
   let sysOrder=sysOrderOf(j).slice(),steps=stepsOf(j).map(x=>Object.assign({},x)),cables=cablesOf(j).map(x=>Object.assign({},x)),typeMat=Object.assign({},j.typeMat||{}),slack=(j.slack===0||+j.slack>0)?+j.slack:10;
   const nid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
   const stepBox=h("div",{class:"stack"}),cabBox=h("div",{class:"cgrid"}),cabCount=h("span",{class:"status"}),matBox=h("div",{});
@@ -6510,9 +6545,9 @@ function cableEditor(j){
     matBox.append(materialTable(materialCheck(jj,typeMat),true,(type,id)=>{typeMat[type]=id;drawMat();}),
       h("div",{class:"bulk",style:"margin-top:6px"},h("label",{for:"cbSlack",class:"status"},"Extra for slack/waste %"),sl,h("span",{class:"status"},"Set “Feet per unit” on material items (e.g. 1000 for a box) to compare.")));}
   const addStep=n=>{if(steps.some(x=>x.name.toLowerCase()===n.toLowerCase()))return;steps.push({id:nid("s"),name:n});drawSteps();};
-  const addRecs=(recs,replace)=>{if(replace)cables=[];const byName=new Map(cables.map(c=>[c.name,c]));let add=0,upd=0;
+  const addRecs=(recs,replace)=>{const oldId=new Map(cables.map(c=>[c.name,c.id]));if(replace)cables=[];const byName=new Map(cables.map(c=>[c.name,c]));let add=0,upd=0;
     recs.forEach(r=>{const name=(r.name||"").trim();if(!name)return;const ex=byName.get(name);if(r.tagOnly&&!ex)return;const data={};["rack","pull","len","type","from","to","note","sheet","tag"].forEach(k=>{if(r[k]!=null&&String(r[k]).trim()!=="")data[k]=String(r[k]).trim();});if(Array.isArray(r.label))data.label=r.label.slice();if(r.extra&&typeof r.extra==="object")data.extra=Object.assign({},(ex&&ex.extra)||{},r.extra);
-      if(ex){Object.assign(ex,data);upd++;}else{const c=Object.assign({id:nid("c"),name},data);cables.push(c);byName.set(name,c);add++;}});
+      if(ex){Object.assign(ex,data);upd++;}else{const c=Object.assign({id:(replace&&oldId.get(name))||nid("c"),name},data);cables.push(c);byName.set(name,c);add++;}});
     drawCables();drawMat();toast((add?"Added "+add:"")+(add&&upd?", ":"")+(upd?"updated "+upd:"")+(add||upd?" cables":"Nothing new to add"));};
   const paste=h("textarea",{id:"cbPaste",placeholder:"One cable per line, in pull order\ne.g.\nKNC3A-C12-001\nKNC3A-C12-002",style:"min-height:80px"});
   const rp=h("input",{id:"rgPre",placeholder:"Prefix, e.g. C12-"}),rf=h("input",{id:"rgFrom",type:"number",value:"1",inputmode:"numeric"}),rt=h("input",{id:"rgTo",type:"number",value:"48",inputmode:"numeric"});
@@ -6524,7 +6559,7 @@ function cableEditor(j){
   const bv=h("input",{id:"bkVal",placeholder:"Value","aria-label":"Value"});
   const bulkApply=()=>{const a=Math.max(1,parseInt(bf.value)||1),b=Math.min(cables.length,parseInt(bt.value)||0);if(!cables.length||b<a){toast("Check the row numbers.");return;}
     for(let i=a-1;i<b;i++)cables[i][bk.value]=bv.value;drawCables();drawMat();toast("Set "+(b-a+1)+" cables");};
-  const impWrap=h("div",{hidden:true});impWrap.append(importerBox(CABLE_FIELDS,recs=>{addRecs(recs,false);impWrap.hidden=true;},{go:"Add these cables",keepExtra:true,photos:true}));
+  const impWrap=h("div",{hidden:true});impWrap.append(importerBox(CABLE_FIELDS,(recs,o2)=>{addRecs(recs,!!(o2&&o2.replace));impWrap.hidden=true;},{go:"Add these cables",keepExtra:true,photos:true,canReplace:true,existing:()=>cables.length}));
   const lwbWrap=h("div",{hidden:true});lwbWrap.append(labelWorkbookBox(j,(recs,syss)=>{syss.forEach(x=>{if(!sysOrder.includes(x))sysOrder.push(x);});drawSys();addRecs(recs,false);lwbWrap.hidden=true;}));
   const sysBox=h("div",{class:"chips",style:"gap:6px;align-items:center"});
   function drawSys(){sysBox.textContent="";sysOrder.forEach((x,i)=>sysBox.append(h("span",{class:"chip"},(i+1)+". "+x,
@@ -6573,6 +6608,8 @@ function cableEditor(j){
       await saveVersion(j,"Before cable edit");await db.collection("jobs").doc(j.id).update(upd);
       logEvent("Cables updated: "+j.name+" ("+cc.length+" cables, "+ss.map(x=>x.name).join(" → ")+")",{ev:"cables",jobId:j.id});});
   $(".sheet").classList.add("wide");
+  /* opened from "Cables from run-sheet screenshots": go straight to the screenshot box */
+  if(pre==="shots")setTimeout(()=>{impWrap.hidden=false;const b=[...impWrap.querySelectorAll("button")].find(x=>/run-sheet/.test(x.textContent));if(b){b.click();b.scrollIntoView({block:"start"});}},60);
 }
 /* ===== LABEL WORKBOOK + PULLS =====
    Label workbook: one sheet per cabinet and system ("1.14 BMS", "1.14 Cameras", "1.14 WAPS", "1.14 AP Labels").
@@ -7209,7 +7246,7 @@ function jobWizard(){
       const plan=cabSysPlan(W.cabs,sy);phases=plan.phases;tasks=plan.tasks;}
     let cables=[];
     if(W.kind==="cat6"&&W.recs)cables=W.recs.filter(r=>!r.tagOnly).map(r=>{const o={id:nid("c"),name:r.name,rack:r.rack,type:r.type};["from","sheet","tag","label"].forEach(k=>{if(r[k])o[k]=r[k];});return o;});
-    if(W.kind==="fiber"&&W.fiber)cables=W.fiber.map(r=>{const o={id:nid("c"),name:String(r.name).trim()};["rack","pull","len","type","from","to","note"].forEach(k=>{if(r[k]&&String(r[k]).trim())o[k]=String(r[k]).trim();});if(r.extra)o.extra=Object.assign({},r.extra);return o;});
+    if(W.kind==="fiber"&&W.fiber)cables=W.fiber.map(r=>{const o={id:nid("c"),name:String(r.name).trim()};["rack","pull","len","type","from","to","note"].forEach(k=>{if(r[k]&&String(r[k]).trim())o[k]=String(r[k]).trim();});if(r.extra)o.extra=Object.assign({},r.extra);if(Array.isArray(r.label)&&r.label.some(Boolean))o.label=r.label.slice();return o;});
     const body_={name:W.name.trim(),start:W.start||TODAY(),days:0,weeks:W.weeks,phases,tasks,crew:[...W.crew],projectId:"",loc:null,site:"",techs:W.crew.size,scope:"",conf:"locked",pri:3,notes:"",
       scanCk:!!scanMap,kind:W.kind,cabinets:W.cabs.slice(),cables,steps,createdAt:Date.now(),updatedAt:Date.now(),by:myId||"",addedBy:myId||"",addedAt:Date.now()};
     if(W.kind==="cat6")body_.sysOrder=W.syss.length?W.syss:SYS_ORDER_DEFAULT.slice();
