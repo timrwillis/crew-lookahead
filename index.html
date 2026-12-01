@@ -4499,7 +4499,7 @@ function jobEditMenu(j){if(!j)return;if(!MGR()){jobForm(j);return;}const go=f=>(
     opt("🗄","Cabinets",cabsOf(j).length?cabsOf(j).join(", "):"IDFs, racks or rooms this job feeds",()=>cabinetsForm(j)),
     opt("🏷","Load label workbook",cn?"Add or update labels from the Excel file":"Excel file with a sheet per cabinet and system",()=>cableJobSetup(j),!cn),
     opt("🧵","Cables & steps",cn?cn+" cables · steps, profile, material":"Type or paste a cable list instead",()=>cableEditor(j)),
-    cablesOf(j).some(c=>c.rack&&c.type)?opt("🧩","Build pulls",(()=>{const cs=cablesOf(j).filter(c=>c.rack&&c.type),n=cs.filter(c=>!c.pull).length;return n?n+" of "+cs.length+" labels not in a pull yet":"Every label is in a pull";})(),()=>pullBuilder(j.id)):null,
+    cablesOf(j).some(c=>c.rack)?opt("🧩","Build pulls",(()=>{const cs=cablesOf(j).filter(c=>c.rack),n=cs.filter(c=>!c.pull).length;return n?n+" of "+cs.length+" labels not in a pull yet":"Every label is in a pull";})(),()=>pullBuilder(j.id)):null,
     opt("📎","Documents",dn?dn+" files":"Photos, prints, PDFs",()=>docsGallery(j.id)),
     cablesOf(j).length?opt("📊","Live Google Sheet",j.feedId?(HOOK_RE.test(String(j.feedHook||""))?"On · updates within seconds":"On · refreshes every minute"):"Keep a Google Sheet filled with this job's cable data",()=>liveSheetPanel(j.id)):null,
     opt("⏸","Hold or finish",heldOn(j,TODAY())?"On hold now":j.doneOn?"Done "+fmtS(j.doneOn):"Put on hold, or mark the job done",()=>holdOrDone(j)),
@@ -5969,7 +5969,7 @@ function cableTracker(jid,q0,f0){
         can&&bulkSteps(j).length?tile("✍","Sign off",()=>bulkSignOff(j.id),{tip:"Sign off porting / testing on several cables"}):null,
         tile("📝","Notes",go(()=>notesSheet(j.id,{cab:fCab,sys:fSys})),{badge:nOpen?String(nOpen):"",warn:urg>0})].filter(Boolean);
       const seeT=[isRackJob(j)?tile("🔌","Port schedules",go(()=>portList(j.id,fCab||"")),{badge:Object.keys(j.ports||{}).length?String(Object.keys(j.ports||{}).length):""}):null,tile("🏷","Labels",go(()=>cableLabels(j.id))),tile("📅","Report",go(()=>cableReport(j.id)),{tip:"Dates & report"}),
-        MGR()&&!isRackJob(j)&&cs.some(c=>c.rack&&c.type)?tile("🧩","Build pulls",go(()=>pullBuilder(j.id))):null,
+        MGR()&&!isRackJob(j)&&cs.some(c=>c.rack)?tile("🧩","Build pulls",go(()=>pullBuilder(j.id))):null,
         MGR()?tile("✏️","Edit "+itemNoun(j),()=>{closeSheet();cableEditor(j);},{tip:"Edit cables & steps"}):null].filter(Boolean);
       box.append(h("div",{class:"ntiles"},doT,seeT));}
     const inF=c=>(!fCab||c.rack===fCab)&&(!fSys||c.type===fSys);
@@ -6258,7 +6258,7 @@ async function labelsExcel(j,cabs){try{const X=await loadXlsx();
    one sheet per cabinet + system ("1.14 BMS"), labels in pull order (row 39, row 41…, number order inside a pull), no header, no extra columns.
    One column (cabinet + port) unless the system carries a second line: Cameras get the camera name, WAPs with AP label lines get a separate "AP Labels" sheet. */
 function pullLabelGroups(j){const groups=new Map();
-  cablesOf(j).forEach(c=>{const k=c.rack&&c.type?c.rack+" "+c.type:(c.sheet||"Cables");if(!groups.has(k))groups.set(k,{key:k,rack:c.rack||"",type:c.type||"",list:[]});groups.get(k).list.push(c);});
+  cablesOf(j).forEach(c=>{const k=c.rack?(c.rack+" "+(c.type||"")).trim():(c.sheet||"Cables");if(!groups.has(k))groups.set(k,{key:k,rack:c.rack||"",type:c.type||"",list:[]});groups.get(k).list.push(c);});
   return [...groups.values()].sort((A,B)=>natCmp(A.rack,B.rack)||sysRank(j,A.type)-sysRank(j,B.type)||natCmp(A.key,B.key));}
 const hasOwnLines=c=>Array.isArray(c.label)&&c.label.some(Boolean);
 function pullOrder(list,loose){const byPull=new Map();list.forEach(c=>{const pk=c.pull?pullShort(c):"";if(!pk&&!loose)return;if(!byPull.has(pk))byPull.set(pk,[]);byPull.get(pk).push(c);});
@@ -6494,7 +6494,7 @@ function sysName(raw){const t=String(raw||"").trim();if(/bms/i.test(t))return "B
 function sysOrderOf(j){return Array.isArray(j&&j.sysOrder)&&j.sysOrder.length?j.sysOrder:SYS_ORDER_DEFAULT;}
 const sysRank=(j,s)=>{const o=sysOrderOf(j),i=o.indexOf(s);return i<0?99:i;};
 const labelNum=n=>{const m=String(n||"").match(/(\d+)\s*$/);return m?parseInt(m[1],10):NaN;};
-function pullKey(idf,sys,name){return idf+" "+sys+" · "+String(name||"").trim();}
+function pullKey(idf,sys,name){return idf+(sys?" "+sys:"")+" · "+String(name||"").trim();}
 function pullShort(c){const p=String(c.pull||""),i=p.indexOf(" · ");return i>=0?p.slice(i+3):p;}
 /* read every sheet; returns {recs, sum:{idf:{sys:n}}, warn:[]} */
 /* ---- sheet-by-sheet column picker for a label workbook ----
@@ -6615,7 +6615,8 @@ function pullBuilder(jid){
   const job=()=>S.jobs.find(x=>x.id===jid);
   const j0=job();if(!j0)return;
   const idfs=()=>[...new Set(cablesOf(job()).map(c=>c.rack).filter(Boolean))].sort(natCmp);
-  const syssIn=idf=>[...new Set(cablesOf(job()).filter(c=>c.rack===idf).map(c=>c.type).filter(Boolean))].sort((a,b)=>sysRank(job(),a)-sysRank(job(),b)||natCmp(a,b));
+  /* fiber cables have no system: they all go in one group ("") */
+  const syssIn=idf=>[...new Set(cablesOf(job()).filter(c=>c.rack===idf).map(c=>c.type||""))].sort((a,b)=>sysRank(job(),a)-sysRank(job(),b)||natCmp(a,b));
   let idf=null,sys=null,pick=new Set(),busy=false;const openPulls=new Set(pbReopen?[pbReopen]:[]),pSel=new Set();pbReopen=null;
   try{idf=localStorage.getItem("pbIdf:"+jid);sys=localStorage.getItem("pbSys:"+jid);}catch(e){}
   const box=h("div",{class:"full stack"}),top=h("div",{class:"stack",style:"gap:6px"}),mid=h("div",{class:"stack"}),bottom=h("div",{class:"stack"});
@@ -6629,7 +6630,7 @@ function pullBuilder(jid){
   const parseName=nm=>{const m=String(nm||"").trim().match(/^(row|tray|wall)\b\s*(.*)$/i);if(m){wKind=m[1].toLowerCase();whereIn.value=m[2];}else{wKind="other";whereIn.value=String(nm||"");}compose();};
   const rowNum=k=>{const m=pullShort({pull:k}).match(/^row\s*(\d+)/i);return m?+m[1]:null;};
   const numIn=h("input",{id:"pbNums",class:"full-in mono",placeholder:"Labels: 801-806, 811  or  CDCF-22A",autocomplete:"off",inputmode:"text"});
-  const pool=()=>cablesOf(job()).filter(c=>c.rack===idf&&c.type===sys);
+  const pool=()=>cablesOf(job()).filter(c=>c.rack===idf&&(c.type||"")===sys);
   const remember=()=>{try{localStorage.setItem("pbIdf:"+jid,idf||"");localStorage.setItem("pbSys:"+jid,sys||"");}catch(e){}};
   async function assign(cabs,key){const j=job();if(!j||busy)return;busy=true;
     const ids=new Set(cabs.map(c=>c.id));let moved=0;
@@ -6639,13 +6640,13 @@ function pullBuilder(jid){
       toast(key?cabs.length+" added to "+pullShort({pull:key})+(moved?" ("+moved+" moved from another pull)":""):cabs.length+" put back in the pool");return true;}
     catch(e){writeErr(e);return false;}finally{busy=false;}}
   function draw(){const j=job();if(!j){closeSheet();return;}
-    const list=idfs();if(!list.includes(idf))idf=list[0]||null;const sl=idf?syssIn(idf):[];if(!sl.includes(sys))sys=sl[0]||null;remember();
+    const list=idfs();if(!list.includes(idf))idf=list[0]||null;const sl=idf?syssIn(idf):[];if(!sl.includes(sys))sys=sl.length?sl[0]:null;remember();
     top.textContent="";mid.textContent="";bottom.textContent="";
     if(!list.length){top.append(h("div",{class:"empty"},h("strong",{},"No cabinets on this job yet"),"Import the label workbook in Cables & steps first."),
       h("button",{class:"btn",type:"button",onclick:()=>{closeSheet();setTimeout(()=>cableEditor(job()),60);}},"Cables & steps"));return;}
-    const left=(a,b)=>cablesOf(j).filter(c=>c.rack===a&&(!b||c.type===b)&&!c.pull).length;
+    const left=(a,b)=>cablesOf(j).filter(c=>c.rack===a&&(b===undefined||(c.type||"")===b)&&!c.pull).length;
     top.append(h("div",{class:"flabel"},"Cabinet"),h("div",{class:"chips",style:"gap:6px"},list.map(x=>{const n=left(x);return h("button",{type:"button",class:"chipbtn","aria-pressed":String(x===idf),onclick:()=>{idf=x;pick.clear();draw();}},x+(n?" · "+n+" left":" ✓"));})),
-      h("div",{class:"flabel"},"System"),h("div",{class:"chips",style:"gap:6px"},sl.map(x=>{const n=left(idf,x);return h("button",{type:"button",class:"chipbtn","aria-pressed":String(x===sys),onclick:()=>{sys=x;pick.clear();draw();}},x+(n?" · "+n+" left":" ✓"));})));
+      ...(sl.length===1&&!sl[0]?[]:[h("div",{class:"flabel"},"System"),h("div",{class:"chips",style:"gap:6px"},sl.map(x=>{const n=left(idf,x);return h("button",{type:"button",class:"chipbtn","aria-pressed":String(x===sys),onclick:()=>{sys=x;pick.clear();draw();}},(x||"Other cables")+(n?" · "+n+" left":" ✓"));}))]));
     const p=pool().slice().sort((a,b)=>natCmp(a.name,b.name)),free=p.filter(c=>!c.pull),pulls={};
     p.filter(c=>c.pull).forEach(c=>{(pulls[c.pull]=pulls[c.pull]||[]).push(c);});
     pick=new Set([...pick].filter(id=>free.some(c=>c.id===id)));
@@ -6654,7 +6655,7 @@ function pullBuilder(jid){
       compose();let nm=nameIn.value.trim();if(!nm){toast(wKind==="row"?"Type the row number":"Name the pull");whereIn.focus();return;}
       {const same=Object.keys(pulls).find(k=>pullShort({pull:k}).toLowerCase()===nm.toLowerCase());if(same)nm=pullShort({pull:same});}
       const r=parsePullInput(numIn.value,p),cabs=[...new Set([...r.cabs,...free.filter(c=>pick.has(c.id))])];
-      if(r.miss.length){toast("Not on "+idf+" "+sys+": "+r.miss.slice(0,6).join(", ")+(r.miss.length>6?"…":""));if(!cabs.length)return;}
+      if(r.miss.length){toast("Not on "+(idf+" "+sys).trim()+": "+r.miss.slice(0,6).join(", ")+(r.miss.length>6?"…":""));if(!cabs.length)return;}
       if(!cabs.length){toast("Type label numbers or tap labels below");return;}
       if(await assign(cabs,pullKey(idf,sys,nm))){numIn.value="";pick.clear();}}},"Add to pull");
     mid.append(h("div",{class:"panel stack",style:"gap:8px"},
@@ -6678,11 +6679,11 @@ function pullBuilder(jid){
       h("div",{class:"field"},h("label",{for:"pbNums"},"Labels from the prints"),numIn),
       h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},addBtn,h("span",{class:"status"},pick.size?pick.size+" tapped":"Ranges, single numbers, or a device ID start"))));
     const done=p.length-free.length;
-    bottom.append(h("div",{class:"pr"},h("span",{class:"n"},idf+" "+sys),h("span",{class:"bar"},h("i",{style:"width:"+(p.length?Math.round(done*100/p.length):0)+"%"})),h("span",{class:"c"},done+"/"+p.length+" in a pull"),h("span")));
+    bottom.append(h("div",{class:"pr"},h("span",{class:"n"},(idf+" "+sys).trim()),h("span",{class:"bar"},h("i",{style:"width:"+(p.length?Math.round(done*100/p.length):0)+"%"})),h("span",{class:"c"},done+"/"+p.length+" in a pull"),h("span")));
     if(free.length){bottom.append(h("div",{class:"flabel"},"Not in a pull yet ("+free.length+") · tap to add"),
       h("div",{class:"chips",style:"gap:6px"},free.map(c=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(pick.has(c.id)),title:c.name,onclick:()=>{pick.has(c.id)?pick.delete(c.id):pick.add(c.id);draw();}},
         h("span",{class:"mono"},String(labelNum(c.name)).padStart(3,"0")),(()=>{const x=c.from||c.tag||(Array.isArray(c.label)&&c.label[0]!==c.name?c.label[0]:"");return x?h("small",{style:"opacity:.75;margin-left:4px"},x):null;})()))));}
-    else bottom.append(h("p",{class:"status",style:"color:var(--ok)"},"✓ Every "+sys+" label for "+idf+" is in a pull."));
+    else bottom.append(h("p",{class:"status",style:"color:var(--ok)"},"✓ Every "+(sys?sys+" ":"")+"label for "+idf+" is in a pull."));
     const ss=stepsOf(j),keys=Object.keys(pulls).sort(natCmp);
     if(keys.length)bottom.append(h("div",{class:"flabel"},"Pulls ("+keys.length+") · tap one to see or fix its cables"));
     keys.forEach(k=>{const gl=pulls[k].slice().sort((a,b)=>labelNum(a.name)-labelNum(b.name)),fin=ss.length?gl.filter(c=>ss.every(st=>markOf(j,c.id,st.id))).length:0,isOpen=openPulls.has(k);
@@ -6712,7 +6713,7 @@ function pullBuilder(jid){
           h("button",{type:"button",class:"btn ghost small",onclick:()=>{const all=gl.every(c=>pSel.has(c.id));gl.forEach(c=>all?pSel.delete(c.id):pSel.add(c.id));draw();}},gl.every(c=>pSel.has(c.id))?"Unpick all":"Pick all"),
           h("button",{type:"button",class:"btn ghost small",onclick:()=>confirmBox("Empty "+pullShort({pull:k})+"?","All "+gl.length+" cables go back to the pool. Checked-off steps stay on the cables.","Empty pull",async()=>{if(await assign(gl,null)){gl.forEach(c=>pSel.delete(c.id));openPulls.delete(k);}})},"Empty this pull")));}
       bottom.append(card);});}
-  box.append(h("div",{style:"display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap"},h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>printPulls(jid),60);}},"📄 Pulls from prints"),h("button",{type:"button",class:"btn ghost small",onclick:()=>pullLabelSheet(jid,idf&&sys?[idf+" "+sys]:[])},"🏷 EZ-Mark labels by pull")));
+  box.append(h("div",{style:"display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap"},h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>printPulls(jid),60);}},"📄 Pulls from prints"),h("button",{type:"button",class:"btn ghost small",onclick:()=>pullLabelSheet(jid,idf?[(idf+" "+(sys||"")).trim()]:[])},"🏷 EZ-Mark labels by pull")));
   box.append(h("p",{class:"status",style:"margin:0"},"Pick the cabinet and system, tap where you're pulling (Row, Tray, Wall), then type the label numbers off the prints (801-806, 811) or tap them. Or mark the pulls in Bluebeam and use 📄 Pulls from prints. Each label can only be in one pull."),top,mid,bottom);
   openView("Build pulls · "+j0.name,[box]);$(".sheet").classList.add("wide");liveSheet=()=>{if(!busy&&document.activeElement!==numIn&&document.activeElement!==whereIn)draw();};draw();}
 
@@ -6778,7 +6779,7 @@ function ppPullName(raw,cab,n,sheet){let t=String(raw||"").replace(/\r/g," ").tr
   const m=t.match(/^(row|tray|wall)s?\s*#?\s*(.*)$/i);if(m)t=m[1].toLowerCase()+(m[2]?" "+m[2]:"");
   return t||(sheet?sheet+" ":"")+"area "+n;}
 /* turn markups + text into proposed pulls */
-function ppBuild(j,pages,reach){const cs=cablesOf(j).filter(c=>c.rack&&c.type),idx=ppTagIndex(cs),cabs=[...new Set(cs.map(c=>c.rack))].sort((a,b)=>b.length-a.length);
+function ppBuild(j,pages,reach){const cs=cablesOf(j).filter(c=>c.rack),idx=ppTagIndex(cs),cabs=[...new Set(cs.map(c=>c.rack))].sort((a,b)=>b.length-a.length);
   const seen=new Map(),props=[],loose=[];let shapeNo=0;
   pages.forEach((pg,pi)=>{const onPage=new Map();
     const pageSets=[];pg.text.forEach(t=>{ppTokens(t.s).forEach(tok=>{const hit=idx.get(ppNorm(tok));if(hit)pageSets.push([...hit]);});});
@@ -6796,7 +6797,7 @@ function ppBuild(j,pages,reach){const cs=cablesOf(j).filter(c=>c.rack&&c.type),i
       if(!sys){const cs2=ppColorSys(sh.color),inSh=new Set([...hits.values()].map(x=>sysName(x.c.type)));if(cs2&&inSh.has(cs2)&&inSh.size>1){sys=cs2;[...hits.keys()].forEach(k=>{if(sysName(hits.get(k).c.type)!==sys)hits.delete(k);});}}
       sh.hits=[...hits.values()];sh.amb=amb;sh.cab=cab;sh.sys=sys;
       const groups=new Map();
-      sh.hits.forEach(x=>{const c=x.c;if(seen.has(c.id)){x.dup=seen.get(c.id);return;}seen.set(c.id,shapeNo);const g=c.rack+"|"+c.type;if(!groups.has(g))groups.set(g,[]);groups.get(g).push(c);});
+      sh.hits.forEach(x=>{const c=x.c;if(seen.has(c.id)){x.dup=seen.get(c.id);return;}seen.set(c.id,shapeNo);const g=c.rack+"|"+(c.type||"");if(!groups.has(g))groups.set(g,[]);groups.get(g).push(c);});
       if(!groups.size)props.push({shape:sh,page:pi,name,rack:cab,type:sys,cables:[],empty:true,amb,dups:sh.hits.filter(x=>x.dup).map(x=>x.c)});
       [...groups.entries()].forEach(([g,list])=>{const [rack,type]=g.split("|");list.sort((a,b)=>natCmp(a.name,b.name));
         props.push({shape:sh,page:pi,name,rack,type,cables:list,amb,dups:sh.hits.filter(x=>x.dup).map(x=>x.c),on:true});});});
