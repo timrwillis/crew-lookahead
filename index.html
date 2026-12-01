@@ -818,6 +818,19 @@ body:has(#scrim:not([hidden])) .fab,body:has(.popwrap) .fab{display:none}
 .mbar{display:grid;grid-template-columns:minmax(60px,1fr) auto;gap:8px;align-items:center;margin-top:4px;font-size:.78rem}.mbar .bar{display:block;height:6px;border-radius:3px;background:var(--line);overflow:hidden}.mbar .bar i{display:block;height:100%;background:var(--ok)}.mbar b{color:var(--muted)}
 .arow.mv{border-color:color-mix(in srgb,var(--ok) 50%,transparent)}
 .pickp{grid-template-columns:28px minmax(0,1fr) auto}.pickp .pk{width:24px;height:24px;border-radius:6px;border:2px solid var(--line);display:grid;place-items:center;font-weight:800;color:var(--accent-ink)}.pickp.on{border-color:var(--accent)}.pickp.on .pk{background:var(--accent);border-color:var(--accent)}
+.pboard{display:grid;gap:8px}
+.pjob{border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden}
+.pjob.dragging,.ptask.dragging{box-shadow:0 8px 24px rgba(0,0,0,.25);border-color:var(--accent);position:relative;z-index:2;opacity:.95}
+.prow{display:flex;align-items:center;gap:8px;padding:8px 10px}
+.pjhead{background:color-mix(in srgb,var(--line) 35%,transparent)}
+.prow.held{opacity:.7}
+.ptasks{display:grid;border-top:1px solid var(--line)}
+.ptask{border-top:1px solid var(--line);padding-left:22px;background:var(--panel)}.ptask:first-child{border-top:0}
+.phandle{flex:0 0 auto;width:34px;height:40px;border:0;background:none;color:var(--muted);font-size:20px;cursor:grab;touch-action:none;border-radius:8px}
+.phandle:active{cursor:grabbing}.phandle:focus-visible{outline:2px solid var(--accent)}
+.pmain{flex:1;min-width:0;display:grid;gap:2px;text-align:left}.pmain small{color:var(--muted)}
+.plink{border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer}
+.pbtns{display:flex;gap:4px;align-items:center;flex:0 0 auto}
 .pushban{display:grid;gap:8px;padding:10px 12px;border-radius:12px;border:2px solid var(--over);background:color-mix(in srgb,var(--over) 10%,var(--panel))}
 .pushban small{display:block;color:var(--muted)}
 .priobox{border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--panel)}
@@ -1217,7 +1230,10 @@ const jobName=id=>{const j=S.jobs.find(x=>x.id===id);return j?j.name:"";};
 const PRI={0:"Quick task",1:"Top",2:"High",3:"Normal",4:"Low"};
 const PRI_SEL=()=>Object.entries(PRI).filter(([k])=>+k>0);
 const priOf=j=>isQuick(j)?0:(+j.pri||3);
-const byPri=(a,b)=>(priOf(a)-priOf(b))||(a.start<b.start?-1:a.start>b.start?1:0)||(a.name||"").localeCompare(b.name||"");
+/* the lead's priority board: team/crew jobOrder [jobId] and order ["jobId|taskId"]; anything not placed sorts after */
+const jobRank=j=>{const o=(typeof crewDoc!=="undefined"&&crewDoc&&crewDoc.jobOrder)||[];const i=o.indexOf(j.id);return i<0?1e6:i;};
+const taskRank=x=>{const o=(typeof crewDoc!=="undefined"&&crewDoc&&crewDoc.order)||[];const i=o.indexOf(x.job.id+"|"+(x.task?x.task.id:""));return i<0?1e6:i;};
+const byPri=(a,b)=>(jobRank(a)-jobRank(b))||(priOf(a)-priOf(b))||(a.start<b.start?-1:a.start>b.start?1:0)||(a.name||"").localeCompare(b.name||"");
 function jobsOn(d){const k="j"+d;return memo[k]||(memo[k]=S.jobs.filter(j=>jobOn(j,d)).sort(byPri));}
 // A tech on several jobs works the highest-priority open one until it's done.
 const tasksOf=j=>Array.isArray(j.tasks)?j.tasks:[];
@@ -1641,7 +1657,7 @@ function jobPct(j){if(j.doneOn)return 100;const pg=jobProgress(j);if(pg)return p
 function renderJobs(v){
   const nDone=realJobs().filter(j=>j.doneOn).length;
   v.append(h("div",{class:"sechead"},subnav(jobSeg,[["open","Open"],["done","Done",nDone,true],["projects","Projects"]],k=>jobSeg=k),
-    MGR()?(jobSeg==="projects"?h("button",{class:"btn",type:"button",onclick:()=>projectForm(null)},"+ New project"):h("button",{class:"btn",type:"button",onclick:()=>jobWizard()},"+ Add job")):null));
+    MGR()?(jobSeg==="projects"?h("button",{class:"btn",type:"button",onclick:()=>projectForm(null)},"+ New project"):h("span",{style:"display:flex;gap:6px"},h("button",{class:"btn ghost",type:"button",onclick:openPrioBoard},"↕ Priorities"),h("button",{class:"btn",type:"button",onclick:()=>jobWizard()},"+ Add job"))):null));
   if(jobSeg==="projects"){renderProjects(v);return;}
   const t=TODAY(),done=jobSeg==="done";
   if(!done){const qs=S.jobs.filter(j=>isQuick(j)&&!doneDate(j)).sort(qSort);
@@ -1888,11 +1904,16 @@ const backLabel=(ap,tid)=>{const pl=((ap&&ap.p.snap)||{})[tid]||[];const ts=pl.m
 function pausedFor(ap,x,d){if(!ap||isPushTarget(ap,x))return [];const on=new Set(pushIds(ap,d)),k=x.job.id+"|"+(x.task?x.task.id:"");
   return Object.entries(ap.p.snap||{}).filter(([tid,pl])=>on.has(tid)&&pl.some(p=>p[0]+"|"+p[1]===k)).map(([tid])=>tid);}
 /* move several people in one save per job. moves: [{tid, to:[{job,task}]}] (empty "to" = take off everything). extra: {jobId:{field:value}} saved with it */
-async function moveSet(moves,extra){const d=TODAY(),touched={};extra=extra||{};
+/* o: {d: day (default today), keep: Set of "jobId|taskId" not to strip (lined up on things being put on hold), holds: {jobId:{job:holdObj, tasks:{taskId:holdObj}}}}
+   a move's `only` (array of "jobId|taskId") strips just those places instead of everything */
+async function moveSet(moves,extra,o){o=o||{};const d=o.d||TODAY(),touched={},keep=o.keep||new Set();extra=extra||{};
   const get=j=>touched[j.id]||(touched[j.id]={j,jc:Object.assign({},j),tasks:tasksOf(j).map(t=>Object.assign({},t)),gen:false,dirty:false});
-  moves.forEach(({tid})=>jobsOn(d).forEach(j=>{if(heldOn(j,d))return;const u=get(j);
-    if(crewOn(u.jc,d).includes(tid)){Object.assign(u.jc,logChange(u.jc,j.start,endOf(j),d,crewOn(u.jc,d).filter(x=>x!==tid),false));u.gen=u.dirty=true;}
-    tasksOf(j).forEach(t=>{const tt=u.tasks.find(x=>x.id===t.id);if(taskOpen(t,d)&&!heldOn(t,d)&&!blockedOn(j,t,d)&&crewOn(tt,d).includes(tid)){Object.assign(tt,logChange(tt,j.start,endOf(j),d,crewOn(tt,d).filter(x=>x!==tid),false));u.dirty=true;}});}));
+  const strips=(m,k)=>!keep.has(k)&&(!m.only||m.only.includes(k));
+  moves.forEach(m=>{const tid=m.tid;jobsOn(d).forEach(j=>{if(heldOn(j,d))return;const u=get(j);
+    if(strips(m,j.id+"|")&&crewOn(u.jc,d).includes(tid)){Object.assign(u.jc,logChange(u.jc,j.start,endOf(j),d,crewOn(u.jc,d).filter(x=>x!==tid),false));u.gen=u.dirty=true;}
+    tasksOf(j).forEach(t=>{const tt=u.tasks.find(x=>x.id===t.id);if(strips(m,j.id+"|"+t.id)&&taskOpen(t,d)&&!heldOn(t,d)&&!blockedOn(j,t,d)&&crewOn(tt,d).includes(tid)){Object.assign(tt,logChange(tt,j.start,endOf(j),d,crewOn(tt,d).filter(x=>x!==tid),false));u.dirty=true;}});});});
+  Object.entries(o.holds||{}).forEach(([jid,hd])=>{const j=S.jobs.find(x=>x.id===jid);if(!j)return;const u=get(j);u.dirty=true;
+    if(hd.job)(extra[jid]=extra[jid]||{}).hold=hd.job;Object.entries(hd.tasks||{}).forEach(([tk,hv])=>{const tt=u.tasks.find(x=>x.id===tk);if(tt)tt.hold=hv;});});
   moves.forEach(({tid,to})=>(to||[]).forEach(tg=>{const u=get(tg.job);u.dirty=true;
     if(tg.task){const tt=u.tasks.find(x=>x.id===tg.task.id);if(!tt)return;if(!tt.startedOn&&blockedOn(tg.job,tg.task,d))tt.startedOn=d;Object.assign(tt,logChange(tt,tg.job.start,endOf(tg.job),d,[...new Set([...crewOn(tt,d),tid])],false));}
     else{Object.assign(u.jc,logChange(u.jc,tg.job.start,endOf(tg.job),d,[...new Set([...crewOn(u.jc,d),tid])],false));u.gen=true;}}));
@@ -1977,27 +1998,22 @@ function prioScore(x,d,M){const j=x.job,t=x.task,why=[];let s=0;
   return {s,why};}
 function prioList(d){const ap=activePush(),M=computeMetrics(30),order=Array.isArray(crewDoc.order)?crewDoc.order:[];
   const items=liveTargets(d).filter(x=>x.task||!tasksOf(x.job).length).map(x=>Object.assign({x,k:prioKey(x)},prioScore(x,d,M)));
-  items.forEach(it=>{it.rank=order.indexOf(it.k);it.push=isPushTarget(ap,it.x);});
-  return items.sort((a,b)=>(b.push-a.push)||((a.rank<0?1e9:a.rank)-(b.rank<0?1e9:b.rank))||(b.s-a.s));}
+  items.forEach(it=>{it.rank=order.indexOf(it.k);it.jr=jobRank(it.x.job);it.push=isPushTarget(ap,it.x);});
+  return items.sort((a,b)=>(b.push-a.push)||(a.jr-b.jr)||((a.rank<0?1e9:a.rank)-(b.rank<0?1e9:b.rank))||(b.s-a.s));}
 function saveOrder(keys){saveCrew({order:keys.slice(0,60)});memo={};schedule();}
 function prioMove(list,i,dir){const keys=list.map(it=>it.k),k=keys[i],ni=i+dir;if(ni<0||ni>=keys.length)return;keys.splice(i,1);keys.splice(ni,0,k);
   // keep only what the lead has actually placed: everything from the top down to the lowest moved item
   saveOrder(keys.slice(0,Math.max(i,ni)+1));}
 // bonus used by suggestions/auto-fill so the lead's order steers them
-function orderBonus(x){const o=Array.isArray(crewDoc.order)?crewDoc.order:[],i=o.indexOf(prioKey(x));return i<0?0:Math.max(10,50-i*10);}
-function prioCard(d){const list=prioList(d);if(!list.length)return null;const ap=activePush(),mine=Array.isArray(crewDoc.order)&&crewDoc.order.length;
-  const rows=list.slice(0,8).map((it,i)=>{const x=it.x,lbl=x.task?x.task.name:x.job.name;
-    return h("div",{class:"arow prio"+(it.push?" pushrow":"")},
-      h("span",{class:"prn"},String(i+1)),
-      h("span",{style:"flex:1;min-width:0"},h("strong",{},lbl),h("small",{},[x.task?x.job.name:"",x.ids.length?x.ids.length+" on it":"no one on it",...it.why.slice(0,3)].filter(Boolean).join(" · ")),it.rank>=0?h("small",{class:"needok"},"📌 your order"):null),
-      h("span",{style:"display:flex;gap:4px;align-items:center"},
-        h("button",{type:"button",class:"btn ghost small",title:"Move up","aria-label":"Move "+lbl+" up",disabled:i===0,onclick:()=>prioMove(list,i,-1)},"▲"),
-        h("button",{type:"button",class:"btn ghost small",title:"Move down","aria-label":"Move "+lbl+" down",disabled:i===list.length-1,onclick:()=>prioMove(list,i,1)},"▼"),
-        it.push?h("span",{class:"pill bad"},"All hands"):h("button",{type:"button",class:"btn small",title:"Send everyone here",onclick:()=>pushSheet(x.job,x.task)},"🚨")));});
+function rankPos(d){const k="rp"+d;if(memo[k])return memo[k];const m=new Map();
+  liveTargets(d).filter(x=>jobRank(x.job)<1e6||taskRank(x)<1e6).sort((a,b)=>jobRank(a.job)-jobRank(b.job)||taskRank(a)-taskRank(b)).forEach((x,i)=>m.set(prioKey(x),i));return memo[k]=m;}
+function orderBonus(x){const i=rankPos(TODAY()).get(prioKey(x));return i==null?0:Math.max(5,60-i*8);}
+function prioCard(d){const list=prioList(d);if(!list.length&&!boardJobs().length)return null;
   return h("div",{class:"stack",style:"gap:6px"},
-    h("div",{style:"display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap"},h("strong",{},"Today's priorities"),
-      mine?h("button",{type:"button",class:"linkbtn",onclick:()=>saveOrder([])},"Reset to the app's order"):h("span",{class:"status"},"Ranked by the app · ▲▼ to set your own")),
-    ...rows,h("div",{class:"status"},"Ranks use job priority, due dates, how far behind, what's waiting on it and crew size. Your ▲▼ order wins and carries to the next days. 🚨 = all hands on it."));}
+    list.slice(0,5).map((it,i)=>{const x=it.x;return h("div",{class:"arow prio"+(it.push?" pushrow":"")},h("span",{class:"prn"},String(i+1)),
+      h("span",{style:"flex:1;min-width:0"},h("strong",{},x.task?x.task.name:x.job.name),h("small",{},[x.task?x.job.name:"",x.ids.length?x.ids.length+" on it":"no one on it",...it.why.slice(0,2)].filter(Boolean).join(" · "))),
+      it.push?h("span",{class:"pill bad"},"All hands"):h("button",{type:"button",class:"btn ghost small",title:"Send everyone here",onclick:()=>pushSheet(x.job,x.task)},"🚨"));}),
+    h("button",{type:"button",class:"btn",onclick:openPrioBoard},"↕ Rearrange priorities"));}
 /* ===== WHAT'S NEXT FOR A TECH: the app picks the best open work (all hands first, then the lead's order, then where people are needed) ===== */
 function nextPicks(me,d,skip){if(!me)return [];
   return prioList(d).filter(it=>{const x=it.x;if(skip&&skip(x))return false;if(x.ids.includes(me.id))return false;if(x.task&&(x.task.doneOn||(tstate(x.job,x.task)||{}).state==="done"))return false;if(jobFin(x.job)&&!x.task)return false;if(isQuick(x.job)&&!quickActive(x.job))return false;const pr=taskProg(x.job,x.task);return !(pr&&pr.pct>=100);})
@@ -2033,6 +2049,137 @@ function applyClaims(){if(!MGR()||claimBusy)return;const d=TODAY(),moves=[],extr
     if(ap&&isPushTarget(ap,tg)&&!(ap.p.snap||{})[tid]){snap=snap||Object.assign({},ap.p.snap||{});snap[tid]=[];}}));
   if(!Object.keys(extra).length)return;if(snap)(extra[ap.job.id]=extra[ap.job.id]||{}).push=Object.assign({},ap.p,{snap});
   claimBusy=true;moveSet(moves,extra).catch(writeErr).finally(()=>{setTimeout(()=>{claimBusy=false;},3000);});}
+/* ===== PRIORITY BOARD: drag jobs (and tasks inside a job) into order. That order is the priority everywhere.
+   Moving something up asks whether to hold what it jumped and who to move onto it (rebalanceSheet). ===== */
+let prioDrag=false,prioOpenJobs=null;
+const boardJobs=()=>S.jobs.filter(j=>!doneDate(j)&&!j.deleted&&(isQuick(j)||j.start));
+function boardTasks(j){const d=TODAY();return tasksOf(j).filter(t=>!t.doneOn&&(tstate(j,t)||{}).state!=="done").map(t=>({job:j,task:t}))
+  .sort((a,b)=>taskRank(a)-taskRank(b)||(tasksOf(j).indexOf(a.task)-tasksOf(j).indexOf(b.task)));}
+// the app's own score for a job: its best open work today, so unranked jobs still land somewhere sensible
+function jobScore(j,d,M){const xs=liveTargets(d).filter(x=>x.job.id===j.id);if(!xs.length)return {s:-50+(4-priOf(j))*5,why:[]};let b=null;xs.forEach(x=>{const r=prioScore(x,d,M);if(!b||r.s>b.s)b=r;});return b;}
+function boardOrder(d){const M=computeMetrics(30),js=boardJobs().map(j=>Object.assign({j},jobScore(j,d,M)));
+  return js.sort((a,b)=>(jobRank(a.j)-jobRank(b.j))||(b.s-a.s)||byPri(a.j,b.j));}
+function saveBoard(jobIds,taskKeys){const cur=Array.isArray(crewDoc.order)?crewDoc.order:[];
+  const next=taskKeys?[...taskKeys,...cur.filter(k=>!taskKeys.includes(k))]:cur;saveCrew({jobOrder:jobIds.slice(0,200),order:next.slice(0,400)});memo={};schedule();}
+// where people go when a job (not a task) is moved up: its highest-ranked open task that can be worked today
+function liveFor(j,d){const xs=liveTargets(d).filter(x=>x.job.id===j.id);if(!xs.length)return null;return xs.sort((a,b)=>taskRank(a)-taskRank(b)||(tasksOf(j).indexOf(a.task)-tasksOf(j).indexOf(b.task)))[0];}
+function jobStatus(j,d){if(isQuick(j))return qTag(j)||"Quick task";if(heldOn(j,d))return "⏸ On hold";if(jobFin(j))return "Marked complete";if(j.start>d)return "Starts "+fmtS(j.start,{weekday:"short",month:"short",day:"numeric"});return "";}
+function prioBoard(d){const rows=boardOrder(d),M=computeMetrics(30),ap=activePush(),box=h("div",{class:"pboard"});
+  if(prioOpenJobs===null)prioOpenJobs=new Set(rows.slice(0,2).map(r=>r.j.id));
+  const jobIds=()=>[...box.querySelectorAll(":scope>.pjob")].map(e=>e.dataset.id);
+  const afterJobMove=(id,from,to)=>{const ids=jobIds();saveBoard(ids,null);if(to>=from)return;const j=S.jobs.find(x=>x.id===id),passed=ids.slice(to+1,from+1).map(x=>S.jobs.find(y=>y.id===x)).filter(Boolean);
+    const tg=j&&liveFor(j,d);if(tg)setTimeout(()=>rebalanceSheet(tg,passed.map(pj=>({job:pj,task:null}))),80);else toast((j?j.name:"Job")+" moved up");};
+  rows.forEach((r,ji)=>{const j=r.j,ts=isQuick(j)?[]:boardTasks(j),on=new Set([...crewOn(j,d),...ts.flatMap(x=>crewOn(x.task,d))].filter(t=>assignOn(t,d)===j)),st=jobStatus(j,d),open=prioOpenJobs.has(j.id);
+    const tbox=h("div",{class:"ptasks"});
+    ts.forEach((x,ti)=>{const t=x.task,ids=crewOn(t,d).filter(id=>(taskFor(j,id,d)||{}).id===t.id),nt=needTotal(t),pr=taskProg(j,t),sc=prioScore(x,d,M),live=liveTargets(d).some(y=>y.job.id===j.id&&y.task&&y.task.id===t.id);
+      const why=[heldOn(t,d)?"⏸ on hold":"",!live&&!heldOn(t,d)&&blockedOn(j,t,d)?"waiting on "+waitTxt({job:j,task:t,waits:waitsOn(j,t,d)}).toLowerCase():"",ids.length?ids.length+(nt?"/"+nt:"")+" on it":"no one on it",pr?pr.pct+"%":"",...sc.why.slice(0,2)].filter(Boolean);
+      tbox.append(h("div",{class:"prow ptask"+(isPushTarget(ap,x)?" pushrow":"")+(heldOn(t,d)?" held":""),"data-k":j.id+"|"+t.id},
+        h("button",{type:"button",class:"phandle",title:"Drag to reorder","aria-label":"Reorder "+t.name+". Use arrow keys."},"⠿"),
+        h("span",{class:"pmain"},h("strong",{},t.name),h("small",{},why.join(" · "))),
+        h("span",{class:"pbtns"},ti?h("button",{type:"button",class:"btn ghost small",title:"Move up","aria-label":"Move "+t.name+" up",onclick:()=>moveTaskTo(j,ts,ti,ti-1)},"▲"):null,
+          moreBtn(t.name,[ti?["⇈","Make it first on this job",()=>moveTaskTo(j,ts,ti,0)]:null,live&&!isPushTarget(ap,x)?["🚨","All hands on this",()=>pushSheet(j,t)]:null,live?["👷","Put people on it",()=>pickTech(liveTargets(d).find(y=>y.job.id===j.id&&y.task&&y.task.id===t.id))]:null,
+            heldOn(t,d)?["▶","Resume",()=>resumeHold(j,t)]:["⏸","Put on hold",()=>holdForm(j,t)]].filter(Boolean)))));});
+    const blk=h("div",{class:"pjob"+(open?" open":""),"data-id":j.id},
+      h("div",{class:"prow pjhead"+(heldOn(j,d)?" held":"")},
+        h("button",{type:"button",class:"phandle",title:"Drag to reorder","aria-label":"Reorder "+j.name+". Use arrow keys."},"⠿"),
+        h("span",{class:"prn"},String(ji+1)),
+        h("button",{type:"button",class:"pmain plink",onclick:()=>{open?prioOpenJobs.delete(j.id):prioOpenJobs.add(j.id);liveSheet&&liveSheet();}},
+          h("strong",{},j.name+(ts.length?" "+(open?"▾":"▸"):"")),h("small",{},[st,on.size?on.size+" working":"no one working",ts.length?ts.length+" open task"+(ts.length>1?"s":""):"",jobRank(j)<1e6?"":"📊 app's guess",...(r.why||[]).slice(0,2)].filter(Boolean).join(" · "))),
+        h("span",{class:"pbtns"},ji?h("button",{type:"button",class:"btn ghost small",title:"Move up","aria-label":"Move "+j.name+" up",onclick:()=>{const ids=rows.map(x=>x.j.id);ids.splice(ji,1);ids.splice(ji-1,0,j.id);applyJobOrder(ids,j.id,ji,ji-1);}},"▲"):null,
+          moreBtn(j.name,[ji?["⇈","Make it #1",()=>{const ids=rows.map(x=>x.j.id);ids.splice(ji,1);ids.unshift(j.id);applyJobOrder(ids,j.id,ji,0);}]:null,
+            heldOn(j,d)?["▶","Resume job",()=>resumeHold(j,null)]:["⏸","Put job on hold",()=>holdForm(j,null)],["✏️","Edit job",()=>jobEditMenu(j)]].filter(Boolean)))),
+      open&&ts.length?tbox:null);
+    box.append(blk);
+    if(open&&ts.length)dragList(tbox,".ptask",(from,to)=>moveTaskTo(j,ts,from,to));});
+  dragList(box,":scope>.pjob",(from,to,el)=>afterJobMove(el.dataset.id,from,to));
+  function applyJobOrder(ids,id,from,to){box.textContent="";saveBoard(ids,null);if(to<from){const j=S.jobs.find(x=>x.id===id),passed=ids.slice(to+1,from+1).map(x=>S.jobs.find(y=>y.id===x)).filter(Boolean),tg=j&&liveFor(j,d);
+      if(tg){rebalanceSheet(tg,passed.map(pj=>({job:pj,task:null})));return;}}liveSheet&&liveSheet();}
+  const ranked=(crewDoc.jobOrder||[]).length;
+  return h("div",{class:"stack",style:"gap:8px"},
+    h("div",{style:"display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap"},h("span",{class:"status"},"Drag ⠿ or tap ▲. Top = most important. Tap a job to order its tasks."),
+      ranked?h("button",{type:"button",class:"linkbtn",onclick:()=>{saveCrew({jobOrder:[],order:[]});memo={};liveSheet&&liveSheet();}},"Reset to the app's guess"):null),
+    box,h("div",{class:"status"},"Moving something up asks if you want to hold what it passed and who to move onto it. The app's guess uses due dates, how far behind, what's waiting and crew size."));}
+function moveTaskTo(j,ts,from,to){const keys=ts.map(x=>j.id+"|"+x.task.id),k=keys[from];keys.splice(from,1);keys.splice(to,0,k);
+  saveBoard(Array.isArray(crewDoc.jobOrder)&&crewDoc.jobOrder.length?crewDoc.jobOrder:boardOrder(TODAY()).map(r=>r.j.id),keys);
+  if(to<from){const d=TODAY(),x=ts[from],tg=liveTargets(d).find(y=>y.job.id===j.id&&y.task&&y.task.id===x.task.id);
+    if(tg){rebalanceSheet(tg,ts.slice(to,from).map(y=>({job:j,task:y.task})));return;}}
+  liveSheet&&liveSheet();}
+/* drag to reorder with mouse or finger (handle .phandle), arrow keys on the handle too */
+function dragList(cont,sel,onDrop){const items=()=>[...cont.querySelectorAll(sel)];
+  items().forEach(el=>{const hd=el.querySelector(".phandle");if(!hd)return;
+    hd.addEventListener("keydown",e=>{const l=items(),i=l.indexOf(el);if(e.key==="ArrowUp"&&i>0){e.preventDefault();onDrop(i,i-1,el);}else if(e.key==="ArrowDown"&&i<l.length-1){e.preventDefault();onDrop(i,i+1,el);}});
+    hd.addEventListener("pointerdown",e=>{if(e.button>0)return;e.preventDefault();const from=items().indexOf(el);prioDrag=true;el.classList.add("dragging");const pid=e.pointerId;
+      const sc=cont.closest(".sheet")||document.scrollingElement;let raf=0;
+      const move=ev=>{if(ev.pointerId!==pid)return;ev.preventDefault();const y=ev.clientY;const r=sc.getBoundingClientRect?sc.getBoundingClientRect():{top:0,bottom:innerHeight};
+        if(y<r.top+50)sc.scrollTop-=12;else if(y>(sc===document.scrollingElement?innerHeight:r.bottom)-50)sc.scrollTop+=12;
+        const sib=items().filter(x=>x!==el);let before=null;for(const s of sib){const b=s.getBoundingClientRect();if(y<b.top+b.height/2){before=s;break;}}
+        if(before){if(el.nextSibling!==before)cont.insertBefore(el,before);}else{const last=sib[sib.length-1];if(last&&last.nextSibling!==el)last.after(el);}};
+      const up=ev=>{if(ev.pointerId!==pid)return;document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",up);document.removeEventListener("pointercancel",up);el.classList.remove("dragging");prioDrag=false;
+        const to=items().indexOf(el);if(to!==from)onDrop(from,to,el);else liveSheet&&liveSheet();};
+      document.addEventListener("pointermove",move,{passive:false});document.addEventListener("pointerup",up);document.addEventListener("pointercancel",up);});});}
+function openPrioBoard(){const d=TODAY(),box=h("div",{class:"full"});prioOpenJobs=null;
+  const draw=()=>{if(prioDrag)return;const keep=$(".sheet")?$(".sheet").scrollTop:0;box.textContent="";box.append(prioBoard(TODAY()));if($(".sheet"))$(".sheet").scrollTop=keep;};draw();
+  openView("↕ Priorities",[box]);liveSheet=draw;$(".sheet").classList.add("wide");}
+/* after moving something up: hold what it passed? who moves onto it? one tap applies it all */
+function rebalanceSheet(tg,passed){liveSheet=null;const d=TODAY(),ap=activePush(),lbl=tg.task?tg.task.name:tg.job.name;
+  const all=prioList(d).map(it=>it.x),pos=x=>all.findIndex(y=>prioKey(y)===prioKey(x)),me=pos(tg);
+  const cur=tg.ids.filter(id=>!isLeadTech(techById(id))),nt=tg.task?needTotal(tg.task):0;
+  let want=Math.max(cur.length,nt||(!tg.task&&+tg.job.techs)||Math.max(2,cur.length+2));
+  // items with people working today that now rank below it, lowest first; the ones it jumped are listed up top for holding
+  const below=all.filter((x,i)=>i>me&&prioKey(x)!==prioKey(tg)&&x.ids.some(id=>!isLeadTech(techById(id))));
+  const holdable=[];passed.forEach(p=>{const xs=p.task?all.filter(y=>y.job.id===p.job.id&&y.task&&y.task.id===p.task.id):all.filter(y=>y.job.id===p.job.id);
+    if(xs.length||heldOn(p.task||p.job,d)===false)holdable.push({p,xs,n:new Set(xs.flatMap(y=>y.ids)).size});});
+  const holdOn=new Set(),manual=new Map(),pool=[];
+  pushPool(d).forEach(t=>{if(cur.includes(t.id))return;const a=assignOn(t.id,d);if(!a)pool.push({t,from:null,rank:-1});});
+  below.slice().reverse().forEach(x=>x.ids.forEach(id=>{const t=techById(id);if(!t||isLeadTech(t)||cur.includes(id)||pool.some(p=>p.t.id===id))return;if(assignOn(id,d)!==x.job)return;pool.push({t,from:x,rank:pos(x)});}));
+  // people on higher-priority work: listed last, never picked unless you tap them
+  all.forEach((x,i)=>{if(i>=me)return;x.ids.forEach(id=>{const t=techById(id);if(!t||isLeadTech(t)||cur.includes(id)||pool.some(p=>p.t.id===id)||assignOn(id,d)!==x.job)return;pool.push({t,from:x,rank:i,hi:true});});});
+  const heldPeople=()=>new Set(holdable.filter(hb=>holdOn.has(hb.p.job.id+"|"+(hb.p.task?hb.p.task.id:""))).flatMap(hb=>hb.xs.flatMap(y=>y.ids)));
+  const chosen=()=>{const hp=heldPeople(),sel=new Set();let need=Math.max(0,want-cur.length);
+    pool.forEach(p=>{if(manual.has(p.t.id))return;if(hp.has(p.t.id)){sel.add(p.t.id);need--;}});
+    pool.forEach(p=>{if(p.hi||manual.has(p.t.id)||sel.has(p.t.id))return;if(need>0){sel.add(p.t.id);need--;}});
+    manual.forEach((v,k)=>{v?sel.add(k):sel.delete(k);});return sel;};
+  const hBox=h("div",{class:"stack",style:"gap:6px"}),pBox=h("div",{class:"stack",style:"gap:6px"}),sum=h("div",{class:"status"}),go=h("button",{type:"button",class:"btn"},""),wN=h("strong",{},"");
+  const draw=()=>{hBox.textContent="";pBox.textContent="";const sel=chosen();
+    holdable.forEach(hb=>{const k=hb.p.job.id+"|"+(hb.p.task?hb.p.task.id:""),on=holdOn.has(k),nm=hb.p.task?hb.p.task.name:hb.p.job.name;
+      hBox.append(h("button",{type:"button",class:"moreitem pickp"+(on?" on":""),"aria-pressed":String(on),onclick:()=>{on?holdOn.delete(k):holdOn.add(k);draw();}},
+        h("span",{class:"pk"},on?"⏸":""),h("span",{},h("strong",{},nm),h("small",{},(hb.p.task?hb.p.job.name+" · ":"")+(hb.n?hb.n+" working on it":"no one on it today")+(on?" · goes on hold, people move up":" · keeps going"))),on?h("span",{class:"pill warn"},"Hold"):null));});
+    if(!holdable.length)hBox.append(h("div",{class:"status"},"Nothing it passed is being worked today."));
+    pool.forEach(p=>{const on=sel.has(p.t.id);pBox.append(h("button",{type:"button",class:"moreitem pickp"+(on?" on":""),"aria-pressed":String(on),onclick:()=>{manual.set(p.t.id,!on);draw();}},
+      h("span",{class:"pk"},on?"✓":""),h("span",{},h("strong",{},p.t.name),h("small",{},p.from?(p.hi?"on higher priority: ":"from ")+(p.from.task?p.from.task.name+" · "+p.from.job.name:p.from.job.name):"Free")),p.from?null:h("span",{class:"pill good"},"Free")));});
+    if(!pool.length)pBox.append(h("div",{class:"status"},"No one free or on lower-priority work."));
+    wN.textContent=String(want);const tot=cur.length+sel.size;
+    sum.textContent=lbl+" will have "+tot+(nt?" (needs "+nt+")":"")+(holdOn.size?" · "+holdOn.size+" on hold":"");
+    go.textContent=sel.size||holdOn.size?"✓ Move "+sel.size+(holdOn.size?" & hold "+holdOn.size:""):"Done";};
+  const step=dv=>{want=Math.max(cur.length,Math.min(cur.length+pool.filter(p=>!p.hi).length,want+dv));manual.clear();draw();};
+  go.addEventListener("click",async()=>{const sel=[...chosen()];if(!sel.length&&!holdOn.size){closeSheet();return;}go.disabled=true;go.textContent="Saving…";
+    const hd={at:Date.now(),by:myId||"",reason:"Lower priority",note:"Moved below "+targetLabel(tg.job,tg.task)},holds={},keep=new Set();
+    holdable.forEach(hb=>{const k=hb.p.job.id+"|"+(hb.p.task?hb.p.task.id:"");if(!holdOn.has(k))return;const hj=(holds[hb.p.job.id]=holds[hb.p.job.id]||{tasks:{}});
+      if(hb.p.task){hj.tasks[hb.p.task.id]=hd;keep.add(k);}else{hj.job=hd;keep.add(hb.p.job.id+"|");tasksOf(hb.p.job).forEach(t=>keep.add(hb.p.job.id+"|"+t.id));}});
+    try{const extra={};if(ap&&isPushTarget(ap,tg)){const snap=Object.assign({},ap.p.snap||{});sel.forEach(id=>{if(!snap[id])snap[id]=placesOf(id,d);});extra[ap.job.id]={push:Object.assign({},ap.p,{snap})};}
+      await moveSet(sel.map(tid=>({tid,to:[{job:tg.job,task:tg.task}]})),extra,{holds,keep});closeSheet();
+      notifyTechs(sel.map(tid=>[tid,"Priority change: you're on "+targetLabel(tg.job,tg.task)+" now."]),"Priority change");
+      const hn=holdable.filter(hb=>holdOn.has(hb.p.job.id+"|"+(hb.p.task?hb.p.task.id:""))).map(hb=>hb.p.task?hb.p.task.name:hb.p.job.name);
+      logEvent("Priority: "+targetLabel(tg.job,tg.task)+" moved up"+(sel.length?" · "+crewNames(sel)+" moved onto it":"")+(hn.length?" · on hold: "+hn.join(", "):""),{ev:"move",jobId:tg.job.id});
+      toast((sel.length?sel.length+" moved to "+lbl:"Order saved")+(hn.length?" · "+hn.length+" on hold":""));}
+    catch(e){writeErr(e);go.disabled=false;draw();}});
+  draw();
+  openView("⇈ "+lbl+" moved up",[h("p",{class:"status full",style:"margin:0"},(tg.task?tg.job.name+" · ":"")+(cur.length?cur.length+" on it now: "+crewNames(cur):"No one on it yet")+". Want to move people over?"),
+    h("div",{class:"flabel full"},"Put what it passed on hold?"),h("div",{class:"full"},hBox),
+    h("div",{class:"full",style:"display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap"},h("span",{class:"flabel",style:"margin:0"},"People on "+lbl),
+      h("span",{style:"display:flex;align-items:center;gap:8px"},h("button",{type:"button",class:"btn ghost small","aria-label":"Fewer",onclick:()=>step(-1)},"−"),wN,h("button",{type:"button",class:"btn ghost small","aria-label":"More",onclick:()=>step(1)},"＋"))),
+    h("div",{class:"status full",style:"margin-top:-4px"},"Picked: free people first, then from the lowest-priority work. Tap to change."),h("div",{class:"full"},pBox),
+    h("div",{class:"full",style:"position:sticky;bottom:0;background:var(--panel);padding:8px 0;display:grid;gap:6px"},sum,go,h("button",{type:"button",class:"btn ghost",onclick:closeSheet},"Just change the order"))]);}
+/* anyone you put on a job/task comes off whatever else they're on that day, so they're never stuck on two things */
+async function takeOffOthers(jobId,ids,taskId,d){d=d||TODAY();ids=(ids||[]).filter(id=>techById(id));if(!ids.length||d<TODAY())return;
+  await waitFor(()=>{const j=S.jobs.find(x=>x.id===jobId);return !!j&&ids.every(t=>membersOn(j,d).includes(t));},30);
+  const moves=ids.map(tid=>{const only=[];jobsOn(d).forEach(j=>{if(heldOn(j,d))return;
+      if(j.id!==jobId&&crewOn(j,d).includes(tid))only.push(j.id+"|");
+      tasksOf(j).forEach(t=>{if(!taskOpen(t,d)||heldOn(t,d)||!crewOn(t,d).includes(tid))return;if(j.id!==jobId||(taskId&&t.id!==taskId))only.push(j.id+"|"+t.id);});});
+    return only.length?{tid,to:[],only}:null;}).filter(Boolean);
+  if(!moves.length)return;
+  await moveSet(moves,{},{d});
+  const n=moves.map(m=>techName(m.tid));toast(n.join(", ")+" moved off their other work");}
 function cableLine(j,task){const cs=cablesOf(j);if(!cs.length||!stepsOf(j).length)return null;
   const st=stepForTask(j,task),pr=jobProgress(j);
   const n=st?stepCount(j,st.id):pr.done,tot=st?cs.length:pr.total,lbl=st?st.name+" "+n+"/"+tot:"Cables "+pr.pct+"%";
@@ -2467,7 +2614,7 @@ function quickForm(j){const q=(j&&j.quick)||{},ro=!MGR(),d=TODAY(),wasActive=j&&
     j&&!ro?()=>softDelete("jobs",j.id,j.name):null,ro);}
 
 /* ===== HOLDS ===== */
-const HOLD_REASONS=["Other trade in the way","Low manpower","Area not ready","Waiting on material","Waiting on drawings / info","GC hold","Safety concern","Equipment / lift","Weather","Other"];
+const HOLD_REASONS=["Lower priority","Other trade in the way","Low manpower","Area not ready","Waiting on material","Waiting on drawings / info","GC hold","Safety concern","Equipment / lift","Weather","Other"];
 async function writeHold(j,task,patch){
   if(task){const tasks=tasksOf(j).map(t=>t.id===task.id?Object.assign({},t,patch):t);await db.collection("jobs").doc(j.id).update({tasks,updatedAt:Date.now()});}
   else await db.collection("jobs").doc(j.id).update(Object.assign({},patch,{updatedAt:Date.now()}));}
@@ -2890,7 +3037,7 @@ function renderDay(v){const d=TODAY(),att=ATT[d]||{},hd=att.huddle,wr=att.wrap,r
   const rows=[...tg].sort((a,b)=>(!a.ids.length&&a.task?0:1)-(!b.ids.length&&b.task?0:1));
   rows.forEach(x=>ab.append(assignRow(x,d,ap)));
   if(!tg.length)ab.append(h("div",{class:"status"},"No work on the board today."));
-  if(tg.length)ab.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},h("button",{type:"button",class:"btn small",onclick:()=>autoFillSheet()},"⚡ Auto-fill crew"),prioCard(d)?h("button",{type:"button",class:"btn ghost small",onclick:()=>daySheet("Today's priorities",()=>prioCard(d))},"🎯 Priorities"):null));
+  if(tg.length)ab.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},h("button",{type:"button",class:"btn small",onclick:()=>autoFillSheet()},"⚡ Auto-fill crew"),MGR()?h("button",{type:"button",class:"btn ghost small",onclick:openPrioBoard},"↕ Priorities"):null));
   const side=h("div",{class:"bside"});
   if(r.unk.length)side.append(bcard("Roll call",()=>daySheet("Roll call",()=>secRoll(d,true)),rollList(d,true,5),{chip:r.unk.length+" to check",cls:"warn"}));
   side.append(bcard("Today",()=>daySheet("Meetings & reminders",()=>secMeet(d)),ml.box,{chip:ml.n?String(ml.n):"Clear"}));
@@ -3867,16 +4014,16 @@ const val=id=>{const e=document.getElementById(id);return e?(e.type==="checkbox"
 
 const TASK_PRESETS=["Pull","Dress","Terminate","Port","Label","VFL","Test","Certify"];
 const SCOPES=["Cabling / rough-in","Trim & terminate","Certify / test","Fiber","Security / access control","AV","Service / small work","Other"];
-function techChips(set,days,excludeJobId,ro,pool){
+function techChips(set,days,excludeJobId,ro,pool,onAdd){
   /* only the people picked show; "+ Tech" opens the crew list (this job's crew first) */
   const wrap=h("div",{class:"tchips"});let open=false;const poolSet=pool instanceof Set?pool:new Set(pool||[]);
   /* only today and later matter; past days already happened. Finished jobs (closed, crew-marked done, or every task done) don't count */
   const ahead=days.filter(d=>d>=TODAY()),finished=x=>!!doneDate(x)||readyToClose(x);
   const warnOf=t=>{const off=ahead.filter(d=>offRec(t.id,d)).length;
     const other=S.jobs.find(x=>x.id!==excludeJobId&&!finished(x)&&ahead.some(d=>jobOn(x,d)&&membersOn(x,d).includes(t.id)));
-    return [off?off+"d off":"",other?other.name:""].filter(Boolean).join(", ");};
+    return [off?off+"d off":"",other?"comes off "+other.name:""].filter(Boolean).join(", ");};
   const chip=(t,on)=>{const w=warnOf(t);return h("button",{type:"button",class:"tchip","aria-pressed":String(on),disabled:ro,title:w||null,"aria-label":(on?"Take "+t.name+" off":"Add "+t.name),
-    onclick:()=>{on?set.delete(t.id):set.add(t.id);draw();}},t.name,on&&!ro?" ✕":"",w?h("span",{class:"w"},"• "+w):null);};
+    onclick:()=>{if(on)set.delete(t.id);else{set.add(t.id);if(onAdd&&onAdd(t.id))return;}draw();}},t.name,on&&!ro?" ✕":"",w?h("span",{class:"w"},"• "+w):null);};
   function draw(){wrap.textContent="";
     const picked=activeTechs().filter(t=>set.has(t.id));picked.forEach(t=>wrap.append(chip(t,true)));
     if(ro){if(!picked.length)wrap.append(h("span",{class:"status"},"No one yet"));return;}
@@ -4073,11 +4220,14 @@ function jobForm(j,sec){
 
   // crews + tasks
   const genWrap=h("div",{});const taskWrap=h("div",{class:"tasked"});const crewTaskWrap=h("div",{class:"stack"});
+  // adding someone to one task moves them off this job's other open tasks (no pausing or ✕-ing by hand)
+  function moveInDraft(t,tid){const was=tasks.filter(x=>x!==t&&!x.doneOn&&x.set.has(tid));if(!was.length)return false;was.forEach(x=>x.set.delete(tid));
+    toast(techName(tid)+" moved off "+was.map(x=>x.name).join(", "));drawCrews();return true;}
   function drawCrews(){const days=spanDays();
     genWrap.textContent="";genWrap.append(techChips(crewSet,days,j?.id,ro));
     if(sec==="crew"){crewTaskWrap.textContent="";const open=tasks.filter(t=>!t.doneOn);
       if(!open.length)crewTaskWrap.append(h("div",{class:"status"},"No open tasks. Use the whole-job crew above, or add tasks."));
-      open.forEach(t=>crewTaskWrap.append(h("div",{class:"task"},h("div",{class:"trow"},h("strong",{},t.name||"Untitled"),h("span",{class:"status"},t.set.size?t.set.size+" on it":"no one yet")),techChips(t.set,days,j?.id,ro,crewSet))));}
+      open.forEach(t=>crewTaskWrap.append(h("div",{class:"task"},h("div",{class:"trow"},h("strong",{},t.name||"Untitled"),h("span",{class:"status"},t.set.size?t.set.size+" on it":"no one yet")),techChips(t.set,days,j?.id,ro,crewSet,tid=>moveInDraft(t,tid)))));}
     taskWrap.textContent="";
     tasks.forEach((t,i)=>{const nameIn=h("input",{type:"text",id:"tk-"+i,value:t.name,"aria-label":"Task name",disabled:ro});nameIn.addEventListener("input",()=>t.name=nameIn.value);
       const doneCb=h("input",{type:"checkbox",id:"tkd-"+i,checked:!!t.doneOn,disabled:ro,"aria-label":"Task done"});doneCb.addEventListener("change",()=>{t.doneOn=doneCb.checked?(t.orig&&t.orig.doneOn||TODAY()):"";box.classList.toggle("done",doneCb.checked);});
@@ -4085,7 +4235,7 @@ function jobForm(j,sec){
         h("div",{class:"trow"},h("span",{class:"tnum","aria-hidden":"true"},String(i+1)),nameIn,h("label",{class:"check",for:"tkd-"+i,style:"font-size:.82rem"},doneCb,"Done"),
           ro?null:h("button",{type:"button",class:"iconbtn","aria-label":"Move up",disabled:i===0,onclick:()=>{[tasks[i-1],tasks[i]]=[tasks[i],tasks[i-1]];drawCrews();}},"↑"),
           ro?null:h("button",{type:"button",class:"iconbtn","aria-label":"Remove task",onclick:()=>{tasks.splice(i,1);tasks.forEach(x=>{x.after=x.after.filter(id=>id!==t.id);});drawCrews();}},"✕")),
-        techChips(t.set,days,j?.id,ro,crewSet));
+        techChips(t.set,days,j?.id,ro,crewSet,tid=>moveInDraft(t,tid)));
       const others=tasks.filter(x=>x!==t),nm=id=>(tasks.find(x=>x.id===id)||{}).name||"";
       t.after=t.after.filter(id=>others.some(o=>o.id===id));
       const tog=k=>{t.open=t.open===k?"":k;drawCrews();};
@@ -4194,11 +4344,14 @@ function jobForm(j,sec){
       if(!started&&!tHasLog){base.crewAt=stampAt(t.orig.crew,tid,t.orig.crewAt);base.crew=tid;base.crewLog={};return base;}
       if(sameSet(tid,crewOn(t.orig,eff))){base.crew=t.orig.crew||[];base.crewLog=t.orig.crewLog||{};if(t.orig.crewAt)base.crewAt=t.orig.crewAt;return base;}
       return Object.assign(base,logChange(t.orig,start,endD,eff,tid,false));});
-    if(!j){body.crew=ids;body.crewAt=stampAt([],ids);body.createdAt=Date.now();body.by=myId||"";const ref=await db.collection("jobs").add(body);lastNewJob=Object.assign({id:ref.id},body);return;}
+    const td=TODAY(),before=new Set(j?membersOn(j,td):[]);
+    if(!j){body.crew=ids;body.crewAt=stampAt([],ids);body.createdAt=Date.now();body.by=myId||"";const ref=await db.collection("jobs").add(body);lastNewJob=Object.assign({id:ref.id},body);
+      if(start<=td){const nw=[...new Set([...ids,...body.tasks.flatMap(t=>t.crew||[])])];if(nw.length)takeOffOthers(ref.id,nw,null).catch(writeErr);}return;}
     if(j.doneOn){const dn=val("fDone");if(dn)body.doneOn=dn;}
     if(!started&&!hasLog){body.crewAt=stampAt(j.crew,ids,j.crewAt);body.crew=ids;}
     else if(!sameSet(ids,crewOn(j,eff)))Object.assign(body,logChange(j,start,endD,eff,ids,false));
-    await saveVersion(j);await db.collection("jobs").doc(j.id).update(body);if(body.scanCk)setTimeout(()=>ensureScanSteps(S.jobs.find(x=>x.id===j.id)),400);readyAfter(j,j,Object.assign({},j,body));},
+    await saveVersion(j);await db.collection("jobs").doc(j.id).update(body);
+    setTimeout(()=>{const nj=S.jobs.find(x=>x.id===j.id);if(!nj)return;const added=membersOn(Object.assign({},nj,body),td).filter(x=>!before.has(x));if(added.length)takeOffOthers(j.id,added,null).catch(writeErr);},50);if(body.scanCk)setTimeout(()=>ensureScanSteps(S.jobs.find(x=>x.id===j.id)),400);readyAfter(j,j,Object.assign({},j,body));},
     j&&!ro&&!sec?()=>softDelete("jobs",j.id,j.name):null,ro);
   drawLoc();drawPhases();drawCrews();updEnd();
   [durNum,durUnit,document.getElementById("fStart")].forEach(e=>e.addEventListener("change",()=>{updEnd();drawCrews();}));
@@ -7405,9 +7558,8 @@ function crewForm(j,d,taskId){
   let set=new Set(crewOn(j,d));
   function draw(){pickBox.textContent="";const pick=h("div",{class:"picklist"});
     activeTechs().forEach(t=>{const o=offRec(t.id,d);const others=jobsOn(d).filter(x=>x.id!==j.id&&membersOn(x,d).includes(t.id));
-      const hi=others.find(x=>byPri(x,j)<0),lo=others.find(x=>byPri(x,j)>0);
       const tf=taskFor(j,t.id,d);const inJob=membersOn(j,d).includes(t.id)&&!set.has(t.id);
-      const why=[o?"off ("+(o.type||"off")+")":"",hi?"on "+hi.name+" first":"",!hi&&lo?"moves off "+lo.name:"",inJob?(tf?"on "+tf.name:"on whole job"):""].filter(Boolean).join(" · ");
+      const why=[o?"off ("+(o.type||"off")+")":"",others.length?"now on "+others.map(x=>x.name).join(", ")+" · comes off it":"",inJob?(tf?"on "+tf.name:"on whole job"):""].filter(Boolean).join(" · ");
       const cb=h("input",{type:"checkbox",id:"cf-"+t.id,checked:set.has(t.id),onchange:()=>{cb.checked?set.add(t.id):set.delete(t.id);}});
       pick.append(h("label",{class:"pick",for:"cf-"+t.id},cb,h("span",{},t.name+(t.role?" · "+t.role:"")),why?h("span",{class:"why"},why):null));});
     pickBox.append(pick);}
@@ -7418,12 +7570,13 @@ function crewForm(j,d,taskId){
   const mode=h("div",{class:"seg-ctl full",role:"group","aria-label":"Apply to",style:"display:grid;grid-template-columns:1fr 1fr"},
     [[false,"This day and after"],[true,"Just this day"]].map(([v,l])=>h("button",{type:"button","data-v":String(v),"aria-pressed":String(just===v),onclick:()=>{just=v;mode.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.v===String(v))));}},l)));
   openSheet("Crew · "+fmtS(d,{weekday:"short",month:"short",day:"numeric"}),[
-    h("p",{class:"status full",style:"margin:0"},h("strong",{style:"color:var(--ink)"},j.name),d<TODAY()?". This changes the record of who worked this day.":". The crew carries forward each day until it's changed. Anyone also on a higher priority job finishes that one first."),
+    h("p",{class:"status full",style:"margin:0"},h("strong",{style:"color:var(--ink)"},j.name),d<TODAY()?". This changes the record of who worked this day.":". The crew carries forward each day until it's changed. Anyone you add comes off whatever else they're on."),
     targetSel?h("div",{class:"field full"},h("label",{for:"cfTarget"},"Crew for"),targetSel):null,
     h("div",{class:"field full"},h("span",{class:"flabel"},"Who's on it"),pickBox),
     h("div",{class:"field full"},h("span",{class:"flabel"},"Apply to"),mode),
     h("div",{class:"full"},h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>jobEditMenu(j),60);}},"Edit job"))].filter(Boolean),
-    async()=>{await setCrew(j,d,[...set].filter(techById),just,target||null);});
+    async()=>{const tgt=target?open.find(x=>x.id===target):null,before=crewOn(tgt||j,d),ids=[...set].filter(techById),added=ids.filter(x=>!before.includes(x));
+      await setCrew(j,d,ids,just,target||null);if(added.length&&!just&&d>=TODAY())takeOffOthers(j.id,added,target||null,d).catch(writeErr);});
 }
 function techTimeline(t){const since=addDays(today(),-6).getTime();
   const evs=S.messages.filter(m=>isEvent(m)&&m.techId===t.id&&m.at>=since).sort((a,b)=>b.at-a.at).slice(0,40);
@@ -7784,7 +7937,7 @@ async function startSession(u){
   const sid=myId,retry=(ref,ok,denied)=>{const go=()=>{if(myId!==sid)return;unsubs.push(ref.onSnapshot(ok,err=>{denied();if(err&&err.code==="permission-denied")setTimeout(go,20000);}));};go();};
   retry(db.doc("team/roles"),s=>{roles=s.exists?((s.data()||{}).roles||{}):{};gotRoles=true;
     if(!s.metadata.fromCache&&isOwner&&!roles[myId])saveRole(myId,{role:"lead",techId:""});ready();},()=>{gotRoles=true;ready();});
-  retry(db.doc("team/crew"),s=>{const d=s.exists?(s.data()||{}):{};crewDoc={members:d.members||{},declined:d.declined||{},hours:d.hours||null,holidays:Array.isArray(d.holidays)?d.holidays:[],hoursPlan:Array.isArray(d.hoursPlan)?d.hoursPlan:[],dismissedPlans:d.dismissedPlans||[],links:d.links||{},rechargeHrs:d.rechargeHrs||2,tools:Array.isArray(d.tools)?d.tools:[],stepTools:d.stepTools&&typeof d.stepTools==="object"?d.stepTools:{},crewKits:Array.isArray(d.crewKits)?d.crewKits:[],toolsHidden:Array.isArray(d.toolsHidden)?d.toolsHidden:[],order:Array.isArray(d.order)?d.order:[],gcSched:Array.isArray(d.gcSched)?d.gcSched:[],gcName:d.gcName||"",gcFilter:d.gcFilter||"",gcAt:d.gcAt||0};gotCrew=true;ready();},()=>{gotCrew=true;ready();});
+  retry(db.doc("team/crew"),s=>{const d=s.exists?(s.data()||{}):{};crewDoc={members:d.members||{},declined:d.declined||{},hours:d.hours||null,holidays:Array.isArray(d.holidays)?d.holidays:[],hoursPlan:Array.isArray(d.hoursPlan)?d.hoursPlan:[],dismissedPlans:d.dismissedPlans||[],links:d.links||{},rechargeHrs:d.rechargeHrs||2,tools:Array.isArray(d.tools)?d.tools:[],stepTools:d.stepTools&&typeof d.stepTools==="object"?d.stepTools:{},crewKits:Array.isArray(d.crewKits)?d.crewKits:[],toolsHidden:Array.isArray(d.toolsHidden)?d.toolsHidden:[],order:Array.isArray(d.order)?d.order:[],jobOrder:Array.isArray(d.jobOrder)?d.jobOrder:[],gcSched:Array.isArray(d.gcSched)?d.gcSched:[],gcName:d.gcName||"",gcFilter:d.gcFilter||"",gcAt:d.gcAt||0};gotCrew=true;ready();},()=>{gotCrew=true;ready();});
   unsubs.push(pr.onSnapshot(s=>{me_=s.exists?(s.data()||{}):{};if(me_.name)$("#whoMe").textContent=me_.name;schedule();},()=>{}));
 }
 
