@@ -616,6 +616,7 @@ body:has(#scrim:not([hidden])) .tabs{visibility:hidden}
 }
 
 /* ---- compact pass: fewer, smaller pieces on each card ---- */
+.updbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:40;display:flex;align-items:center;gap:10px;background:var(--panel);color:var(--ink);border:1px solid var(--accent);border-radius:12px;padding:8px 10px 8px 14px;box-shadow:0 8px 24px rgba(0,0,0,.3);max-width:calc(100% - 24px)}
 .backbtn{padding:6px 10px;font-size:1rem;line-height:1;flex:none}@media(max-width:560px){.backbtn .bt{display:none}}
 .phlist{display:grid;gap:6px}
 .phrow{border:1px solid var(--line);border-radius:12px;background:var(--bg);display:grid;gap:8px;min-width:0}
@@ -1454,6 +1455,16 @@ function navBack(){if(!$("#scrim").hidden){userClose();return;}const s=navStack.
   tab=s.tab;taskJob=s.taskJob||"";homeSeg=s.homeSeg||"";jobSeg=s.jobSeg;crewSeg=s.crewSeg;msgSeg=s.msgSeg;
   try{history.replaceState(null,"","#"+tab);}catch(e){}window.scrollTo(0,0);render();}
 document.getElementById("backBtn").addEventListener("click",navBack);
+/* ===== NEW VERSION CHECK: the browser can keep an old copy of the app for a while; if the live one is newer, offer a reload ===== */
+{const mine=(()=>{let b="";document.querySelectorAll("script:not([src])").forEach(x=>{if(x.textContent.length>b.length)b=x.textContent;});return b.trim();})();
+  let shown=false,lastChk=0;
+  const chk=async()=>{if(shown||!mine||Date.now()-lastChk<60e3||new URLSearchParams(location.search).has("practice"))return;lastChk=Date.now();
+    try{const r=await fetch(location.pathname+"?fresh="+Date.now(),{cache:"no-store"});if(!r.ok)return;const t=await r.text();
+      if(t.length>1000&&t.includes("<script")&&!t.includes(mine.slice(-4000))){shown=true;
+        const bar=h("div",{class:"updbar",role:"status"},h("span",{style:"white-space:nowrap"},"New version ready"),
+          h("button",{type:"button",class:"btn small",onclick:()=>{location.href=location.pathname+"?u="+Date.now()+location.hash;}},"Update now"),
+          h("button",{type:"button",class:"iconbtn","aria-label":"Later",onclick:()=>bar.remove()},"✕"));document.body.append(bar);}}catch(e){}};
+  setTimeout(chk,8000);setInterval(chk,10*60e3);document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")chk();});}
 document.addEventListener("keydown",e=>{if(e.altKey&&e.key==="ArrowLeft"&&navStack.length){e.preventDefault();navBack();}});
 const CREW_TABS=["home","off","messages","chat","material"];
 const tabAllowed=t=>MGR()||CREW_TABS.includes(t);
