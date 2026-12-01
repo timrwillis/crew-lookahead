@@ -1270,6 +1270,9 @@ const claimersOf=(j,d)=>Object.keys(j.marks||{}).filter(k=>k.startsWith("_claim_
 function membersOn(j,d){const set=new Set(crewOn(j,d));claimersOf(j,d).forEach(x=>{const c=claimOf(j,x,d),t=c.taskId?tasksOf(j).find(y=>y.id===c.taskId):null;if(!c.taskId||(t&&taskOpen(t,d)&&!heldOn(t,d)))set.add(x);});tasksOf(j).forEach(t=>{if(taskOpen(t,d)&&!heldOn(t,d)&&!blockedOn(j,t,d))crewOn(t,d).forEach(x=>set.add(x));});return [...set];}
 // Within a job, a tech works the first unfinished task they're on.
 const taskFor=(j,tid,d)=>{{const cl=claimOf(j,tid,d);if(cl&&cl.taskId){const t=tasksOf(j).find(x=>x.id===cl.taskId);if(t&&taskOpen(t,d)&&!heldOn(t,d)&&!blockedOn(j,t,d))return t;}}const c=tasksOf(j).filter(t=>taskOpen(t,d)&&!heldOn(t,d)&&!blockedOn(j,t,d)&&crewOn(t,d).includes(tid));
+  if(!c.length&&crewOn(j,d).includes(tid)){/* whole-job crew works the job's current task: top phase first, skipping held or waiting ones */
+    const pi=t=>{const i=phaseIdx(j,t);return i<0?1e6:i;};
+    return tasksOf(j).filter(t=>taskOpen(t,d)&&!heldOn(t,d)&&!blockedOn(j,t,d)).sort((a,b)=>pi(a)-pi(b))[0]||null;}
   return c.length>1?c.reduce((b,t)=>(+((t.crewAt||{})[tid])||0)>(+((b.crewAt||{})[tid])||0)?t:b,c[0]):c[0]||null;};
 function assignOn(tid,d){const k="a"+tid+d;if(k in memo)return memo[k];let r=null;
   if(!offRec(tid,d)){const c=jobsOn(d).filter(j=>!heldOn(j,d)&&membersOn(j,d).includes(tid));
@@ -1471,7 +1474,8 @@ const NAVGROUPS=()=>(MGR()?[
 const groupOf=t=>NAVGROUPS().find(g=>g.tabs.some(([x])=>x===t))||NAVGROUPS()[0];
 let lastIn={};try{lastIn=JSON.parse(localStorage.getItem("cl_lastin")||"{}");}catch(e){}
 function goGroup(g){const G=NAVGROUPS().find(x=>x.g===g);if(!G)return;const cur=groupOf(tab);
-  const t=cur.g===g?G.tabs[0][0]:(lastIn[g]&&G.tabs.some(([x])=>x===lastIn[g])?lastIn[g]:G.tabs[0][0]);
+  /* the Jobs button always opens the jobs list (not the last task screen) */
+  const t=cur.g===g||G.tabs.some(([x])=>x==="jobs")?G.tabs[0][0]:(lastIn[g]&&G.tabs.some(([x])=>x===lastIn[g])?lastIn[g]:G.tabs[0][0]);
   focusN=null;if(t==="jobs")taskJob="";setTab(t,true);}
 let tabBadges={};
 function renderTabs(){
@@ -1822,7 +1826,8 @@ function jobPanel(j){
       genPh.forEach(p=>{const list=tk.filter(t=>t.phase===p.id),nd=list.filter(isDone).length,open=list.filter(t=>!isDone(t)),held=open.length>0&&open.every(t=>heldOn(t,d)),all=!open.length,
           key=j.id+"|"+p.id,isOpen=openCabs.has(key),pc=phaseCables(j,p),pct=pc&&pc.of?Math.round(pc.n*100/pc.of):Math.round(nd*100/list.length);
         const tag=all?["ok","✓ Done"]:held?["hold","On hold"]:p===cur?["now","Now"]:["","Next"];
-        const sub=all?nd+" task"+(nd>1?"s":"")+" done":held?((open[0].hold||{}).reason||"On hold"):open.map(t=>t.name).join(", ")+(list.length>1?" · "+nd+"/"+list.length+" done":"");
+        const onIt=all||held?[]:workingOn(j,d).filter(x=>open.some(t=>(taskFor(j,x,d)||{}).id===t.id));
+        const sub=all?nd+" task"+(nd>1?"s":"")+" done":held?((open[0].hold||{}).reason||"On hold"):open.map(t=>t.name).join(", ")+(list.length>1?" · "+nd+"/"+list.length+" done":"")+(onIt.length?" · 👷 "+crewNames(onIt):"");
         const row=h("div",{class:"phrow"+(isOpen?" open":"")+(all?" fin":"")+(held?" held":"")});
         row.append(h("button",{type:"button",class:"phhd","aria-expanded":String(isOpen),onclick:()=>{isOpen?openCabs.delete(key):openCabs.add(key);render();}},
           h("span",{class:"phn","aria-hidden":"true"},ph.indexOf(p)+1),
