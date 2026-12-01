@@ -616,6 +616,18 @@ body:has(#scrim:not([hidden])) .tabs{visibility:hidden}
 }
 
 /* ---- compact pass: fewer, smaller pieces on each card ---- */
+.backbtn{padding:6px 10px;font-size:1rem;line-height:1;flex:none}@media(max-width:560px){.backbtn .bt{display:none}}
+.phlist{display:grid;gap:6px}
+.phrow{border:1px solid var(--line);border-radius:12px;background:var(--bg);display:grid;gap:8px;min-width:0}
+.phrow.open{padding-bottom:10px}.phrow.open>:not(.phhd){margin:0 12px}
+.phrow.fin{opacity:.75}.phrow.held,.cabcard.held,.porow.held{border-style:dashed;border-color:color-mix(in srgb,var(--over) 55%,var(--line))}
+.phhd{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(50px,120px) auto auto;align-items:center;gap:10px;width:100%;padding:10px 12px;background:none;border:0;color:var(--ink);font:inherit;text-align:left;cursor:pointer;border-radius:12px}
+.phn{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:99px;background:var(--line);font:700 .78rem var(--f-mono);color:var(--muted)}
+.phnm{display:grid;min-width:0}.phnm strong{font-size:.98rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.phnm small{color:var(--muted);font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.phtag{font-size:.75rem;font-weight:700;color:var(--muted);white-space:nowrap}.phtag.now{color:var(--accent)}.phtag.ok{color:var(--ok)}.phtag.hold{color:var(--over)}
+@media(max-width:560px){.phhd{grid-template-columns:auto minmax(0,1fr) auto auto;gap:2px 10px;padding:8px 12px}.phbar{grid-column:2/-1;grid-row:2;height:4px;margin-top:4px}}
+.porow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--bg)}
+.porow.fin{opacity:.6}.poacts{display:flex;gap:4px;align-items:center}
 .cabgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
 .cabcard{border:1px solid var(--line);border-radius:12px;background:var(--bg);display:grid;gap:8px;padding:0;min-width:0}
 .cabcard.open{grid-column:1/-1;padding-bottom:6px}.cabcard.open>:not(.cabhd){margin:0 12px}
@@ -946,7 +958,7 @@ small.needwarn{color:var(--over)!important;font-weight:600}small.needok{color:va
 
 <div class="wrap">
   <header class="appbar">
-    <div class="brand"><span class="logo" aria-hidden="true">CL</span><span class="bname">Crew Lookahead</span><span class="status" id="status">Connecting…</span></div>
+    <div class="brand"><button class="btn ghost small backbtn" id="backBtn" type="button" hidden aria-label="Back to the last screen" title="Back (Alt+←)">‹<span class="bt"> Back</span></button><span class="logo" aria-hidden="true">CL</span><span class="bname">Crew Lookahead</span><span class="status" id="status">Connecting…</span></div>
     <div class="hdr-r"><span class="who-me" id="whoMe"></span><button class="npill" id="notifBtn" type="button" hidden aria-label="Notifications"></button><button class="btn ghost small" id="signOut" type="button" hidden>Sign out</button><button class="avatar themebtn" id="themeBtn" type="button" aria-label="Switch light or dark screen">☀</button><button class="avatar" id="acctBtn" type="button" hidden aria-label="Your account and settings">Me</button></div>
   </header>
   <nav class="tabs" role="tablist" id="tabs" aria-label="Sections">
@@ -1246,7 +1258,7 @@ const phaseName=(j,t)=>{const i=phaseIdx(j,t);return i>=0?phasesOf(j)[i].name:""
 // A task waits for the tasks it names, plus every task in earlier phases when its phase waits for the one before.
 const isCabPhase=(j,p)=>!!p&&(!!p.cab||cabsOf(j).includes(String(p.name||"").trim()));
 const waitsOn=(j,t,d)=>{const ids=new Set(Array.isArray(t.after)?t.after:[]);const pi=phaseIdx(j,t);
-  if(pi>0&&phasesOf(j)[pi].afterPrev!==false&&!isCabPhase(j,phasesOf(j)[pi]))tasksOf(j).forEach(x=>{const xi=phaseIdx(j,x);if(xi>=0&&xi<pi)ids.add(x.id);});
+  if(pi>0&&phasesOf(j)[pi].afterPrev!==false&&!isCabPhase(j,phasesOf(j)[pi]))tasksOf(j).forEach(x=>{const xi=phaseIdx(j,x);if(xi>=0&&xi<pi&&!heldOn(x,d))ids.add(x.id);});
   return [...ids].map(id=>tasksOf(j).find(x=>x.id===id)).filter(p=>p&&p.id!==t.id&&!(p.doneOn&&p.doneOn<=d));};
 function curPhase(j){const ph=phasesOf(j);for(const p of ph){const tk=tasksOf(j).filter(t=>t.phase===p.id);if(tk.some(t=>!t.doneOn))return {p,done:tk.filter(t=>t.doneOn).length,total:tk.length,n:ph.indexOf(p)+1,of:ph.length};}return null;}
 const blockedOn=(j,t,d)=>!(t.startedOn&&d>=t.startedOn)&&waitsOn(j,t,d).length>0;
@@ -1428,6 +1440,18 @@ document.getElementById("themeBtn").addEventListener("click",()=>{setTheme(isDar
 document.getElementById("fab").addEventListener("click",()=>quickAdd());
 setInterval(()=>{try{checkAlerts();if(tab==="home"&&$("#scrim").hidden)schedule();}catch(e){}},60000);
 window.addEventListener("hashchange",()=>setTab(location.hash.slice(1),false));
+/* ===== BACK BUTTON: remembers the screens you open (tab, job, section) so ‹ Back returns to the last one ===== */
+const navStack=[];let navCur=null,navGoingBack=false;
+const navState=()=>({tab,taskJob,homeSeg,jobSeg,crewSeg,msgSeg});
+const navKey=s=>[s.tab,s.tab==="tasks"?s.taskJob:"",s.tab==="home"?(s.homeSeg||"dash"):"",s.tab==="jobs"?s.jobSeg:"",s.tab==="crew"?s.crewSeg:"",s.tab==="messages"?s.msgSeg:""].join("|");
+function navTrack(){if(!myId||!teamLoaded){navCur=null;return;}const s=navState(),k=navKey(s);
+  if(navCur&&navCur.k!==k&&!navGoingBack){navStack.push(navCur.s);if(navStack.length>40)navStack.shift();}
+  navGoingBack=false;navCur={s,k};const b=$("#backBtn");if(b)b.hidden=!navStack.length;}
+function navBack(){if(!$("#scrim").hidden){userClose();return;}const s=navStack.pop();if(!s)return;navGoingBack=true;
+  tab=s.tab;taskJob=s.taskJob||"";homeSeg=s.homeSeg||"";jobSeg=s.jobSeg;crewSeg=s.crewSeg;msgSeg=s.msgSeg;
+  try{history.replaceState(null,"","#"+tab);}catch(e){}window.scrollTo(0,0);render();}
+document.getElementById("backBtn").addEventListener("click",navBack);
+document.addEventListener("keydown",e=>{if(e.altKey&&e.key==="ArrowLeft"&&navStack.length){e.preventDefault();navBack();}});
 const CREW_TABS=["home","off","messages","chat","material"];
 const tabAllowed=t=>MGR()||CREW_TABS.includes(t);
 const MAIN_TABS=()=>MGR()?["home","jobs","board","chat"]:["home","chat","off"];
@@ -1545,7 +1569,7 @@ function moreSheet(){const main=MAIN_TABS(),items=[["crew","Crew","Techs, hours,
 function subnav(cur,opts,set){return h("div",{class:"subnav",role:"group"},opts.filter(Boolean).map(([k,l,n,calm])=>h("button",{type:"button","aria-pressed":String(cur===k),onclick:()=>{set(k);render();}},l,n?h("span",{class:"badge"+(calm?" calm":"")},n):null)));}
 
 /* ---------- render ---------- */
-function render(){memo={};renderTabs();renderNotifPill();const v=$("#view");
+function render(){memo={};navTrack();renderTabs();renderNotifPill();const v=$("#view");
   if(tab==="chat"&&chatEl&&v.contains(chatEl)&&teamLoaded&&myId&&!expiredUid(myId)){markTabSeen("chat");drawChat();return;}document.querySelector(".wrap").classList.toggle("wide",tab!=="chat");const y=window.scrollY;v.textContent="";
   const tabsEl=$("#tabs");
   if(!myId){tabsEl.hidden=true;return;}
@@ -1772,20 +1796,47 @@ function jobPanel(j){
     if(cabPh.length){const grid=h("div",{class:"cabgrid"});
       cabPh.forEach(p=>{const list=tk.filter(t=>t.phase===p.id),nd=list.filter(isDone).length,pc=phaseCables(j,p),key=j.id+"|"+p.id,isOpen=openCabs.has(key);
         const _cg=scopeCables(j,{rack:p.cab}),_ss=stepsOf(j).filter(st=>!/^scan_/.test(st.id)),_tot=_cg.length*_ss.length,pctC=_tot?Math.round(_cg.reduce((a,c)=>a+_ss.filter(st=>markOf(j,c.id,st.id)).length,0)*100/_tot):pc&&pc.of?Math.round(pc.n*100/pc.of):Math.round(nd*100/list.length),all=nd===list.length;
-        const card=h("div",{class:"cabcard"+(isOpen?" open":"")+(all?" fin":"")});
+        const cHeld=!all&&list.filter(t=>!isDone(t)).every(t=>heldOn(t,d));
+        const card=h("div",{class:"cabcard"+(isOpen?" open":"")+(all?" fin":"")+(cHeld?" held":"")});
         card.append(h("button",{type:"button",class:"cabhd","aria-expanded":String(isOpen),onclick:()=>{isOpen?openCabs.delete(key):openCabs.add(key);render();}},
-          h("span",{class:"cabtop"},h("strong",{},"Cabinet "+p.cab),urgentNotes(j,{cab:p.cab}).length?h("span",{style:"color:#fff;background:var(--over);border-radius:999px;padding:1px 8px;font-size:.75rem;font-weight:700"},"⚠ "+urgentNotes(j,{cab:p.cab}).length+" urgent"):null,h("span",{class:"cabpct"},all?"✓ Done":pctC+"%"),h("span",{class:"chev","aria-hidden":"true"},isOpen?"▾":"▸")),
+          h("span",{class:"cabtop"},h("strong",{},"Cabinet "+p.cab),urgentNotes(j,{cab:p.cab}).length?h("span",{style:"color:#fff;background:var(--over);border-radius:999px;padding:1px 8px;font-size:.75rem;font-weight:700"},"⚠ "+urgentNotes(j,{cab:p.cab}).length+" urgent"):null,h("span",{class:"cabpct"},all?"✓ Done":cHeld?"On hold":pctC+"%"),h("span",{class:"chev","aria-hidden":"true"},isOpen?"▾":"▸")),
           h("span",{class:"bar"},h("i",{style:"width:"+pctC+"%"})),
           h("span",{class:"cabsys"},list.map(t=>h("span",{class:isDone(t)?"ok":""},(isDone(t)?"✓ ":"")+t.name)),h("span",{class:"cabn"},nd+"/"+list.length+" done"))));
         if(isOpen){const open=list.filter(t=>!isDone(t));
           {const mx=stepMatrix(j,list.filter(t=>t.scope).map(t=>({label:t.scope.type||t.name,sc:t.scope})));if(mx)card.append(mx);}
           if(pc)card.append(h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>cableTracker(j.id,"",pc.cab?{cab:pc.cab}:undefined)},pc.n+"/"+pc.of+" cables done ›"));
           {const un=urgentNotes(j,{cab:p.cab}).filter(x=>!x.sys);if(un.length)card.append(urgentPill(j,{cab:p.cab},un.length+" urgent for the whole cabinet"));}
-          card.append(open.length?h("div",{class:"tlist"},open.map(t=>taskRow(j,t,d))):h("div",{class:"status",style:"padding:4px 0"},"All done ✓"));}
+          card.append(open.length?h("div",{class:"tlist"},open.map(t=>taskRow(j,t,d))):h("div",{class:"status",style:"padding:4px 0"},"All done ✓"));
+          if(m&&open.length&&!j.doneOn)card.append(h("div",{style:"display:flex;gap:8px"},cHeld?h("button",{type:"button",class:"btn small",onclick:()=>resumePhase(j.id,p.id)},"▶ Resume this cabinet"):h("button",{type:"button",class:"btn ghost small",onclick:()=>holdPhaseForm(j.id,[p.id])},"⏸ Hold this cabinet")));}
         grid.append(card);});
-      {const mx=stepMatrix(j,cabPh.map(p=>({label:p.cab,sc:{rack:p.cab}})));if(mx)box.append(h("div",{class:"phasehd"},"Steps by cabinet · tap a box to check off cables"),mx);}
-      box.append(h("div",{class:"phasehd"},"Cabinets · tap one to open"),grid);}
-    ph.forEach((p,i)=>{if(cabPh.includes(p))return;sect(p.cab?"Cabinet "+p.cab:"Phase "+(i+1)+" · "+p.name,tk.filter(t=>t.phase===p.id),phaseCables(j,p));});
+      {const mk=j.id+"|_mx",mo=openCabs.has(mk),mx=mo?stepMatrix(j,cabPh.map(p=>({label:p.cab,sc:{rack:p.cab}}))):null;
+        box.append(h("button",{type:"button",class:"donehd","aria-expanded":String(mo),onclick:()=>{mo?openCabs.delete(mk):openCabs.add(mk);render();}},h("span",{},(mo?"▾ ":"▸ ")+"Steps by cabinet"),h("span",{class:"status"},mo?"tap a box to check off cables":"")));if(mx)box.append(mx);}
+      if(m&&ph.length>1&&!j.doneOn)box.append(h("div",{class:"phasehd",style:"display:flex;justify-content:space-between;align-items:center;gap:8px"},h("span",{},"Cabinets · in work order"),h("button",{type:"button",class:"linkbtn",onclick:()=>phaseOrder(j.id)},"⇅ Reorder / hold")));
+      if(!(m&&ph.length>1&&!j.doneOn))box.append(h("div",{class:"phasehd"},"Cabinets · tap one to open"));box.append(grid);}
+    /* phases: one short line each, in work order; tap to open its tasks */
+    const genPh=ph.filter(p=>!cabPh.includes(p)&&tk.some(t=>t.phase===p.id));
+    if(genPh.length){const cur=genPh.find(p=>tk.some(t=>t.phase===p.id&&!isDone(t)&&!heldOn(t,d)));
+      box.append(h("div",{class:"phasehd",style:"display:flex;justify-content:space-between;align-items:center;gap:8px"},h("span",{},"Phases · in work order"),
+        m&&ph.length>1&&!j.doneOn?h("button",{type:"button",class:"linkbtn",onclick:()=>phaseOrder(j.id)},"⇅ Reorder / hold"):null));
+      const pl=h("div",{class:"phlist"});
+      genPh.forEach(p=>{const list=tk.filter(t=>t.phase===p.id),nd=list.filter(isDone).length,open=list.filter(t=>!isDone(t)),held=open.length>0&&open.every(t=>heldOn(t,d)),all=!open.length,
+          key=j.id+"|"+p.id,isOpen=openCabs.has(key),pc=phaseCables(j,p),pct=pc&&pc.of?Math.round(pc.n*100/pc.of):Math.round(nd*100/list.length);
+        const tag=all?["ok","✓ Done"]:held?["hold","On hold"]:p===cur?["now","Now"]:["","Next"];
+        const sub=all?nd+" task"+(nd>1?"s":"")+" done":held?((open[0].hold||{}).reason||"On hold"):open.map(t=>t.name).join(", ")+(list.length>1?" · "+nd+"/"+list.length+" done":"");
+        const row=h("div",{class:"phrow"+(isOpen?" open":"")+(all?" fin":"")+(held?" held":"")});
+        row.append(h("button",{type:"button",class:"phhd","aria-expanded":String(isOpen),onclick:()=>{isOpen?openCabs.delete(key):openCabs.add(key);render();}},
+          h("span",{class:"phn","aria-hidden":"true"},ph.indexOf(p)+1),
+          h("span",{class:"phnm"},h("strong",{},p.name||"Phase "+(ph.indexOf(p)+1)),h("small",{},sub)),
+          h("span",{class:"bar phbar"},h("i",{style:"width:"+pct+"%"})),
+          h("span",{class:"phtag "+tag[0]},tag[1]),
+          h("span",{class:"chev","aria-hidden":"true"},isOpen?"▾":"▸")));
+        if(isOpen){
+          if(pc)row.append(h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>cableTracker(j.id,"",pc.cab?{cab:pc.cab}:undefined)},pc.n+"/"+pc.of+" "+itemNoun(j)+" done ›"));
+          if(open.length)row.append(h("div",{class:"tlist"},open.map(t=>taskRow(j,t,d))));else row.append(h("div",{class:"status"},"All done ✓"));
+          if(m&&open.length&&!j.doneOn)row.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},
+            held?h("button",{type:"button",class:"btn small",onclick:()=>resumePhase(j.id,p.id)},"▶ Resume this phase"):h("button",{type:"button",class:"btn ghost small",onclick:()=>holdPhaseForm(j.id,[p.id])},"⏸ Hold this phase")));}
+        pl.append(row);});
+      box.append(pl);}
     sect(ph.length?"Other tasks":"Tasks",tk.filter(t=>!ph.some(p=>p.id===t.phase)));
     const done=tk.filter(isDone).sort((a,b)=>(b.doneAt||parseD(b.doneOn).getTime())-(a.doneAt||parseD(a.doneOn).getTime()));
     if(done.length){const nr=done.filter(t=>!t.reviewedAt).length,isOpen=openDoneJobs.has(j.id);
@@ -2618,6 +2669,58 @@ const HOLD_REASONS=["Lower priority","Other trade in the way","Low manpower","Ar
 async function writeHold(j,task,patch){
   if(task){const tasks=tasksOf(j).map(t=>t.id===task.id?Object.assign({},t,patch):t);await db.collection("jobs").doc(j.id).update({tasks,updatedAt:Date.now()});}
   else await db.collection("jobs").doc(j.id).update(Object.assign({},patch,{updatedAt:Date.now()}));}
+/* ===== PHASE ORDER + PHASE HOLDS =====
+   Phases run top to bottom (each waits for the ones above it). A held phase doesn't hold up the ones after it. */
+const phaseOpenTasks=(j,pid)=>tasksOf(j).filter(t=>t.phase===pid&&!t.doneOn);
+const phaseHeld=(j,pid)=>{const o=phaseOpenTasks(j,pid);return o.length>0&&o.every(t=>heldOn(t,TODAY()));};
+/* tasks: job's task list (already reordered/edited); holdIds: phases to put on hold; resumeIds: phases to bring back */
+function phaseHoldPatch(j,tasks,holdIds,resumeIds,hold){const hs=new Set(holdIds),rs=new Set(resumeIds),now=Date.now();
+  return tasks.map(t=>{if(t.doneOn)return t;
+    if(hs.has(t.phase)&&!(t.hold&&t.hold.at))return Object.assign({},t,{hold});
+    if(rs.has(t.phase)&&t.hold&&t.hold.at)return Object.assign({},t,{hold:null,holdLog:[...(t.holdLog||[]),Object.assign({},t.hold,{resumedAt:now,resumedBy:myId||""})]});
+    return t;});}
+async function savePhases(jid,phases,holdIds,resumeIds,hold){const j=S.jobs.find(x=>x.id===jid);if(!j)return;const d=TODAY();
+  const tasks=phaseHoldPatch(j,tasksOf(j),holdIds,resumeIds,hold),sim=Object.assign({},j,{phases,tasks});
+  const before=workingOn(j,d).map(tid=>[tid,assignLabel(tid,d)]);
+  await db.collection("jobs").doc(j.id).update({phases,tasks,updatedAt:Date.now()});
+  const pn=ids=>ids.map(id=>(phases.find(p=>p.id===id)||{}).name).filter(Boolean).join(", ");
+  if(holdIds.length)logEvent("On hold: "+pn(holdIds)+" on "+j.name+" — "+hold.reason+(hold.note?" ("+hold.note+")":""),{ev:"hold",jobId:j.id});
+  if(resumeIds.length)logEvent("Resumed: "+pn(resumeIds)+" on "+j.name,{ev:"resume",jobId:j.id});
+  const moved=withJob(sim,()=>before.map(([tid,was])=>{const now=assignLabel(tid,d);return now!==was?[tid,(holdIds.length?pn(holdIds)+" is on hold. ":"")+(now?"You're now on "+now+".":"You're free. Check with your lead.")]:null;}).filter(Boolean));
+  if(moved.length)notifyTechs(moved,holdIds.length?"On hold":"Plan changed");
+  return moved.length;}
+function holdPhaseForm(jid,pids){const j=S.jobs.find(x=>x.id===jid);if(!j)return;
+  const nm=pids.map(id=>(phasesOf(j).find(p=>p.id===id)||{}).name).join(", ");
+  openSheet("Put on hold",[h("p",{class:"status full",style:"margin:0"},h("strong",{style:"color:var(--ink)"},nm),". Anyone on it moves to the next phase and gets an alert. Phases after it don't wait for it."),
+    field({id:"phReason",label:"Why",type:"select",value:"Area not ready",options:HOLD_REASONS,full:true}),
+    field({id:"phNote",label:"Details",value:"",full:true,placeholder:"e.g. Pathway not done at CCA, back after the other job"})],
+    async()=>{const jj=S.jobs.find(x=>x.id===jid);const n=await savePhases(jid,phasesOf(jj),pids,[],{reason:val("phReason"),note:val("phNote"),at:Date.now(),by:myId||""});toast("On hold"+(n?" · moved "+n+" and let them know":""));});}
+async function resumePhase(jid,pid){const j=S.jobs.find(x=>x.id===jid);if(!j)return;try{await savePhases(jid,phasesOf(j),[],[pid]);toast("Resumed");}catch(e){writeErr(e);}}
+function phaseOrder(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0)return;
+  let order=phasesOf(j0).map(p=>p.id);const wasHeld=new Set(order.filter(id=>phaseHeld(j0,id))),held=new Set(wasHeld);
+  const box=h("div",{class:"full stack",style:"gap:8px"}),list=h("div",{class:"stack",style:"gap:6px"}),why=h("div");
+  const reasonF=field({id:"poReason",label:"Why the held ones are on hold",type:"select",value:"Area not ready",options:HOLD_REASONS,full:true}),noteF=field({id:"poNote",label:"Details (optional)",value:"",full:true,placeholder:"e.g. Pathway not ready, jumping to another job"});
+  const draw=()=>{const j=S.jobs.find(x=>x.id===jid)||j0;list.textContent="";
+    order.forEach((id,i)=>{const p=phasesOf(j).find(x=>x.id===id);if(!p)return;const open=phaseOpenTasks(j,id),done=!open.length&&tasksOf(j).some(t=>t.phase===id),hd=held.has(id);
+      const mv=(k)=>{const a=[...order],[x]=a.splice(i,1);a.splice(Math.max(0,Math.min(a.length,i+k)),0,x);order=a;draw();};
+      list.append(h("div",{class:"porow"+(hd?" held":"")+(done?" fin":"")},
+        h("span",{class:"phn"},i+1),
+        h("span",{class:"phnm"},h("strong",{},p.name||"Phase "+(i+1)),h("small",{},done?"Done ✓":hd?"On hold":tasksOf(j).filter(t=>t.phase===id).map(t=>t.name).join(", ")||"No tasks")),
+        h("span",{class:"poacts"},
+          h("button",{type:"button",class:"iconbtn","aria-label":"Move "+p.name+" up",disabled:i===0,onclick:()=>mv(-1)},"↑"),
+          h("button",{type:"button",class:"iconbtn","aria-label":"Move "+p.name+" down",disabled:i===order.length-1,onclick:()=>mv(1)},"↓"),
+          done?null:h("button",{type:"button",class:"skill","aria-pressed":String(hd),onclick:()=>{if(hd)held.delete(id);else{held.add(id);const a=order.filter(x=>x!==id);a.push(id);order=a;}draw();}},hd?"⏸ Held":"Hold"))));});
+    why.hidden=![...held].some(id=>!wasHeld.has(id));};
+  box.append(h("p",{class:"status",style:"margin:0"},"Top runs first. Each phase waits for the ones above it, except phases on hold, which wait at the bottom and don't hold anyone up."),
+    h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},h("button",{type:"button",class:"btn ghost small",onclick:()=>{const a=order.filter(id=>!held.has(id)).reverse();order=[...a,...order.filter(id=>held.has(id))];draw();}},"⇅ Flip the order")),
+    list,why);why.append(reasonF,noteF);
+  openSheet("Phase order",[box],async()=>{const j=S.jobs.find(x=>x.id===jid);if(!j)return;
+    const phases=order.map(id=>phasesOf(j).find(p=>p.id===id)).filter(Boolean).concat(phasesOf(j).filter(p=>!order.includes(p.id)));
+    const hIds=[...held].filter(id=>!wasHeld.has(id)),rIds=[...wasHeld].filter(id=>!held.has(id));
+    const n=await savePhases(jid,phases,hIds,rIds,hIds.length?{reason:val("poReason"),note:val("poNote"),at:Date.now(),by:myId||""}:null);
+    if(!hIds.length&&!rIds.length)logEvent("New phase order on "+j.name+": "+phases.map(p=>p.name).join(" → "),{ev:"edit",jobId:j.id});
+    toast("Saved"+(n?" · moved "+n+" and let them know":""));});
+  draw();}
 function holdForm(j,task,flag){
   openSheet("Put on hold",[
     h("p",{class:"status full",style:"margin:0"},h("strong",{style:"color:var(--ink)"},targetLabel(j,task)),". Everyone on it is released to the next task and gets an alert. They stay lined up here, so Resume brings them back."),
