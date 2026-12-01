@@ -4429,12 +4429,12 @@ function parseDelimited(text){const d=text.includes("\t")?"\t":",";const rows=[]
     else if(ch==='"')q=true;else if(ch===d){row.push(cur);cur="";}else if(ch==="\n"||ch==="\r"){if(ch==="\r"&&text[i+1]==="\n")i++;row.push(cur);rows.push(row);row=[];cur="";}else cur+=ch;}
   if(cur!==""||row.length){row.push(cur);rows.push(row);}return rows.filter(r=>r.some(c=>String(c).trim()!==""));}
 function importerBox(fields,onRows,opts){opts=opts||{};
-  const box=h("div",{class:"imp"});let rows=[],sheets=null,wb=null;
+  const box=h("div",{class:"imp"});let rows=[],sheets=null,wb=null,flags=null,photoUrls=[],fixedN=0;
   const file=h("input",{type:"file",id:"impFile",accept:".xlsx,.xls,.csv,.tsv,.txt"});
   const paste=h("textarea",{id:"impPaste",placeholder:"Or copy the cells in Excel or Google Sheets (with the header row) and paste here",style:"min-height:70px;font-size:.85rem"});
   const out=h("div",{class:"stack"});
   const hdr=h("input",{type:"checkbox",id:"impHdr",checked:true});
-  function useRows(r){rows=r.map(x=>x.map(c=>c==null?"":String(c)));draw();}
+  function useRows(r,keepFlags){rows=r.map(x=>x.map(c=>c==null?"":String(c)));if(!keepFlags){flags=null;}draw();}
   function draw(){out.textContent="";if(!rows.length)return;
     const hasHdr=hdr.checked,head=hasHdr?rows[0]:rows[0].map((_,i)=>"Column "+(i+1)),body=hasHdr?rows.slice(1):rows;
     const used=new Set(),map={};
@@ -4446,7 +4446,8 @@ function importerBox(fields,onRows,opts){opts=opts||{};
       h("div",{class:"flabel"},"Match the columns ("+body.length+" rows found)"),
       h("div",{class:"mapgrid"},fields.map(f=>{const sel=h("select",{id:"map-"+f.k,"aria-label":f.l},h("option",{value:""},"— skip —"),head.map((x,i)=>h("option",{value:String(i),selected:map[f.k]===i},x||("Column "+(i+1)))));sels[f.k]=sel;
         return h("div",{class:"field"},h("label",{for:"map-"+f.k},f.l),sel);})),
-      h("div",{class:"preview"},h("table",{},[head,...body.slice(0,5)].map((r,ri)=>h("tr",{style:ri===0&&hasHdr?"font-weight:600":""},r.map(c=>h("td",{},c)))))),
+      flags?photoCheck(body.length):null,
+      h("div",{class:"preview",style:flags?"max-height:340px":""},h("table",{},[head,...(flags?body:body.slice(0,5))].map((r,ri)=>h("tr",{style:ri===0&&hasHdr?"font-weight:600":""},r.map((c,ci)=>h("td",{style:flags&&flags.has((hasHdr?ri:ri+1)+","+ci)?"background:#fff3b0;color:#222":""},c)))))),
       h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},h("button",{type:"button",class:"btn small",onclick:()=>{
         const idx={};fields.forEach(f=>{const v=sels[f.k].value;if(v!=="")idx[f.k]=+v;});
         if(idx[fields[0].k]==null){toast("Pick which column is the "+fields[0].l+".");return;}
@@ -4454,9 +4455,25 @@ function importerBox(fields,onRows,opts){opts=opts||{};
         const recs=body.map(r=>{const o={};for(const k in idx)o[k]=(r[idx[k]]||"").trim();
           if(opts.keepExtra&&hasHdr){const ex={};head.forEach((hn,i)=>{const nm=String(hn||"").replace(/[.~*\[\]`]/g," ").replace(/^_+|_+$/g,"").replace(/\s+/g," ").trim(),v=String(r[i]||"").trim();if(nm&&v&&!usedIx.has(i))ex[nm]=v;});if(Object.keys(ex).length)o.extra=ex;}
           return o;}).filter(o=>o[fields[0].k]);
-        onRows(recs);rows=[];out.textContent="";paste.value="";file.value="";}},opts.go||"Import these rows")));}
+        onRows(recs);rows=[];flags=null;out.textContent="";paste.value="";file.value="";}},opts.go||"Import these rows")));}
   hdr.addEventListener("change",draw);
   paste.addEventListener("input",()=>{const t=paste.value;if(t.trim())useRows(parseDelimited(t));});
+  /* photos / screenshots of a cable list, read on this device */
+  const toTsv=r=>r.map(x=>x.map(c=>String(c||"").replace(/[\t\n]/g," ")).join("\t")).join("\n");
+  function photoCheck(n){const fnd=h("input",{type:"text",placeholder:"Find (e.g. TCB64)","aria-label":"Find",style:"flex:1;min-width:110px"}),rpl=h("input",{type:"text",placeholder:"Replace with (e.g. TC864)","aria-label":"Replace with",style:"flex:1;min-width:110px"});
+    return h("div",{class:"panel",style:"padding:10px;display:grid;gap:8px"},
+      h("p",{class:"status",style:"margin:0"},"Read "+n+" rows from your photo"+(photoUrls.length>1?"s":"")+"."+(fixedN?" "+fixedN+" misread cells were fixed automatically.":"")+" "+(flags.size?flags.size+" cell"+(flags.size>1?"s":"")+" in yellow were hard to read: check them against the photo.":"")+" Photos can mix up look-alike characters (8/B, 0/O, 5/S), so look over the list before you add it. You can fix any cell in the box above, or replace a mistake everywhere at once:"),
+      h("div",{style:"display:flex;gap:6px;flex-wrap:wrap"},fnd,rpl,h("button",{type:"button",class:"btn ghost small",onclick:()=>{const f=fnd.value;if(!f){toast("Type what to find");return;}const k=paste.value.split(f).length-1;if(!k){toast("“"+f+"” isn't in the list");return;}paste.value=paste.value.split(f).join(rpl.value);useRows(parseDelimited(paste.value),true);toast("Replaced "+k);}},"Replace all")),
+      photoUrls.length?h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;align-items:center"},h("span",{class:"status"},"Your photos:"),photoUrls.map((u,i)=>h("a",{href:u,target:"_blank",rel:"noopener",title:"Open photo "+(i+1)},h("img",{src:u,alt:"Photo "+(i+1),style:"height:46px;max-width:120px;object-fit:cover;border:1px solid var(--line);border-radius:6px"})))):null);}
+  const phIn=h("input",{type:"file",accept:"image/*",multiple:true,style:"display:none"}),phNote=h("span",{class:"status"});
+  const phBtn=h("button",{type:"button",class:"btn ghost small",onclick:()=>phIn.click()},"📷 From photos or screenshots");
+  phIn.addEventListener("change",async()=>{const fs=[...phIn.files];phIn.value="";if(!fs.length)return;phBtn.disabled=true;
+    try{photoUrls.forEach(u=>URL.revokeObjectURL(u));photoUrls=fs.map(f=>URL.createObjectURL(f));
+      const res=await photoTable(fs,t=>{phNote.textContent=t;});
+      if(!res.rows||res.rows.length<2){phNote.textContent="";toast("Couldn't find a table in "+(fs.length>1?"those photos":"that photo")+". Try a closer, straight-on shot.");return;}
+      fixedN=res.fixed||0;paste.value=toTsv(res.rows);hdr.checked=true;flags=res.flags;useRows(res.rows,true);phNote.textContent="";}
+    catch(e){console.error(e);phNote.textContent="";toast("Couldn't read the photo"+(fs.length>1?"s":"")+". Check your connection (the reader loads the first time) and try again.");}
+    finally{phBtn.disabled=false;}});
   file.addEventListener("change",async()=>{const f=file.files[0];if(!f)return;
     try{if(/\.(csv|tsv|txt)$/i.test(f.name)){useRows(parseDelimited(await f.text()));return;}
       await loadXLSX();wb=XLSX.read(await f.arrayBuffer(),{type:"array"});const names=wb.SheetNames;
@@ -4464,7 +4481,9 @@ function importerBox(fields,onRows,opts){opts=opts||{};
       if(names.filter(n=>/^\s*[\d.]+\s+\S/.test(n)).length>1&&!opts.noWbHint)out.before(h("p",{class:"status",style:"margin:0;color:var(--over)"},"This looks like a label workbook (a sheet per cabinet). Use “Import label workbook” to bring in every sheet at once, or keep going here for one sheet."));
       if(names.length>1){const ss=h("select",{id:"impSheet","aria-label":"Sheet"},names.map(n=>h("option",{value:n},n)));ss.addEventListener("change",()=>pick(ss.value));out.before(h("div",{class:"field"},h("label",{for:"impSheet"},"Sheet"),ss));}
       pick(names[0]);}catch(e){toast("Couldn't read that file. Try saving it as .xlsx or .csv.");}});
-  box.append(h("div",{class:"field"},h("label",{for:"impFile"},"Excel or CSV file"),file),paste,out);
+  box.append(h("div",{class:"field"},h("label",{for:"impFile"},"Excel or CSV file"),file),
+    !opts.photos?null:h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},phBtn,phIn,phNote,h("span",{class:"status",style:"flex-basis:100%"},"Pick one or more screenshots of the cable list (header row too, if it's in a separate shot). They're read on this device, not uploaded.")),
+    paste,out);
   return box;}
 function materialImport(){
   let n=0;const status=h("div",{class:"status"});
@@ -5596,6 +5615,107 @@ async function ciRowsFromPhoto(file,note){const f=await viewablePhoto(file);
   const r=await Tesseract.recognize(f,"eng",{logger:m=>{if(m.status==="recognizing text")note("Reading the photo… "+Math.round((m.progress||0)*100)+"%");}});
   const words=((r&&r.data&&r.data.words)||[]).filter(w=>w.confidence>30).map(w=>Object.assign({},w,{text:String(w.text||"").replace(/^[|\[\]_=~—-]+(?=\w)|(?<=\w)[|_=~—]+$/g,"")})).filter(w=>/[A-Za-z0-9]/.test(w.text));
   return [ciRowsFromItems(words.map(w=>({s:w.text,x:w.bbox.x0,w:w.bbox.x1-w.bbox.x0,y:(w.bbox.y0+w.bbox.y1)/2,h:w.bbox.y1-w.bbox.y0})))];}
+/* ---- cable list from photos / screenshots (read on this device, never uploaded) ----
+   Grid lines (spreadsheet screenshots) give the columns; text is read twice (2 sizes) and each cell is voted on.
+   Returns {rows, flags:Set("r,c")} with rows[0] = column names. */
+function ptGridLines(gray,w,h){const cf=new Float32Array(w),rf=new Float32Array(h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(gray[y*w+x]<200){rf[y]++;cf[x]++;}
+  const pick=(fr,n,len)=>{const out=[];for(let i=0;i<n;i++)if(fr[i]/len>0.8){if(out.length&&i-out[out.length-1].b<=3)out[out.length-1].b=i;else out.push({a:i,b:i});}return out.map(v=>(v.a+v.b)/2);};
+  return {vx:pick(cf,w,h),hy:pick(rf,h,w)};}
+function ptDist(a,b){if(Math.abs(a.length-b.length)>2)return 9;const d=Array.from({length:a.length+1},(_,i)=>[i]);for(let j=1;j<=b.length;j++)d[0][j]=j;
+  for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[a.length][b.length];}
+const ptShape=s=>String(s||"").replace(/\d+/g,"#");
+const ptDigits={O:"0",o:"0",D:"0",Q:"0",S:"5",s:"5",I:"1",l:"1","|":"1",i:"1",B:"8",Z:"2",z:"2",G:"6",g:"9",T:"7"};
+async function ptLoadImg(file){const f=await viewablePhoto(file);const url=URL.createObjectURL(f);
+  try{const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url;});
+    const w=img.naturalWidth,h=img.naturalHeight,cv=document.createElement("canvas");cv.width=w;cv.height=h;const cx=cv.getContext("2d",{willReadFrequently:true});cx.fillStyle="#fff";cx.fillRect(0,0,w,h);cx.drawImage(img,0,0);
+    const d=cx.getImageData(0,0,w,h).data,gray=new Uint8Array(w*h);for(let i=0;i<w*h;i++)gray[i]=(d[i*4]*299+d[i*4+1]*587+d[i*4+2]*114)/1000;
+    return {img,w,h,grid:ptGridLines(gray,w,h)};}finally{setTimeout(()=>URL.revokeObjectURL(url),5000);}}
+function ptScaled(im,sc){const cv=document.createElement("canvas");cv.width=Math.round(im.w*sc);cv.height=Math.round(im.h*sc);const cx=cv.getContext("2d");cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality="high";cx.fillStyle="#fff";cx.fillRect(0,0,cv.width,cv.height);cx.drawImage(im.img,0,0,cv.width,cv.height);
+  /* grayscale helps the reader with colored / shaded rows */
+  const id=cx.getImageData(0,0,cv.width,cv.height),d=id.data;for(let i=0;i<d.length;i+=4){const g=(d[i]*299+d[i+1]*587+d[i+2]*114)/1000;d[i]=d[i+1]=d[i+2]=g;}cx.putImageData(id,0,0);return cv;}
+async function photoTable(files,note){
+  note("Loading the text reader (first time takes a bit)…");await loadOCR();
+  const worker=await Tesseract.createWorker("eng");
+  try{await worker.setParameters({tessedit_pageseg_mode:"11"});
+    const ims=[];for(let i=0;i<files.length;i++){note("Opening photo "+(i+1)+" of "+files.length+"…");ims.push(await ptLoadImg(files[i]));}
+    /* a picture with no grid (e.g. just the header row) borrows the columns of a same-size one that has them */
+    ims.forEach(im=>{if(im.grid.vx.length>=2){im.cols=im.grid.vx;return;}const o=ims.find(x=>x.grid.vx.length>=2&&Math.abs(x.w-im.w)/x.w<0.06);if(o)im.cols=o.grid.vx.map(v=>v*im.w/o.w);});
+    const tables=[];
+    for(let i=0;i<ims.length;i++){const im=ims[i],base=Math.max(0.5,Math.min(3,2400/im.w)),scs=[1,2/3].map(f=>base*f).filter((v,i)=>i===0||base>=1.6);const passes=[];
+      for(let p=0;p<scs.length;p++){const sc=scs[p];
+        const r=await worker.recognize(ptScaled(im,sc));
+        note("Reading photo "+(i+1)+" of "+ims.length+(scs.length>1?" (pass "+(p+1)+" of "+scs.length+")":"")+"…");
+        const ws=[];const walk=o=>{if(!o)return;if(Array.isArray(o.words)&&o.words.length&&o.words[0].bbox&&o.words[0].text!==undefined&&!o.lines){o.words.forEach(w=>ws.push(w));return;}["blocks","paragraphs","lines"].forEach(k=>(o[k]||[]).forEach(walk));};
+        if(r.data.words&&r.data.words.length)r.data.words.forEach(w=>ws.push(w));else walk(r.data);
+        passes.push(ws.filter(w=>w.confidence>20).map(w=>({s:String(w.text||"").replace(/^[|\[\]_~—]+(?=\w)|(?<=\w)[|_~—]+$/g,""),x0:w.bbox.x0/sc,x1:w.bbox.x1/sc,y:(w.bbox.y0+w.bbox.y1)/2/sc,h:(w.bbox.y1-w.bbox.y0)/sc,c:w.confidence})).filter(w=>/[A-Za-z0-9]/.test(w.s)));}
+      tables.push(ptTable(im,passes));}
+    note("");return ptCombine(tables);}
+  finally{try{await worker.terminate();}catch(e){}}}
+/* one picture → {rows:[{cells,cand,words}], ncol} */
+function ptTable(im,passes){const all=passes.flat();if(!all.length)return {rows:[],ncol:0};
+  if(!im.cols||im.cols.length<1){/* no grid: fall back to the phrase method on the first pass */
+    const rr=ciRowsFromItems(passes[0].map(w=>({s:w.s,x:w.x0,w:w.x1-w.x0,y:w.y,h:w.h})));return {rows:rr.map(r=>({cells:r.cells,cand:r.cells.map(c=>[c]),n:r.cells.filter(Boolean).length})),ncol:rr.reduce((a,r)=>Math.max(a,r.cells.length),0)};}
+  const hs=all.map(w=>w.h).sort((a,b)=>a-b),H=hs[Math.floor(hs.length/2)]||10;
+  const xb=[-1e9,...im.cols,1e9],ncol=xb.length-1,colOf=w=>{const cx=(w.x0+w.x1)/2;let c=0;while(c<ncol-1&&cx>xb[c+1])c++;return c;};
+  /* rows: line up words from every pass by height on the page */
+  const lines=[];all.slice().sort((a,b)=>a.y-b.y).forEach(w=>{const l=lines.find(L=>Math.abs(L.y-w.y)<H*0.55);if(l){l.n++;l.y+=(w.y-l.y)/l.n;}else lines.push({y:w.y,n:1});});
+  lines.sort((a,b)=>a.y-b.y);const lineOf=w=>{let bi=0,bd=1e9;lines.forEach((L,i)=>{const d=Math.abs(L.y-w.y);if(d<bd){bd=d;bi=i;}});return bi;};
+  const grid=lines.map(()=>passes.map(()=>Array(ncol).fill(""))),conf=lines.map(()=>passes.map(()=>Array(ncol).fill(100)));
+  passes.forEach((ws,p)=>ws.slice().sort((a,b)=>a.x0-b.x0).forEach(w=>{const r=lineOf(w),c=colOf(w);grid[r][p][c]=(grid[r][p][c]?grid[r][p][c]+" ":"")+w.s;conf[r][p][c]=Math.min(conf[r][p][c],w.c==null?50:w.c);}));
+  return {rows:grid.map((ps,r)=>{const cand=Array.from({length:ncol},(_,c)=>ps.map(p=>p[c])),cc=Array.from({length:ncol},(_,c)=>ps.map((p,i)=>conf[r][i][c]));
+    return {cand,cc,cells:cand.map(cs=>cs.find(Boolean)||""),n:cand.filter(cs=>cs.some(Boolean)).length};}),ncol};}
+/* all pictures → header + records, voting and clean-up per column */
+function ptCombine(tables){const flags=new Set(),fixed={n:0};
+  /* the sheet's column letters (H I J K…) — allow a misread one or two */
+  const isLetters=r=>{const f=r.cells.filter(Boolean).map(c=>c.trim());return f.length>0&&f.every(c=>c.length<=3)&&f.filter(c=>/^[A-Z0-9]$/.test(c)).length>=Math.max(1,f.length*0.6);};
+  const isHead=r=>{const f=r.cells.filter(Boolean);return f.length>=2&&f.filter(c=>!/\d{2,}/.test(c)).length>=f.length*0.75&&f.some(c=>/[a-z]{3}/i.test(c));};
+  const typ=Math.max(1,...tables.flatMap(t=>t.rows.map(r=>r.n)));
+  /* header-only pictures go first */
+  tables=tables.slice().sort((a,b)=>{const ho=t=>t.rows.filter(r=>!isLetters(r)&&r.n).every(isHead)?0:1;return ho(a)-ho(b);});
+  let head=null,ncol=0;const recs=[];let section="",anySection=false;
+  tables.forEach(t=>{ncol=Math.max(ncol,t.ncol);t.rows.forEach(r=>{if(!r.n||isLetters(r))return;
+    const txt=r.cells.filter(Boolean).join(" ").trim();
+    if(r.n<=Math.max(1,typ*0.4)&&typ>=4&&txt.length>=4&&!/^\d+$/.test(txt)){section=txt;anySection=true;return;}
+    if(isHead(r)&&!head){head=r.cells.slice();return;}
+    if(head&&isHead(r)&&r.cells.filter((c,i)=>c&&head[i]&&c.toLowerCase()===String(head[i]).toLowerCase()).length>=2)return; /* repeated header */
+    recs.push({cand:r.cand,cc:r.cc||[],cells:r.cells.slice(),section});});});
+  if(!recs.length)return {rows:head?[head]:[],flags};
+  /* vote: where the two reads differ, keep the one whose pattern is most common in that column */
+  for(let c=0;c<ncol;c++){const cnt={};recs.forEach(r=>(r.cand[c]||[]).forEach(v=>{if(v)cnt[ptShape(v)]=(cnt[ptShape(v)]||0)+1;}));
+    recs.forEach((r,ri)=>{const cs=(r.cand[c]||[]).filter(Boolean);if(cs.length<2||cs.every(v=>v===cs[0]))return;
+      const cf=v=>{const i=(r.cand[c]||[]).indexOf(v);return ((r.cc[c]||[])[i])||0;};
+      const srt=cs.slice().sort((a,b)=>(cnt[ptShape(b)]||0)-(cnt[ptShape(a)]||0)||cf(b)-cf(a)),best=srt[0];r.cells[c]=best;
+      /* only a real coin-toss gets highlighted: same pattern, different numbers/letters */
+      if(srt.some(v=>v!==best&&ptShape(v)===ptShape(best)))flags.add((ri+1)+","+c);else fixed.n++;});
+    /* a value read slightly differently from a much more common one in the column (864F vs 264F) → the common one */
+    const vc={};recs.forEach(r=>(r.cand[c]||[]).forEach(v=>{if(v)vc[v]=(vc[v]||0)+1;}));
+    const np=Math.max(1,...recs.map(r=>(r.cand[c]||[]).length)),big=Object.keys(vc).filter(v=>vc[v]>=Math.max(4,recs.length*0.25*np)&&!/^[\d\s.,]+$/.test(v));
+    recs.forEach((r,ri)=>{const v=r.cells[c];if(!v)return;
+      if(/^[\d\s.,]+$/.test(v))return;const t=big.filter(b=>b!==v&&ptShape(b)===ptShape(v)&&ptDist(b,v)<=2&&vc[b]>=1.5*(vc[v]||0)).sort((a,b)=>vc[b]-vc[a])[0];if(t){r.cells[c]=t;flags.delete((ri+1)+","+c);fixed.n++;return;}
+      if(flags.has((ri+1)+","+c)&&big.includes(v)&&(r.cand[c]||[]).every(o=>!o||o===v||vc[v]>=2*(vc[o]||0)))flags.delete((ri+1)+","+c);});
+    /* same idea for the pattern (ST-FBR-JU2-44 vs STFBR-JU2-44): keep the numbers, fix the letters and dashes around them */
+    const shc={};recs.forEach(r=>{const v=r.cells[c];if(v)shc[ptShape(v)]=(shc[ptShape(v)]||0)+1;});
+    const topS=Object.keys(shc).sort((a,b)=>shc[b]-shc[a])[0];
+    if(topS&&shc[topS]>=Math.max(4,recs.length*0.5))recs.forEach((r,ri)=>{const v=r.cells[c];if(!v)return;const sv=ptShape(v);if(sv===topS||ptDist(sv,topS)>2||shc[topS]<3*(shc[sv]||0))return;
+      const nums=v.match(/\d+/g)||[];if(nums.length!==(topS.match(/#/g)||[]).length)return;let k=0;r.cells[c]=topS.replace(/#/g,()=>nums[k++]);fixed.n++;});
+    /* letter/number mix-ups (O→0, S→5…) in pieces that are numbers everywhere else in the column */
+    const sc={};recs.forEach(r=>{const v=r.cells[c];if(v)sc[ptShape(v)]=(sc[ptShape(v)]||0)+1;});
+    const dom=Object.keys(sc).sort((a,b)=>sc[b]-sc[a])[0];if(!dom||sc[dom]<Math.max(3,recs.length*0.5))continue;
+    const dseg=dom.split(/([-\s=\/.]+)/);
+    recs.forEach((r,ri)=>{const v=r.cells[c];if(!v||ptShape(v)===dom)return;const seg=v.split(/([-\s=\/.]+)/);if(seg.length!==dseg.length)return;
+      const fx=seg.map((s,i)=>ptShape(s)===dseg[i]||!/#/.test(dseg[i])?s:s.replace(/[A-Za-z|]/g,ch=>ptDigits[ch]||ch)).join("");
+      if(ptShape(fx)===dom){r.cells[c]=fx;fixed.n++;}});}
+  /* names for the columns; blank ones get a name from what they hold */
+  head=Array.from({length:ncol},(_,i)=>String((head||[])[i]||"").trim());
+  head.forEach((n,i)=>{if(n)return;const vals=recs.map(r=>r.cells[i]).filter(Boolean);head[i]=vals.length&&vals.every(v=>/^P\d+$/i.test(v))?"Priority":"Column "+(i+1);});
+  /* drop columns nobody filled */
+  const keep=head.map((n,i)=>recs.some(r=>r.cells[i])||!/^Column \d+$/.test(n));
+  const rows=[head.filter((_,i)=>keep[i]).concat(anySection?["Section"]:[]),...recs.map(r=>r.cells.filter((_,i)=>keep[i]).concat(anySection?[r.section]:[]))];
+  const remap=[];keep.forEach((k,i)=>{if(k)remap[i]=remap.filter(x=>x!=null).length;});
+  const fl=new Set();flags.forEach(k=>{const [r,c]=k.split(",").map(Number);if(remap[c]!=null)fl.add(r+","+remap[c]);});
+  return {rows,flags:fl,fixed:fixed.n};}
+
 function cableInfoImport(jid){
   const j0=S.jobs.find(x=>x.id===jid);if(!j0)return;
   const box=h("div",{class:"full stack",style:"gap:10px"}),out=h("div",{class:"stack",style:"gap:10px"}),msg=h("p",{class:"status",style:"margin:0"});
@@ -6159,7 +6279,7 @@ function cableEditor(j){
   const bv=h("input",{id:"bkVal",placeholder:"Value","aria-label":"Value"});
   const bulkApply=()=>{const a=Math.max(1,parseInt(bf.value)||1),b=Math.min(cables.length,parseInt(bt.value)||0);if(!cables.length||b<a){toast("Check the row numbers.");return;}
     for(let i=a-1;i<b;i++)cables[i][bk.value]=bv.value;drawCables();drawMat();toast("Set "+(b-a+1)+" cables");};
-  const impWrap=h("div",{hidden:true});impWrap.append(importerBox(CABLE_FIELDS,recs=>{addRecs(recs,false);impWrap.hidden=true;},{go:"Add these cables",keepExtra:true}));
+  const impWrap=h("div",{hidden:true});impWrap.append(importerBox(CABLE_FIELDS,recs=>{addRecs(recs,false);impWrap.hidden=true;},{go:"Add these cables",keepExtra:true,photos:true}));
   const lwbWrap=h("div",{hidden:true});lwbWrap.append(labelWorkbookBox(j,(recs,syss)=>{syss.forEach(x=>{if(!sysOrder.includes(x))sysOrder.push(x);});drawSys();addRecs(recs,false);lwbWrap.hidden=true;}));
   const sysBox=h("div",{class:"chips",style:"gap:6px;align-items:center"});
   function drawSys(){sysBox.textContent="";sysOrder.forEach((x,i)=>sysBox.append(h("span",{class:"chip"},(i+1)+". "+x,
@@ -6744,8 +6864,8 @@ function jobWizard(){
         body.append(...q("Load the label workbook","One sheet per cabinet and system, named like “1.14 BMS”. Next you'll pick which sheets are cable IDs and which are print labels, and which column is which."),
           h("div",{class:"field"},h("label",{for:"wzFile"},"Label workbook (.xlsx)"),file),sm,nav("Next",null,h("button",{type:"button",class:"btn ghost",onclick:()=>{W.recs=null;next();}},"Skip for now")));show();}
       else{const sm=h("div",{class:"status"},W.fiber?"✓ "+W.fiber.length+" cables loaded":"");
-        body.append(...q("Load the cable list","Excel, CSV, or copy and paste from a sheet."+(W.scanOn?" Scans and the cable checklist get turned on.":"")),
-          importerBox(CABLE_FIELDS,recs=>{W.fiber=recs;sm.textContent="✓ "+recs.length+" cables loaded";},{go:"Use these cables",keepExtra:true}),sm,
+        body.append(...q("Load the cable list","Excel, CSV, photos or screenshots of the list, or copy and paste from a sheet."+(W.scanOn?" Scans and the cable checklist get turned on.":"")),
+          importerBox(CABLE_FIELDS,recs=>{W.fiber=recs;sm.textContent="✓ "+recs.length+" cables loaded";},{go:"Use these cables",keepExtra:true,photos:true}),sm,
           nav("Next",null,h("button",{type:"button",class:"btn ghost",onclick:()=>{W.fiber=null;next();}},"Skip for now")));}
       return;}
     if(scr==="cabinets"){
