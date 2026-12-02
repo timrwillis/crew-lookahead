@@ -6345,16 +6345,66 @@ const SL_KEY="cl_shotlbl";
 function slOpts(){let o={};try{o=JSON.parse(localStorage.getItem(SL_KEY)||"{}")||{};}catch(e){}return Object.assign({sep:", ",pp2spp:true,sort:""},o);}
 function slSave(o){try{localStorage.setItem(SL_KEY,JSON.stringify({sep:o.sep,pp2spp:o.pp2spp,sort:o.sort,idFrom:o.idFrom}));}catch(e){}}
 /* which column is which: header names first, then what the values look like */
-function slMap(rows){const head=(rows[0]||[]).map(x=>String(x||"").trim()),body=rows.slice(1),n=Math.max(head.length,...body.map(r=>r.length));
-  const vals=i=>body.map(r=>String(r[i]||"").trim()).filter(Boolean),share=(i,re)=>{const v=vals(i);return v.length?v.filter(x=>re.test(x)).length/v.length:0;};
-  const m={},taken=new Set(),byHead=(k,re)=>{const i=head.findIndex((x,ix)=>!taken.has(ix)&&re.test(x));if(i>=0){m[k]=i;taken.add(i);}};
-  byHead("spp",/^s\s*p\s*p\s*[#*]?$/i);byHead("pp",/^p\s*p\s*[#*]?$/i);byHead("loc2",/2\s*post|post\s*rack|rack\s*loc/i);byHead("rack",/^rack$/i);
+const slFirst=v=>String(v||"").split("\n")[0].trim();
+const SL_RACK=/^[A-Z]{2,}\d+(-\d+){2}$/i,SL_LOC2=/^[A-Z]{2,}\d+(-\d+){3,}$/i;
+/* which column is which: what the values look like first (headers vary: "SPP #" can hold PP43), then header names */
+function slMap(rows){const head=(rows[0]||[]).map(x=>slFirst(x)),body=rows.slice(1),n=Math.max(head.length,...body.map(r=>r.length));
+  const vals=i=>body.map(r=>slFirst(r[i])).filter(Boolean),share=(i,re)=>{const v=vals(i);return v.length?v.filter(x=>re.test(x)).length/v.length:0;};
+  const m={},taken=new Set(),byHead=(k,re)=>{if(m[k]!=null)return;const i=head.findIndex((x,ix)=>!taken.has(ix)&&re.test(x));if(i>=0){m[k]=i;taken.add(i);}};
   const best=(k,score)=>{if(m[k]!=null)return;let bi=-1,bs=0.5;for(let i=0;i<n;i++){if(taken.has(i))continue;const s=score(i);if(s>bs){bs=s;bi=i;}}if(bi>=0){m[k]=bi;taken.add(bi);}};
   best("spp",i=>share(i,/^s\s*p\s*p\s*\d+$/i));best("pp",i=>share(i,/^p\s*p\s*\d+$/i));
-  /* locations: letters+numbers with 2+ dashes; 3+ dashes = the 2-post side (MCI12-1-283-162), fewer = the rack (MCI12-4-18) */
-  best("loc2",i=>share(i,/^[A-Z]+\d*(-\w+){3,}$/i));best("rack",i=>share(i,/^[A-Z]+\d*(-\w+){2}$/i));
-  if(m.rack==null)best("rack",i=>share(i,/^[A-Z]+\d*(-\w+){1,}$/i)&&!/tag/i.test(head[i]||"")?share(i,/^[A-Z]+\d*(-\w+){1,}$/i):0);
+  /* locations: 3+ number groups = the 2-post side (MCI12-1-283-162), 2 = the rack (MCI12-4-18) */
+  best("loc2",i=>share(i,SL_LOC2));best("rack",i=>share(i,SL_RACK));
+  byHead("spp",/^s\s*p\s*p\s*(p\s*)?[#*]?$/i);byHead("pp",/^p\s*p\s*[#*]?$/i);byHead("loc2",/2\s*post|post\s*rack|rack\s*loc/i);byHead("rack",/^(odf\s*)?rack$/i);
+  if(m.rack==null)best("rack",i=>!/tag/i.test(head[i]||"")?share(i,/^[A-Z]+\d*(-\w+){1,}$/i):0);
   return m;}
+/* ---- run-sheet reader: one box at a time. Finds the grid lines, reads each cell on its own (tall cells like 864 / SMF / LC or a
+   location with a [FBR BLK…] line under it stay one cell), first row with no numbers = header. Falls back to photoTable with no grid. */
+let rsWorker=null;
+async function rsRead(file,note){note("Loading the text reader (first time takes a bit)…");await loadOCR();
+  const P=await ptLoadImg(file),{img,w,h}=P;let vx=P.grid.vx.slice(),hy=P.grid.hy.slice();
+  if(vx.length<3)return null;
+  if(vx[0]>6)vx.unshift(0);if(w-vx[vx.length-1]>6)vx.push(w-1);if(!hy.length||hy[0]>6)hy.unshift(0);if(h-hy[hy.length-1]>6)hy.push(h-1);
+  const cols=[];for(let i=1;i<vx.length;i++)if(vx[i]-vx[i-1]>=10)cols.push([vx[i-1],vx[i]]);
+  const bands=[];for(let i=1;i<hy.length;i++)if(hy[i]-hy[i-1]>=14)bands.push([hy[i-1],hy[i]]);
+  if(cols.length<3||!bands.length)return null;
+  if(!rsWorker){rsWorker=Tesseract.createWorker("eng",1,{}).then(async wk=>{await wk.setParameters({tessedit_pageseg_mode:"6",preserve_interword_spaces:"1"});return wk;}).catch(e=>{rsWorker=null;throw e;});}
+  const wk=await rsWorker,cv=document.createElement("canvas"),cx=cv.getContext("2d",{willReadFrequently:true});
+  const rows=[],conf=[],hts=[];let done=0;const total=bands.length*cols.length;
+  for(const [y0,y1] of bands){const row=[],cr=[];
+    for(const [x0,x1] of cols){done++;const pv=y1-y0<34?1:3,ix=Math.round(x0)+3,iy=Math.round(y0)+pv,cw=Math.round(x1-x0)-6,ch=Math.round(y1-y0)-2*pv;
+      if(cw<4||ch<4){row.push("");cr.push(100);continue;}
+      const sc=Math.max(1,Math.min(4,90/Math.max(16,Math.min(ch,60))));
+      cv.width=Math.round(cw*sc)+40;cv.height=Math.round(ch*sc)+40;cx.fillStyle="#fff";cx.fillRect(0,0,cv.width,cv.height);
+      cx.imageSmoothingQuality="high";cx.drawImage(img,ix,iy,cw,ch,20,20,cw*sc,ch*sc);
+      const id=cx.getImageData(0,0,cv.width,cv.height),d=id.data,W=cv.width,H=cv.height;let dark=0;
+      /* gray-scale + threshold (green/gray fills go white), wipe lines that run across the cell (the split inside RACK LOCATION) */
+      const g=new Uint8Array(W*H);for(let k=0;k<W*H;k++){const v=(d[k*4]*299+d[k*4+1]*587+d[k*4+2]*114)/1000;g[k]=v<150?1:0;dark+=g[k];}
+      for(let y=0;y<H;y++){let n=0;for(let x=0;x<W;x++)n+=g[y*W+x];if(n>(W-40)*0.6)for(let x=0;x<W;x++)g[y*W+x]=0;}
+      for(let x=0;x<W;x++){let n=0;for(let y=0;y<H;y++)n+=g[y*W+x];if(n>(H-40)*0.6)for(let y=0;y<H;y++)g[y*W+x]=0;}
+      let left=0;for(let k=0;k<W*H;k++){const v=g[k]?0:255;d[k*4]=d[k*4+1]=d[k*4+2]=v;d[k*4+3]=255;left+=g[k];}
+      if(left<W*H*0.002){row.push("");cr.push(100);continue;}
+      cx.putImageData(id,0,0);
+      note("Reading box "+done+" of "+total+"…");
+      let r=await wk.recognize(cv);
+      /* not sure, or a port with no number (spp)? read it again from a softer copy and keep the surer answer */
+      if(!r||!r.data||r.data.confidence<70||/^\s*s?\s*p\s*p\s*$/i.test(r.data.text||"")){const s2=Math.max(1,sc*0.7);cv.width=Math.round(cw*s2)+40;cv.height=Math.round(ch*s2)+40;cx.fillStyle="#fff";cx.fillRect(0,0,cv.width,cv.height);cx.drawImage(img,ix,iy,cw,ch,20,20,cw*s2,ch*s2);
+        const r2=await wk.recognize(cv);const bad=x=>/^\s*s?\s*p\s*p\s*$/i.test((x&&x.data&&x.data.text)||"");
+        if(r2&&r2.data&&(!r||!r.data||(bad(r)&&!bad(r2))||(!bad(r2)&&r2.data.confidence>r.data.confidence)))r=r2;}
+      const t=String((r&&r.data&&r.data.text)||"").split("\n").map(x=>x.replace(/^[|\[_=~—\s]+|[|_=~—\s]+$/g,"").replace(/\s+/g," ").trim()).filter(x=>/[A-Za-z0-9]/.test(x));
+      row.push(t.join("\n"));cr.push(r&&r.data?r.data.confidence:0);}
+    if(row.some(Boolean)){rows.push(row);conf.push(cr);hts.push(y1-y0);}}
+  if(!rows.length)return null;
+  /* header = a row with no 2-digit numbers before the first real row (screenshots further down the sheet have none) */
+  const med=hts.slice().sort((a,b)=>a-b)[Math.floor(hts.length/2)]||0;
+  let hi=rows.findIndex((r,i)=>r.some(c=>/\d{2}/.test(c))&&!(hts[i]<med*0.55));if(hi<0)hi=0;let head=[];
+  if(hi>0)head=rows[hi-1].map(c=>c.replace(/\n/g," "));
+  const body=rows.slice(Math.max(hi,0)),bconf=conf.slice(Math.max(hi,0));
+  /* clean the pieces: PP/SPP numbers (O→0, S→5…), location dashes */
+  const fixNum=v=>v.replace(/^((?:s\s*)?p\s*p)\s*([0-9OoSsIl|BZ]+)$/i,(x,a,b)=>a.replace(/\s/g,"")+b.replace(/[OoSsIl|BZ]/g,c=>ptDigits[c]||c));
+  body.forEach(r=>r.forEach((c,i)=>{const ls=c.split("\n");ls[0]=fixNum(ls[0].replace(/\s*-\s*/g,"-"));r[i]=ls.join("\n");}));
+  const flags=new Set();bconf.forEach((cr,ri)=>cr.forEach((v,ci)=>{if(body[ri][ci]&&v<70)flags.add((ri+1)+","+ci);}));
+  return {rows:[head.length?head:cols.map(()=>""),...body],flags};}
 const slPort=(v,toSpp)=>{v=String(v||"").trim().replace(/\s+/g,"");if(!v)return "";const mm=v.match(/^(s?)pp(\d+\w*)$/i);if(!mm)return v;return ((toSpp||mm[1])?"SPP":"PP")+mm[2];};
 /* the site prefix (MCI12) is the same on both locations: snap misreads (MCI112, MC112) to the common one */
 function slFixPrefix(recs){const cnt={};recs.forEach(r=>["rack","loc2"].forEach(k=>{const p=(r[k]||"").split("-")[0];if(p)cnt[p]=(cnt[p]||0)+1;}));
@@ -6365,22 +6415,29 @@ function slFixPrefix(recs){const cnt={};recs.forEach(r=>["rack","loc2"].forEach(
 function slColName(nm,vals){const xs=vals.length&&vals.every(v=>/^x$/i.test(v)),sfx=(nm.match(/\s(\d+)$/)||[])[1],base=sfx?nm.replace(/\s\d+$/,""):nm,tail=sfx?" "+sfx:"";
   if(/^(fiber|priority fiber)$/i.test(base)||(xs&&/^priority$/i.test(base)))return "Priority Fiber"+tail;
   if(/^(count|fiber count|ftb)$/i.test(base))return "FTB Fiber Count"+tail;
-  if(/^structured$/i.test(base))return "SPP Structured"+tail;return nm;}
+  if(/^structured$/i.test(base))return "SPP Structured"+tail;if(/^rack\s*ta\w?$/i.test(base))return "Rack Tag"+tail;return nm;}
 function shotLabelsBox(opt){opt=opt||{};const o=slOpts();let recs=[],shots=[],busy=false;
   const box=h("div",{class:"full stack",style:"gap:10px"}),put=(...k)=>box.append(...k.flat().filter(x=>x!=null&&x!==false)),note=h("span",{class:"status"});
   const phIn=h("input",{type:"file",accept:"image/*",multiple:true,style:"display:none"});
   phIn.addEventListener("change",async()=>{const fs=[...phIn.files];phIn.value="";if(!fs.length||busy)return;busy=true;draw();
-    let prevMap=null,prevN=0,added=0,bad=0;
+    let prevMap=null,prevN=0,added=0,bad=0,prevHead=null;
     try{for(let i=0;i<fs.length;i++){const say=t=>{note.textContent=(fs.length>1?"Screenshot "+(i+1)+" of "+fs.length+": ":"")+(t||"");};
-        const res=await photoTable([fs[i]],say);const rows=res.rows||[];
-        let m=slMap(rows);const ncol=(rows[0]||[]).length;
+        let res=null;try{res=await rsRead(fs[i],say);}catch(e){console.warn(e);}if(!res)res=await photoTable([fs[i]],say);const rows=res.rows||[];
+        const ncol=(rows[0]||[]).length;
+        /* a screenshot further down the sheet has no header: borrow the last one with the same columns, else name what we can tell */
+        if(!(rows[0]||[]).some(x=>String(x||"").trim())&&prevHead&&prevHead.length===ncol)rows[0]=prevHead.slice();
+        let m=slMap(rows);
+        if(!(rows[0]||[]).some(x=>String(x||"").trim())){const hd=(rows[0]||[]).map(()=>"");[["rack","Rack"],["pp","PP #"],["loc2","2 Post Rack Location"],["spp","SPP#"]].forEach(([k,n])=>{if(m[k]!=null)hd[m[k]]=n;});
+          const used=new Set(Object.values(m)),last=hd.length-1,lv=rows.slice(1).map(r=>slFirst(r[last])).filter(Boolean);
+          if(last>=0&&!used.has(last)&&lv.length&&new Set(lv).size===lv.length&&lv.every(v=>/[A-Z]/i.test(v)&&/\d/.test(v)))hd[last]="Rack Tag";rows[0]=hd;}
+        else prevHead=rows[0].slice();
         if((m.rack==null||m.loc2==null)&&prevMap&&prevN===ncol)m=prevMap;
         if(m.rack==null&&m.loc2==null){bad++;continue;}prevMap=m;prevN=ncol;
         const url=URL.createObjectURL(fs[i]),si=shots.length;shots.push(url);
-        rows.slice(1).forEach((r,ri)=>{const g=k=>m[k]==null?"":String(r[m[k]]||"").trim(),fl=k=>m[k]!=null&&res.flags&&res.flags.has((ri+1)+","+m[k]);
+        rows.slice(1).forEach((r,ri)=>{const g=k=>m[k]==null?"":slFirst(r[m[k]]),fl=k=>m[k]!=null&&res.flags&&res.flags.has((ri+1)+","+m[k]);
           const rec={rack:g("rack"),pp:g("pp"),loc2:g("loc2"),spp:g("spp"),shot:si,row:{},hard:["rack","pp","loc2","spp"].filter(fl)};
-          (rows[0]||[]).forEach((hn,ci)=>{const nm=slColName(String(hn||"").trim()||("Column "+(ci+1)),rows.slice(1).map(x=>String(x[ci]||"").trim()).filter(Boolean));let nk=nm,q2=2;while(nk in rec.row)nk=nm+" "+q2++;rec.row[nk]=String(r[ci]||"").trim();});
-          if(!rec.rack&&!rec.loc2)return;recs.push(rec);added++;});}
+          (rows[0]||[]).forEach((hn,ci)=>{const nm=slColName(String(hn||"").trim()||("Column "+(ci+1)),rows.slice(1).map(x=>String(x[ci]||"").trim()).filter(Boolean));let nk=nm,q2=2;while(nk in rec.row)nk=nm+" "+q2++;if(["rack","pp","loc2","spp"].some(k=>m[k]===ci))(rec.mapped=rec.mapped||[]).push(nk);if(ci===m.loc2){const more=String(r[ci]||"").split("\n").slice(1).join(" ").trim();rec.row[nk]=slFirst(r[ci]);if(more)rec.row["Location note"]=more.replace(/[\[\]]/g,"").replace(/\)+$/,")").trim();}else rec.row[nk]=String(r[ci]||"").replace(/\n/g," ").trim();});
+          if(!/\d+\s*-\s*\d+/.test(rec.rack)&&!/\d+\s*-\s*\d+/.test(rec.loc2))return;recs.push(rec);added++;});}
       note.textContent="";const nFix=slFixPrefix(recs);
       if(!added)toast("Couldn't find Rack / 2-post rows in "+(fs.length>1?"those screenshots":"that screenshot")+". Try a straight screenshot of the sheet with the header row.");
       else toast("Read "+added+" row"+(added>1?"s":"")+(nFix?" · fixed "+nFix+" misread location"+(nFix>1?"s":""):"")+(bad?" · "+bad+" screenshot"+(bad>1?"s":"")+" had no rows I could use":""));}
@@ -6402,11 +6459,11 @@ function shotLabelsBox(opt){opt=opt||{};const o=slOpts();let recs=[],shots=[],bu
   const inp=(r,k,w)=>{const e=h("input",{type:"text",value:r[k],"aria-label":k,style:"font:inherit;font-size:.85rem;padding:4px 6px;width:"+w+";border:1px solid var(--line);border-radius:6px;background:"+(r.hard.includes(k)?"#fff3b0;color:#222":"var(--panel);color:var(--ink)")});
     e.addEventListener("change",()=>{r[k]=e.value.trim();r.hard=r.hard.filter(x=>x!==k);draw();});return e;};
   /* turn the label rows into cables (job setup / Cables & steps): ID, cabinet = rack, From/To + label lines = line 1/2, other columns kept */
-  const SL_SKIP=/^rack$|^p\s*p\s*[#*]?$|2\s*post|post\s*rack|^s\s*p\s*p\s*[#*]?$|^section$|length|^len\b/i;
-  const tagKey=()=>sortCols().find(k=>/tag/i.test(k)&&recs.some(r=>r.row[k]));
+  const SL_SKIP=/^section$|length|^len\b/i;/* the rack / PP / 2-post / SPP columns are skipped by r.mapped */
+  const tagKey=()=>sortCols().find(k=>/tag/i.test(k)&&recs.some(r=>r.row[k]));/* Rack Tag column */
   const idOf=(r,how)=>{const l=lines(r);if(how==="tag"){const k=tagKey();return k?String(r.row[k]||"").trim():"";}return how==="l2"?l[1]:l[0];};
   const asCables=how=>ordered().map(r=>{const l=lines(r),c={name:idOf(r,how),rack:r.rack,from:l[0],to:l[1],label:[l[0],l[1]]},ex={};
-    Object.entries(r.row).forEach(([k,v])=>{v=String(v||"").trim();if(!v)return;if(/length|^len\b/i.test(k)){c.len=v+(/\(m\)|meter/i.test(k)&&!/[a-z]$/i.test(v)?" m":"");return;}if(!SL_SKIP.test(k))ex[k]=v;});
+    Object.entries(r.row).forEach(([k,v])=>{v=String(v||"").trim();if(!v)return;if(/length|^len\b/i.test(k)){c.len=v+(/\(m\)|meter/i.test(k)&&!/[a-z]$/i.test(v)?" m":"");return;}if(!SL_SKIP.test(k)&&!(r.mapped||[]).includes(k))ex[k]=v;});
     if(Object.keys(ex).length)c.extra=ex;return c;});
   function cablePanel(){const tk=tagKey(),tagOk=tk&&recs.every(r=>String(r.row[tk]||"").trim())&&new Set(recs.map(r=>String(r.row[tk]).trim())).size===recs.length;
     if(!o.idFrom||(o.idFrom==="tag"&&!tk))o.idFrom=tagOk?"tag":"l1";
