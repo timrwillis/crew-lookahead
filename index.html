@@ -305,6 +305,9 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .board{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
 .tcard{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--locked);border-radius:10px;padding:10px 12px;display:grid;gap:8px;align-content:start;min-width:0}
 .tcard.p1{border-left-color:var(--over)} .tcard.p2{border-left-color:var(--likely)} .tcard.p4{border-left-color:var(--idea)} .tcard.bench{border-left-color:var(--line);background:var(--bg)}
+.pchip.candrag{touch-action:none;cursor:grab}.pchip.dragsrc{opacity:.35}
+.chipghost{position:fixed;left:0;top:0;z-index:100;pointer-events:none;box-shadow:0 8px 20px rgba(0,0,0,.35);border-color:var(--accent);background:var(--panel);font-weight:700}
+.tcard.benchtop{border-style:dashed}
 .tcard.drop{outline:2px dashed var(--accent);outline-offset:2px}
 .tcard .tt{display:flex;justify-content:space-between;gap:6px 8px;align-items:flex-start;flex-wrap:wrap}
 .tcard .tn{flex:1 1 140px}
@@ -1439,7 +1442,7 @@ function checkAlerts(){if(!myId||!asksLoaded||!msgsLoaded||!teamLoaded||expiredU
 /* ---------- tabs / routing ---------- */
 const TABS=["home","board","jobs","tasks","crew","off","messages","chat","material"];
 const OLD_TABS={planner:"board",schedule:"board",manpower:"home"};
-let taskJob="",jobSeg="open",crewSeg="techs",msgSeg="notes",manDay=null,picked=null;
+let taskJob="",jobSeg="open",crewSeg="board",msgSeg="notes",manDay=null,picked=null;
 let tabSeen={};try{tabSeen=JSON.parse(localStorage.getItem("cl_tabseen")||"{}");}catch(e){}
 function markTabSeen(t){tabSeen[t]=Date.now();try{localStorage.setItem("cl_tabseen",JSON.stringify(tabSeen));}catch(e){}}
 const offAt=o=>+(o.at||o.updatedAt||0);
@@ -2280,15 +2283,25 @@ function cableLine(j,task){const cs=cablesOf(j);if(!cs.length||!stepsOf(j).lengt
   return h("button",{type:"button",class:"linkbtn",style:"text-decoration:none;color:var(--ink);display:grid;gap:4px;text-align:left",onclick:()=>cableTracker(j.id)},
     h("span",{class:"status"},lbl+" · tap to mark off"),h("span",{class:"minibar"},h("i",{style:"width:"+Math.round(n*100/Math.max(1,tot))+"%"})));}
 function pchip(tid,ctx){const meId=(myTech()||{}).id,can=MGR()&&!ctx.off,gone=!ctx.off&&MGR()&&outOn(tid,TODAY());
-  const b=h("button",{type:"button",class:"pchip"+(tid===meId?" me":"")+(ctx.off?" off":"")+(gone?" gone":""),"aria-pressed":String(picked===tid),disabled:!can,draggable:can?"true":null,
-    onclick:()=>{picked=picked===tid?null:tid;render();}},techName(tid)+(ctx.off?" · "+ctx.off:gone?" · not here":""));
-  if(can)b.addEventListener("dragstart",e=>{try{e.dataTransfer.setData("text/plain",tid);}catch(x){}picked=tid;});
+  const b=h("button",{type:"button",class:"pchip"+(tid===meId?" me":"")+(ctx.off?" off":"")+(gone?" gone":"")+(can?" candrag":""),"aria-pressed":String(picked===tid),disabled:!can,
+    onclick:()=>{if(chipDragging)return;picked=picked===tid?null:tid;render();}},techName(tid)+(ctx.off?" · "+ctx.off:gone?" · not here":""));
+  if(can)b.addEventListener("pointerdown",e=>chipDrag(e,tid,b));
   return b;}
-function dropZone(el,target){if(!MGR())return el;
-  el.addEventListener("dragover",e=>{e.preventDefault();el.classList.add("drop");});
-  el.addEventListener("dragleave",()=>el.classList.remove("drop"));
-  el.addEventListener("drop",e=>{e.preventDefault();el.classList.remove("drop");let tid="";try{tid=e.dataTransfer.getData("text/plain");}catch(x){}tid=tid||picked;picked=null;if(tid)moveTech(tid,target);});
-  return el;}
+/* drag a name chip with a finger or mouse: a copy follows the pointer, the task under it lights up, the screen scrolls near the edges */
+let chipDragging=false;
+function chipDrag(e,tid,chip){if(e.button>0)return;const x0=e.clientX,y0=e.clientY;let ghost=null,over=null,raf=0,lastY=y0;
+  const zoneAt=(x,y)=>{if(ghost)ghost.style.display="none";const el=document.elementFromPoint(x,y);if(ghost)ghost.style.display="";return el&&el.closest("[data-drop]");};
+  const scroll=()=>{const H=innerHeight;if(lastY<90)scrollBy(0,-14);else if(lastY>H-110)scrollBy(0,14);raf=requestAnimationFrame(scroll);};
+  const move=ev=>{const dx=ev.clientX-x0,dy=ev.clientY-y0;lastY=ev.clientY;
+    if(!ghost){if(Math.hypot(dx,dy)<8)return;chipDragging=true;picked=null;ghost=chip.cloneNode(true);ghost.className="pchip chipghost";document.body.append(ghost);chip.classList.add("dragsrc");raf=requestAnimationFrame(scroll);}
+    ev.preventDefault();ghost.style.transform="translate("+(ev.clientX-ghost.offsetWidth/2)+"px,"+(ev.clientY-ghost.offsetHeight-14)+"px)";
+    const z=zoneAt(ev.clientX,ev.clientY);if(z!==over){if(over)over.classList.remove("drop");over=z;if(over)over.classList.add("drop");}};
+  const end=ev=>{document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",end);document.removeEventListener("pointercancel",end);cancelAnimationFrame(raf);
+    if(!ghost)return;ghost.remove();chip.classList.remove("dragsrc");if(over)over.classList.remove("drop");
+    setTimeout(()=>{chipDragging=false;},50);
+    if(ev.type==="pointerup"&&over&&over._target!==undefined){const tg=over._target;if(!(tg&&tg.ids&&tg.ids.includes(tid)))moveTech(tid,tg);}};
+  document.addEventListener("pointermove",move,{passive:false});document.addEventListener("pointerup",end);document.addEventListener("pointercancel",end);}
+function dropZone(el,target){if(!MGR())return el;el.dataset.drop="1";el._target=target;return el;}
 function quickBoardCard(j,tg){const q=j.quick||{},on=tg.ids.includes((myTech()||{}).id);
   return h("div",{class:"tcard p0"},
     h("div",{class:"tt"},h("div",{class:"tn"},j.name," ",...qBadges(j),h("small",{},["Quick task",q.askedBy?"from "+(names[q.askedBy]||"the boss"):"",q.startedAt?durTxt(Date.now()-q.startedAt)+" so far":"",j.site].filter(Boolean).join(" · "))),
@@ -2296,15 +2309,16 @@ function quickBoardCard(j,tg){const q=j.quick||{},on=tg.ids.includes((myTech()||
     j.notes?h("div",{class:"small"},j.notes):null,
     h("div",{class:"pchips"},tg.ids.length?tg.ids.map(x=>pchip(x,{})):h("span",{class:"status",style:"color:var(--over)"},"Needs someone")),
     picked&&MGR()&&!tg.ids.includes(picked)?h("button",{class:"movehere",type:"button",onclick:()=>{const t=picked;picked=null;moveTech(t,tg);}},"Move here"):null);}
-function renderLive(v){
+function renderLive(v,opt){opt=opt||{};
   const d=TODAY();
   if(!isWeekday(d)){v.append(h("div",{class:"empty"},h("strong",{},dayOffLabel(d)),"No work scheduled today."));return;}
   if(!MGR())v.append(h("div",{style:"margin-bottom:10px"},h("button",{class:"btn danger bigbtn",type:"button",onclick:()=>flagForm()},"Flag a problem")));
-  if(MGR())v.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"},h("button",{class:"btn",type:"button",style:"background:var(--quick);color:#fff",onclick:()=>quickForm(null)},"+ Quick task")));
+  if(MGR()&&!opt.board)v.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"},h("button",{class:"btn",type:"button",style:"background:var(--quick);color:#fff",onclick:()=>quickForm(null)},"+ Quick task")));
+  if(MGR()&&opt.board)v.append(h("p",{class:"status",style:"margin:0 0 10px"},"Drag a name to another task (or tap a name, then tap where they go). Drop on Free to take them off."));
   const qWait=S.jobs.filter(j=>isQuick(j)&&!doneDate(j)&&!quickActive(j)).sort(qSort);
   if(qWait.length)v.append(h("div",{class:"stack",style:"margin-bottom:12px"},h("div",{class:"month"},"Quick tasks waiting ("+qWait.length+")"),qWait.map(quickCard)));
   if(picked&&MGR())v.append(h("div",{class:"hint"},h("span",{},"Moving ",h("strong",{},techName(picked)),". Tap where they're going."),h("button",{class:"btn small",type:"button",onclick:()=>{picked=null;render();}},"Cancel")));
-  const fl=myAlertFlags();if(fl.length)v.append(h("div",{class:"stack",style:"margin-bottom:12px"},fl.map(flagCard)));
+  const fl=myAlertFlags();if(fl.length&&!opt.board)v.append(h("div",{class:"stack",style:"margin-bottom:12px"},fl.map(flagCard)));
   const targets=liveTargets(d),info=dayInfo(d),ap=activePush();checkPushExpiry();applyClaims();
   {const pb=pushBanner(d);if(pb)v.append(h("div",{style:"margin-bottom:10px"},pb));}
   const grid=h("div",{class:"board"});
@@ -2322,11 +2336,11 @@ function renderLive(v){
       picked&&MGR()&&!tg.ids.includes(picked)?h("button",{class:"movehere",type:"button",onclick:()=>{const t=picked;picked=null;moveTech(t,tg);}},"Move here"):null);
     grid.append(dropZone(card,tg));});
   const bench=h("div",{class:"tcard bench"},
-    h("div",{class:"tt"},h("div",{class:"tn"},"Not assigned",h("small",{},info.idle.length+" available"))),
+    h("div",{class:"tt"},h("div",{class:"tn"},opt.board?"Free":"Not assigned",h("small",{},info.idle.length+" available"))),
     h("div",{class:"pchips"},info.idle.length?info.idle.map(t=>pchip(t.id,{})):h("span",{class:"status"},"Everyone in today has a job.")),
     picked&&MGR()&&assignOn(picked,d)?h("button",{class:"movehere",type:"button",onclick:()=>{const t=picked;picked=null;moveTech(t,null);}},"Take off assignment"):null,
     info.off.length?h("div",{class:"pchips"},info.off.map(t=>pchip(t.id,{off:offRec(t.id,d)?(offRec(t.id,d).type||"off"):"not here"}))):null);
-  grid.append(dropZone(bench,null));
+  if(opt.board){bench.classList.add("benchtop");grid.prepend(dropZone(bench,null));}else grid.append(dropZone(bench,null));
   v.append(grid);
   const wait=waitingItems(d);
   if(wait.length){v.append(h("div",{class:"month section"},"Up next ("+wait.length+")"));v.append(h("div",{class:"board"},wait.map(waitCard)));}
@@ -2334,7 +2348,7 @@ function renderLive(v){
   if(held.length){v.append(h("div",{class:"month section"},"On hold ("+held.length+")"));v.append(h("div",{class:"stack"},held.map(holdCard)));}
   const evs=S.messages.filter(m=>isLog(m)&&m.at>=today().getTime()).sort((a,b)=>b.at-a.at).slice(0,12);
   if(evs.length){v.append(h("div",{class:"month section"},"Today's activity"));v.append(activityList(evs));}
-  if(MGR())v.append(h("p",{class:"status",style:"margin-top:10px"},"Tap a name, then tap where they're going. On a computer you can drag names. Every move is saved with the time."));
+  if(MGR()&&!opt.board)v.append(h("p",{class:"status",style:"margin-top:10px"},"Drag a name to where they're going, or tap a name, then tap the task. Every move is saved with the time."));
 }
 function holdCard(x){const who=crewNames(x.crew);
   return h("div",{class:"holdcard"},h("div",{class:"top"},h("strong",{},targetLabel(x.job,x.task)),h("span",{class:"pill bad"},"On hold · "+durTxt(Date.now()-x.hold.at))),
@@ -3183,7 +3197,7 @@ function renderDay(v){const d=TODAY(),att=ATT[d]||{},hd=att.huddle,wr=att.wrap,r
   const rows=[...tg].sort((a,b)=>(!a.ids.length&&a.task?0:1)-(!b.ids.length&&b.task?0:1));
   rows.forEach(x=>ab.append(assignRow(x,d,ap)));
   if(!tg.length)ab.append(h("div",{class:"status"},"No work on the board today."));
-  if(tg.length)ab.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},h("button",{type:"button",class:"btn small",onclick:()=>autoFillSheet()},"⚡ Auto-fill crew"),MGR()?h("button",{type:"button",class:"btn ghost small",onclick:openPrioBoard},"↕ Priorities"):null));
+  if(tg.length)ab.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},h("button",{type:"button",class:"btn small",onclick:()=>{crewSeg="board";setTab("crew",true);}},"🧲 Crew board"),h("button",{type:"button",class:"btn ghost small",onclick:()=>autoFillSheet()},"⚡ Auto-fill crew"),MGR()?h("button",{type:"button",class:"btn ghost small",onclick:openPrioBoard},"↕ Priorities"):null));
   const side=h("div",{class:"bside"});
   const rollC=r.unk.length?bcard("Roll call",()=>daySheet("Roll call",()=>secRoll(d,true)),rollList(d,true,5),{chip:r.unk.length+" to check",cls:"warn"}):null;
   const narrow=matchMedia("(max-width:819px)").matches;
@@ -3979,13 +3993,14 @@ function requestForm(){
 }
 function renderCrew(v){
   const techs=activeTechs(),t=TODAY();
-  if((crewSeg==="team"||crewSeg==="report"||crewSeg==="stats")&&!MGR())crewSeg="techs";
+  if((crewSeg==="team"||crewSeg==="report"||crewSeg==="stats"||crewSeg==="board")&&!MGR())crewSeg="techs";
   const nReq=MGR()?S.offreq.filter(r=>r.status==="pending").length:0;
   const nWait=MGR()?S.people.filter(p=>p.id!==myId&&roleFor(p.id)==="pending"&&!crewDoc.declined[p.id]).length:0;
   const act={techs:MGR()?h("div",{style:"display:flex;gap:6px;flex-wrap:wrap"},h("button",{class:"btn",type:"button",onclick:()=>techForm(null)},"+ Add tech"),h("button",{class:"btn ghost",type:"button",onclick:()=>techForm(null,{helper:true})},"+ Add helper")):(myTech()?h("button",{class:"btn ghost",type:"button",onclick:()=>techForm(myTech())},"My profile"):null),
-    team:null,
+    team:null,board:h("button",{class:"btn ghost",type:"button",onclick:()=>autoFillSheet()},"⚡ Auto-fill"),
     hours:MGR()?h("button",{class:"btn",type:"button",onclick:()=>holidayForm(null)},"+ Holiday / special day"):null}[crewSeg];
-  v.append(h("div",{class:"sechead"},subnav(crewSeg,[["techs","Techs"],["hours","Hours",MGR()?holidayPrompts().length:0,true],MGR()?["report","Report"]:null,MGR()?["stats","Stats"]:null,MGR()?["team","Team",nWait]:null],k=>crewSeg=k),act));
+  v.append(h("div",{class:"sechead"},subnav(crewSeg,[MGR()?["board","Board"]:null,["techs","Techs"],["hours","Hours",MGR()?holidayPrompts().length:0,true],MGR()?["report","Report"]:null,MGR()?["stats","Stats"]:null,MGR()?["team","Team",nWait]:null],k=>crewSeg=k),act));
+  if(crewSeg==="board"){renderLive(v,{board:true});return;}
   if(crewSeg==="report"){renderReport(v);return;}
   if(crewSeg==="stats"){renderMetrics(v);return;}
   if(crewSeg==="hours"){const hv=h("div");renderHours(hv);const L=h("div",{class:"stack"}),R=h("div",{class:"stack"});let seen=false;
