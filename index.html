@@ -908,6 +908,7 @@ small.needwarn{color:var(--over)!important;font-weight:600}small.needok{color:va
 .nudge{display:grid;gap:2px;width:100%;text-align:left;padding:14px;border-radius:14px;border:2px solid var(--likely);background:color-mix(in srgb,var(--likely) 14%,var(--panel));color:var(--ink);font:inherit;margin-bottom:10px;cursor:pointer}
 #practiceBar{position:relative;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:6px 10px;background:#f5b301;color:#1a1300;font-size:13px}#practiceBar span{opacity:.85}#practiceBar .pb-btns{margin-left:auto;display:flex;gap:6px;opacity:1}#practiceBar button{border:0;border-radius:6px;padding:4px 8px;background:#1a1300;color:#f5b301;font-weight:600}
 .bdblock{padding:10px;border:1px solid var(--line);border-radius:12px}.bdrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:none;color:inherit;text-align:left;font:inherit}.bdrow span:first-child{display:flex;flex-direction:column}.bdrow small{opacity:.7}.bdrow.on{border-color:var(--accent,#2563eb)}.invlink{padding:10px;border-radius:8px;background:var(--soft,rgba(127,127,127,.12));word-break:break-all;font-size:13px}.welcome{max-width:480px;margin:20px auto}
+.spl td{text-align:left!important;font-family:inherit!important}
 .gltiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-bottom:10px}
 .glt{display:grid;grid-template-columns:auto 1fr;grid-template-areas:"ic big" "lbl lbl" "sub sub";align-items:center;gap:0 8px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);text-align:left;font:inherit;cursor:pointer;min-width:0;box-shadow:0 1px 2px rgba(16,24,40,.05);transition:transform .08s,border-color .15s}
 .glt:active{transform:scale(.97)}.glt:hover{border-color:var(--accent,#3b82f6)}
@@ -3279,6 +3280,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
           racks.map(r=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(mgF.cab===r),onclick:()=>{mgF.cab=r;drawHead();drawTable();}},r))):null),
       h("div",{class:"mgtools"},
         cablesOf(j).some(c=>c.pull)?h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>pullView(jid,{cab:mgF.cab||undefined}),60);}},"🧵 Work a row"):null,
+        MGR()&&!isRackJob(j)&&!isCat6Job(j)?h("button",{type:"button",class:"btn ghost small",title:"Count spools in the warehouse, match them to cables, and see what to write on each pallet",onclick:()=>{closeSheet();setTimeout(()=>spoolSheet(jid),60);}},"🧵 Spools"):null,
         CAN_POST()&&needsScan(j)?h("button",{type:"button",class:"btn ghost small",onclick:()=>scanFindCable(jid)},isLaptop()?"⌨ Scan":"📷 Scan"):null,
         CAN_POST()&&cablesOf(j).some(c=>c.pull)?h("button",{type:"button",class:"btn ghost small",title:"One tap marks a whole pull",onclick:()=>{closeSheet();setTimeout(()=>quickCheck(jid,o.tid||""),60);}},"⚡ By pull"):null,
         h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,"",mgF.cab?{cab:mgF.cab}:undefined),60);}},"🧰 Labels, notes, report…"))].filter(Boolean));};
@@ -3314,7 +3316,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
         tb.append(tr);}
       list.slice(0,400).forEach(c=>{const all=ss.every(st=>markOf(j,c.id,st.id));
         tb.append(h("tr",{class:all?"rdone":""},h("th",{class:"mgc0"},h("button",{type:"button",class:"mgname",title:"Open "+c.name+" (details, scans, history)",onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,c.name),60);}},
-          h("strong",{},c.name),h("small",{},[c.pull?String(c.pull).split(" · ").pop():"",c.to||c.type||""].filter(Boolean).join(" · ")))),ss.map(st=>cell(c,st))));});});
+          h("strong",{},c.name),h("small",{},[c.pull?String(c.pull).split(" · ").pop():"",c.to||c.type||""].filter(Boolean).join(" · ")),spoolNo(j,c.id)?h("small",{style:"color:var(--over);font-weight:700"},"⚠ No spool"):null)),ss.map(st=>cell(c,st))));});});
     if(!cs.length)tableBox.append(h("div",{class:"status",style:"padding:10px"},mgF.open?"Everything here is checked off ✓":"No cables match."));
     else tableBox.append(h("div",{class:"mgscroll"},tbl));
     tableBox.append(h("div",{class:"status mgkey"},"Tap a box to check it off. Tap a ✓ to undo (it asks first). ½ = one end signed off. 📷 = checks off when scanned."));};
@@ -5768,11 +5770,12 @@ function ctabCmp(cols){const lv=ctabSort.map(x=>Object.assign({},x,{col:cols.fin
     else{const va=col.get(a),vb=col.get(b);if(!va&&vb)return 1;if(va&&!vb)return -1;
       r=isLen(col)&&!isNaN(parseFloat(va))&&!isNaN(parseFloat(vb))?parseFloat(va)-parseFloat(vb):natCmp(va,vb);}
     if(r)return r*x.d;}return 0;};}
-function cableCols(j){const cs=cablesOf(j),ss=stepsOf(j),cols=[];
+function cableCols(j,noSpool){const cs=cablesOf(j),ss=stepsOf(j),cols=[];
   const std=[["name","Cable ID"],["rack","Cabinet"],["from","From"],["to","To"],["type","Type"],["len","Length"],["pull","Pull"],["row","Row"],["note","Notes"]];
   std.forEach(([k,l])=>{if(k==="from"&&cs.every(c=>(c.from||"")===(c.rack||"")))return;if(k==="name"||cs.some(c=>cabVal(c,k)))cols.push({k,l:k==="rack"&&cs.some(c=>c.from&&c.from===c.rack)?"Cabinet (source)":l,get:c=>cabVal(c,k)});});
   const ex=[];cs.forEach(c=>{if(c.extra)Object.keys(c.extra).forEach(n=>{if(!ex.includes(n))ex.push(n);});});
   ex.forEach(n=>{const l=cols.some(x=>x.l.toLowerCase()===n.toLowerCase())?n+" (2)":n;cols.push({k:"x:"+n,l,get:c=>String((c.extra||{})[n]||"").trim()});});
+  const spc=noSpool?null:spoolCol(j);if(spc)cols.push(spc);
   if(ss.length)cols.push({k:"_done",l:"Steps done",get:c=>{const n=ss.filter(st=>markOf(j,c.id,st.id)).length;return n===ss.length?"✓ Done":n+"/"+ss.length;},num:c=>ss.filter(st=>markOf(j,c.id,st.id)).length});
   return cols;}
 /* edit one cable: every field plus the columns kept from the import (managers) */
@@ -6103,6 +6106,129 @@ function cableInfoImport(jid){
   box.append(h("p",{class:"status",style:"margin:0"},"Pick a document with more info about these cables (Excel, CSV, PDF, or a photo of the printout). The app finds the column that names each cable and adds the other columns to the matching cables. It's read on this device, not uploaded."),
     h("div",{class:"field"},h("label",{for:"ciFile"},"Document"),file),paste,msg,out);
   openView("Add info to cables · "+j0.name,[box]);$(".sheet").classList.add("wide");liveSheet=null;sheetBack=()=>cableTable(jid);}
+/* ===== SPOOLS & RECEIVING (Dec 2) =====
+   Fiber jobs: a lead/super taps each spool found (length + connector + where it's stored + OK/damaged). Matching spools are
+   interchangeable, so each one goes to the next open cable of that exact length + connector in pull order, and the app shows
+   what to write on its pallet (Rack Tag/BLK · source cabinet · pull #). Extra spools go to Material; damaged ones alert the
+   lead/super right away; "Done counting" marks cables with no spool and alerts. Stored on the job: spools[], spoolKeys, spoolCount, spoolLocs. */
+const SPOOL_LOCS=["Warehouse","DC floor"];
+const spNum=v=>{const m=String(v||"").replace(/,/g,"").match(/\d+(\.\d+)?/);return m?Math.round(parseFloat(m[0])*10)/10:null;};
+const spConn=v=>String(v||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
+function spoolKeys(j){const cols=cableCols(j,true),has=k=>cols.some(c=>c.k===k),sk=j.spoolKeys||{};
+  const find=re=>{const c=cols.find(x=>x.k!=="name"&&re.test(x.l));return c?c.k:"";};
+  const len=sk.len&&has(sk.len)?sk.len:has("len")?"len":find(/length|\blen\b|\(m\)|\bft\b|feet|meters/i);
+  const conn=sk.conn&&has(sk.conn)?sk.conn:find(/connector|\bconn\b|\bend\b|mpo|\bspp cable\b/i)||find(/cable type|^type$|^spp$/i)||(has("type")?"type":"");
+  return {len,conn,cols};}
+/* everything the screen needs, worked out from the job */
+function spoolState(j){const K=spoolKeys(j),get=k=>{const c=K.cols.find(x=>x.k===k);return c?c.get:()=>"";},gl=get(K.len),gc=get(K.conn);
+  const ll=((K.cols.find(x=>x.k===K.len)||{}).l||""),unit=/\(m\)|meter|metre|\bm\b/i.test(ll)?" m":/\bft\b|feet|\(ft\)/i.test(ll)?" ft":"";
+  const lt=v=>{v=String(v||"").trim();return /^[\d.,]+$/.test(v)?v+unit:v;};
+  const cs=cablesOf(j),pos=new Map(cs.map((c,i)=>[c.id,i])),types=new Map(),typeOf=new Map();
+  cs.forEach(c=>{const ln=spNum(gl(c)),cn=String(gc(c)||"").trim();if(ln==null||!cn)return;const key=ln+"|"+spConn(cn);
+    if(!types.has(key))types.set(key,{key,len:ln,lenTxt:lt(gl(c)),conn:cn,cables:[],spools:[]});types.get(key).cables.push(c);typeOf.set(c.id,key);});
+  const sp=j.spools||[],byCable=new Map();
+  sp.forEach(s=>{if(s.cid&&s.cond!=="damaged")byCable.set(s.cid,s);const t=types.get(s.key);if(t)t.spools.push(s);});
+  const done=!!(j.spoolCount&&j.spoolCount.done);
+  const noSpool=done?cs.filter(c=>typeOf.has(c.id)&&!byCable.has(c.id)):[];
+  const conns=[...new Set([...types.values()].map(t=>t.conn))].sort(natCmp);
+  return {K,types,typeOf,byCable,pos,cs,done,noSpool,conns,sp,unit};}
+const spTagOf=(j,c)=>{const ex=c.extra||{},k=Object.keys(ex).find(n=>/rack ?tag|\bblk\b/i.test(n)&&String(ex[n]).trim());return k?String(ex[k]).trim():c.name;};
+const spPallet=(j,c,st)=>({tag:spTagOf(j,c),src:String(c.from||c.rack||"").trim(),n:(st.pos.get(c.id)||0)+1,of:st.cs.length});
+/* the "Spool" column in the cable table / filters */
+function spoolCol(j){if(!(j.spools||[]).length)return null;const st=spoolState(j);
+  return {k:"_spool",l:"Spool",get:c=>{const s=st.byCable.get(c.id);if(s)return "✓ "+(s.loc||"Have");if(st.done&&st.noSpool.some(x=>x.id===c.id))return "No spool";return st.typeOf.has(c.id)?"Not found yet":"";}};}
+function spoolNo(j,cid){if(!(j.spoolCount&&j.spoolCount.done))return false;const st=spoolState(j);return st.typeOf.has(cid)&&!st.byCable.has(cid);}
+function spoolSheet(jid){
+  const box=h("div",{class:"full stack",style:"gap:12px"});
+  let selConn=null,selLen=null,cond="ok",busy=false,last=null,showAll=false;
+  let loc=(()=>{try{return localStorage.getItem("cl_spool_loc")||"Warehouse";}catch(e){return "Warehouse";}})();
+  const job=()=>S.jobs.find(x=>x.id===jid);
+  async function save(fn,extra){const j=job();if(!j)return false;const spools=(j.spools||[]).map(s=>Object.assign({},s));const r=fn(spools,j);if(r===false)return false;
+    try{await db.collection("jobs").doc(jid).update(Object.assign({spools,updatedAt:Date.now()},extra||{}));return true;}catch(e){writeErr(e);return false;}}
+  async function addSpool(){if(busy)return;const j=job();if(!j)return;const st=spoolState(j),t=st.types.get(selLen);
+    if(!selConn||!selLen){toast("Pick the connector and length on the tag");return;}
+    busy=true;const now=Date.now(),id="sp"+now.toString(36)+Math.random().toString(36).slice(2,5);
+    const s={id,key:selLen,len:t?t.len:+selLen.split("|")[0],conn:t?t.conn:selConn,loc,cond,cid:"",at:now,by:myId||""};
+    let c=null;if(cond==="ok"&&t)c=t.cables.find(x=>!st.byCable.has(x.id))||null;
+    if(c)s.cid=c.id;else if(cond==="ok")s.extra=true;
+    const ok=await save(sp=>{sp.push(s);});busy=false;if(!ok)return;
+    last={s,c:c?Object.assign({},c):null};
+    if(s.extra){try{await db.collection("material").add({item:"Fiber spool "+(t?t.lenTxt:s.len)+" · "+s.conn+" (extra)",part:"",qty:1,unit:"spool",per:"",location:loc,min:"",jobId:"",notes:"Extra spool found on the "+j.name+" spool count, "+fmtS(TODAY()),updatedAt:now,updatedBy:myId||""});}catch(e){}}
+    if(cond==="damaged"){const ms=mgrUids(),msg="Damaged spool: "+(t?t.lenTxt:s.len)+" · "+s.conn+" on "+j.name+" ("+loc+")";
+      logEvent(msg,{ev:"notice",notify:ms,title:"Damaged spool",jobId:jid});cond="ok";}
+    draw();}
+  async function finishCount(){const j=job();if(!j)return;const st=spoolState(j);
+    const short=[...st.types.values()].map(t=>({t,n:t.cables.filter(c=>!st.byCable.has(c.id)).length})).filter(x=>x.n);
+    const dmg=(j.spools||[]).filter(s=>s.cond==="damaged").length;
+    if(!confirm("Done counting spools for "+j.name+"?\n\n"+(short.length?short.map(x=>"Short "+x.n+" × "+x.t.lenTxt+" · "+x.t.conn).join("\n")+"\n\nThose cables get marked No spool and the lead/super get an alert.":"Every cable has a spool ✓")))return;
+    const ok=await save(()=>{},{spoolCount:{done:true,at:Date.now(),by:myId||""}});if(!ok)return;
+    if(short.length||dmg){const n=short.reduce((a,x)=>a+x.n,0),msg=j.name+" spool count: "+n+" cable"+(n===1?"":"s")+" with no spool ("+short.map(x=>x.n+" × "+x.t.lenTxt+" "+x.t.conn).join(", ")+")"+(dmg?" · "+dmg+" damaged":"");
+      logEvent(msg,{ev:"notice",notify:mgrUids(),title:"Short on spools",jobId:jid});}
+    toast(short.length?"Count done · alert sent":"Count done ✓");draw();}
+  function chip(label,on,fn,title){return h("button",{type:"button",class:"chipbtn","aria-pressed":String(!!on),title:title||label,onclick:fn},label);}
+  function draw(){const j=job();if(!j){closeSheet();return;}box.textContent="";
+    $("#sheetTitle").textContent="Spools & receiving · "+j.name;
+    const st=spoolState(j),T=[...st.types.values()],need=T.reduce((a,t)=>a+t.cables.length,0),have=st.byCable.size;
+    const dmg=st.sp.filter(s=>s.cond==="damaged").length,ext=st.sp.filter(s=>s.extra).length,short=need-have;
+    /* which columns hold the length and connector */
+    const colSel=(k,lbl)=>{const s=h("select",{"aria-label":lbl,style:"max-width:200px"},h("option",{value:""},"— pick —"),st.K.cols.filter(c=>!c.k.startsWith("_")).map(c=>h("option",{value:c.k,selected:st.K[k]===c.k},c.l)));
+      s.addEventListener("change",async()=>{const sk=Object.assign({},j.spoolKeys||{},{[k]:s.value});try{await db.collection("jobs").doc(jid).update({spoolKeys:sk,updatedAt:Date.now()});}catch(e){writeErr(e);}selConn=selLen=null;});return s;};
+    const keys=h("details",{class:"panel",open:!st.K.len||!st.K.conn||!T.length},h("summary",{},h("strong",{},"Match on: "),((st.K.cols.find(c=>c.k===st.K.len)||{}).l||"length ?")+" + "+((st.K.cols.find(c=>c.k===st.K.conn)||{}).l||"connector ?")),
+      h("div",{style:"display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;align-items:center"},h("span",{class:"status"},"Length"),colSel("len","Length column"),h("span",{class:"status"},"Connector"),colSel("conn","Connector column")),
+      h("p",{class:"status",style:"margin:6px 0 0"},"Spools match a cable when the length and connector are exactly the same. If these columns aren't on the cables yet, use ＋ Add info in the cable table to bring them in from your sheet."));
+    if(!T.length){box.append(keys,h("div",{class:"empty"},h("strong",{},"No cables with a length and connector yet"),"Pick the columns above, or add them with ＋ Add info."));return;}
+    /* top numbers */
+    const tile=(n,l,cls)=>h("div",{class:"glt "+(cls||""),style:"cursor:default"},h("span",{class:"gbig",style:"grid-column:1/-1;text-align:left"},String(n)),h("span",{class:"glbl"},l));
+    box.append(h("div",{class:"gltiles"},tile(have+" / "+need,"cables with a spool",have===need?"ok":""),tile(short,st.done?"no spool":"still to find",short&&st.done?"bad":""),tile(dmg,"damaged",dmg?"bad":""),tile(ext,"extra → Material","")),
+      ...(st.done?[h("p",{class:"status",style:"margin:0"},"✓ Count done "+fmtS(new Date(j.spoolCount.at).toISOString().slice(0,10))+". ",h("button",{type:"button",class:"linkbtn",onclick:async()=>{await save(()=>{},{spoolCount:{done:false}});draw();}},"Reopen the count"))]:[]),keys);
+    /* tap a spool */
+    if(!selConn&&st.conns.length===1)selConn=st.conns[0];
+    const lens=T.filter(t=>t.conn===selConn).sort((a,b)=>a.len-b.len);
+    if(selLen&&!lens.some(t=>t.key===selLen))selLen=null;
+    const locs=[...new Set(SPOOL_LOCS.concat(j.spoolLocs||[],[loc]))];
+    const add=h("div",{class:"panel stack",style:"gap:10px"},h("strong",{},"Tap each spool you find"),
+      h("div",{class:"flabel"},"Connector on the tag"),
+      h("div",{class:"chips",style:"gap:6px"},st.conns.map(cn=>{const tt=T.filter(t=>t.conn===cn),hv=tt.reduce((a,t)=>a+t.cables.filter(c=>st.byCable.has(c.id)).length,0),nd=tt.reduce((a,t)=>a+t.cables.length,0);
+        return chip(cn+"  "+hv+"/"+nd,selConn===cn,()=>{selConn=cn;selLen=null;draw();});})),
+      selConn?h("div",{class:"flabel"},"Length on the tag"):null,
+      selConn?h("div",{class:"chips",style:"gap:6px"},lens.map(t=>{const hv=t.cables.filter(c=>st.byCable.has(c.id)).length,full=hv>=t.cables.length;
+        return chip(t.lenTxt+"  "+hv+"/"+t.cables.length+(full?" ✓":""),selLen===t.key,()=>{selLen=t.key;draw();},full?"All found. Another one goes to Material as extra.":"");})):null,
+      h("div",{class:"flabel"},"Stored at"),
+      h("div",{class:"chips",style:"gap:6px"},locs.map(l=>chip(l,loc===l,()=>{loc=l;try{localStorage.setItem("cl_spool_loc",l);}catch(e){}draw();})),
+        chip("＋ Other",false,async()=>{const v=(prompt("Where is it stored?")||"").trim();if(!v)return;loc=v;try{localStorage.setItem("cl_spool_loc",v);}catch(e){}
+          if(!locs.includes(v)){try{await db.collection("jobs").doc(jid).update({spoolLocs:[...(j.spoolLocs||[]),v],updatedAt:Date.now()});}catch(e){}}draw();})),
+      h("div",{class:"chips",style:"gap:6px"},chip("✓ Good",cond==="ok",()=>{cond="ok";draw();}),chip("⚠ Damaged",cond==="damaged",()=>{cond="damaged";draw();})),
+      h("button",{type:"button",class:"btn bigbtn",disabled:!selLen,onclick:addSpool},selLen?(cond==="damaged"?"Log damaged spool":"＋ Add this spool"):"Pick the connector and length"));
+    /* what to write on the pallet */
+    let res=null;if(last){const s=last.s,c=last.c&&cablesOf(j).find(x=>x.id===last.c.id);
+      const undo=h("button",{type:"button",class:"btn ghost small",onclick:async()=>{if(!confirm("Undo this spool?"))return;await save(sp=>{const i=sp.findIndex(x=>x.id===s.id);if(i>=0)sp.splice(i,1);});last=null;draw();}},"↩ Undo");
+      if(c){const p=spPallet(j,c,st);res=h("div",{class:"panel",style:"border:2px solid var(--ok);text-align:center"},h("div",{class:"flabel"},"Write on the pallet"),
+        h("div",{style:"font-size:2.1rem;font-weight:800;line-height:1.15;margin:6px 0"},p.tag),h("div",{style:"font-size:1.4rem;font-weight:700"},p.src||"–"),
+        h("div",{style:"font-size:1.4rem;font-weight:700"},"Pull #"+p.n+" of "+p.of),h("p",{class:"status",style:"margin:6px 0"},(s.len+st.unit+" · "+s.conn)+" · stored at "+s.loc),undo);}
+      else if(s.cond==="damaged")res=h("div",{class:"panel",style:"border:2px solid var(--over)"},h("strong",{},"⚠ Damaged spool logged"),h("p",{class:"status",style:"margin:4px 0"},"Not given to a cable. Your lead/super were alerted."),undo);
+      else res=h("div",{class:"panel",style:"border:2px solid var(--line)"},h("strong",{},"Extra spool"),h("p",{class:"status",style:"margin:4px 0"},"Every cable of this length and connector already has one, so it went to Material as extra stock ("+s.loc+")."),undo);}
+    box.append(h("div",{class:"bento",style:"grid-template-columns:repeat(auto-fit,minmax(300px,1fr))"},add,res||h("div",{class:"panel status"},"After you add a spool, what to write on its pallet shows up here in big letters.")));
+    /* by type */
+    box.append(h("div",{class:"flabel"},"By length + connector"),h("div",{style:"overflow:auto;border:1px solid var(--line);border-radius:8px"},h("table",{class:"mtable",style:"font-size:.85rem"},
+      h("thead",{},h("tr",{},["Length","Connector","Need","Have",st.done?"No spool":"Still to find","Damaged"].map(x=>h("th",{style:"text-align:left"},x)))),
+      h("tbody",{},T.sort((a,b)=>natCmp(a.conn,b.conn)||a.len-b.len).map(t=>{const hv=t.cables.filter(c=>st.byCable.has(c.id)).length,left=t.cables.length-hv,dm=t.spools.filter(s=>s.cond==="damaged").length;
+        return h("tr",{class:"spl"},h("td",{},t.lenTxt),h("td",{},t.conn),h("td",{},String(t.cables.length)),h("td",{style:hv===t.cables.length?"color:var(--ok)":""},String(hv)),h("td",{style:left&&st.done?"color:var(--over);font-weight:700":""},left?String(left):"–"),h("td",{},dm?String(dm):"–"));})))));
+    /* every spool: pallet text + where it is */
+    const list=st.sp.slice().sort((a,b)=>b.at-a.at),shown=showAll?list:list.slice(0,12);
+    if(list.length)box.append(h("div",{class:"flabel"},"Spools ("+list.length+")"),h("div",{style:"overflow:auto;border:1px solid var(--line);border-radius:8px"},h("table",{class:"mtable",style:"font-size:.85rem"},
+      h("thead",{},h("tr",{},["Pallet","Source","Pull #","Spool","Stored at",""].map(x=>h("th",{style:"text-align:left"},x)))),
+      h("tbody",{},shown.map(s=>{const c=s.cid&&cablesOf(j).find(x=>x.id===s.cid),p=c?spPallet(j,c,st):null;
+        const ls=h("select",{"aria-label":"Stored at",style:"max-width:140px"},[...new Set(locs.concat([s.loc]))].map(l=>h("option",{value:l,selected:s.loc===l},l)));
+        ls.addEventListener("change",()=>save(sp=>{const x=sp.find(y=>y.id===s.id);if(x)x.loc=ls.value;}));
+        return h("tr",{class:"spl"},h("td",{style:"font-weight:700"},p?p.tag:s.cond==="damaged"?"⚠ Damaged":"Extra"),h("td",{},p?p.src:"–"),h("td",{},p?String(p.n):"–"),h("td",{},(s.len+st.unit+" · "+s.conn)),h("td",{},ls),
+          h("td",{},h("button",{type:"button",class:"btn ghost small","aria-label":"Remove spool",onclick:async()=>{if(!confirm("Remove this spool from the count?"+(s.extra?"\n\n(The extra one stays on the Material list.)":"")))return;await save(sp=>{const i=sp.findIndex(x=>x.id===s.id);if(i>=0)sp.splice(i,1);});if(last&&last.s.id===s.id)last=null;draw();}},"✕")));})))),
+      ...(list.length>12?[h("button",{type:"button",class:"linkbtn",onclick:()=>{showAll=!showAll;draw();}},showAll?"Show fewer":"Show all "+list.length)]:[]));
+    /* no spool list */
+    if(st.done&&st.noSpool.length)box.append(h("div",{class:"panel"},h("strong",{style:"color:var(--over)"},"No spool ("+st.noSpool.length+")"),h("p",{class:"status",style:"margin:4px 0"},st.noSpool.map(c=>c.name).join(", ")),
+      h("p",{class:"status",style:"margin:0"},"They show “No spool” in the mark-off grid and the cable table until a spool is added.")));
+    box.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},st.done?null:h("button",{type:"button",class:"btn",onclick:finishCount},"✓ Done counting"),
+      h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(()=>cableTable(jid),60);}},"▦ Cable table")));}
+  openView("Spools & receiving",[box]);$(".sheet").classList.add("wide");liveSheet=draw;draw();}
 function cableTracker(jid,q0,f0){
   let remainingOnly=false,trackQ=q0||"",fCab=null,fSys="";
   try{fCab=localStorage.getItem("ctCab:"+jid);fSys=localStorage.getItem("ctSys:"+jid)||"";}catch(e){}
@@ -6164,7 +6290,7 @@ function cableTracker(jid,q0,f0){
     const findBar=h("div",{class:"nfind"},h("div",{class:"nsearch"},h("span",{"aria-hidden":"true"},"🔍"),qIn));
     const viewBar=h("div",{class:"nview",style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},
         h("div",{class:"seg",role:"group","aria-label":"Show"},h("button",{type:"button","aria-pressed":String(!remainingOnly),onclick:()=>{remainingOnly=false;draw();}},"All"),h("button",{type:"button","aria-pressed":String(remainingOnly),onclick:()=>{remainingOnly=true;draw();}},"Not done")),
-        have.length?gs:null,sortSel,isRackJob(j)?null:h("button",{type:"button",class:"btn ghost small",title:"See every column as a table you can sort and filter",onclick:()=>{closeSheet();setTimeout(()=>cableTable(jid),60);}},"▦ Table"),MGR()&&!isRackJob(j)?h("button",{type:"button",class:"btn ghost small",title:"Add info from another document (Excel, PDF or a photo) to these cables",onclick:()=>{closeSheet();setTimeout(()=>cableInfoImport(jid),60);}},"＋ Add info"):null,h("span",{id:"ctPending",class:"status"}));
+        have.length?gs:null,sortSel,isRackJob(j)?null:h("button",{type:"button",class:"btn ghost small",title:"See every column as a table you can sort and filter",onclick:()=>{closeSheet();setTimeout(()=>cableTable(jid),60);}},"▦ Table"),MGR()&&!isRackJob(j)&&!isCat6Job(j)?h("button",{type:"button",class:"btn ghost small",title:"Spools & receiving",onclick:()=>{closeSheet();setTimeout(()=>spoolSheet(jid),60);}},"🧵 Spools"):null,MGR()&&!isRackJob(j)?h("button",{type:"button",class:"btn ghost small",title:"Add info from another document (Excel, PDF or a photo) to these cables",onclick:()=>{closeSheet();setTimeout(()=>cableInfoImport(jid),60);}},"＋ Add info"):null,h("span",{id:"ctPending",class:"status"}));
     box.append(findBar,viewBar);
     requestAnimationFrame(()=>{const hd=$(".sheethd");if(hd)findBar.style.top=Math.max(0,hd.offsetHeight-18)+"px";});
 
