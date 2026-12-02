@@ -1625,6 +1625,7 @@ function quickAdd(){const can=CAN_POST(),m=MGR(),go=fn=>()=>{closeSheet();setTim
     m?["🗓","Time off","Add time off for someone",()=>offForm(null)]:(can?["🗓","Request time off","PTO, classes, advance notice",()=>requestForm()]:null),
     m?["👷","Add tech","Or a temporary helper",()=>techForm(null)]:null,
     m?["📦","Material item","Add to stock",()=>matForm(null)]:null,
+    m?["📦","Job packet","Print + run sheets + screenshots → one cable list",()=>jobPacket()]:null,
     m?["🏷","Labels from screenshots","Run-sheet screenshots → EZ-Mark files",()=>shotLabels()]:null,
     m?["🧰","Tool list","Tools for each step and the crew list",()=>toolLibSheet()]:null,
     ["💬","Send feedback","Something confusing, broken, or an idea",()=>feedbackForm()]].filter(Boolean);
@@ -4748,6 +4749,8 @@ function importerBox(fields,onRows,opts){opts=opts||{};
   const phBtn=h("button",{type:"button",class:"btn ghost small",onclick:()=>phIn.click()},"📷 From photos or screenshots");
   /* fiber run-sheet screenshots → labels + cables in one go (shotLabelsBox) */
   const slWrap=h("div",{hidden:true,class:"panel",style:"padding:10px"});
+  const pkWrap=h("div",{hidden:true,class:"panel",style:"padding:10px"});
+  const pkBtn=h("button",{type:"button",class:"btn ghost small",onclick:()=>{if(!pkWrap.firstChild)pkWrap.append(jobPacketBox({canReplace:opts.canReplace,existing:opts.existing,onCables:(cs,o2)=>{onRows(cs,o2);pkWrap.hidden=true;}}));pkWrap.hidden=!pkWrap.hidden;slWrap.hidden=true;}},"📦 Job packet: print + run sheets + more");
   const slBtn=h("button",{type:"button",class:"btn ghost small",onclick:()=>{if(!slWrap.firstChild)slWrap.append(shotLabelsBox({canReplace:opts.canReplace,existing:opts.existing,onCables:(cs,o2)=>{onRows(cs,o2);slWrap.hidden=true;}}));slWrap.hidden=!slWrap.hidden;}},"🏷 Fiber run-sheet screenshots (labels + cables)");
   phIn.addEventListener("change",async()=>{const fs=[...phIn.files];phIn.value="";if(!fs.length)return;phBtn.disabled=true;
     try{photoUrls.forEach(u=>URL.revokeObjectURL(u));photoUrls=fs.map(f=>URL.createObjectURL(f));
@@ -4764,8 +4767,8 @@ function importerBox(fields,onRows,opts){opts=opts||{};
       if(names.length>1){const ss=h("select",{id:"impSheet","aria-label":"Sheet"},names.map(n=>h("option",{value:n},n)));ss.addEventListener("change",()=>pick(ss.value));out.before(h("div",{class:"field"},h("label",{for:"impSheet"},"Sheet"),ss));}
       pick(names[0]);}catch(e){toast("Couldn't read that file. Try saving it as .xlsx or .csv.");}});
   box.append(h("div",{class:"field"},h("label",{for:"impFile"},"Excel or CSV file"),file),
-    !opts.photos?null:h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},phBtn,slBtn,phIn,phNote,h("span",{class:"status",style:"flex-basis:100%"},"Pick one or more screenshots of the cable list (header row too, if it's in a separate shot). They're read on this device, not uploaded. Fiber run sheet (Rack · PP # · SPP# · 2 Post Rack Location)? Use 🏷 to build the labels and the cables together.")),
-    opts.photos?slWrap:null,
+    !opts.photos?null:h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},phBtn,slBtn,pkBtn,phIn,phNote,h("span",{class:"status",style:"flex-basis:100%"},"Pick one or more screenshots of the cable list (header row too, if it's in a separate shot). They're read on this device, not uploaded. Fiber run sheet (Rack · PP # · SPP# · 2 Post Rack Location)? Use 🏷 to build the labels and the cables together.")),
+    opts.photos?slWrap:null,opts.photos?pkWrap:null,
     paste,out);
   return box;}
 function materialImport(){
@@ -6655,6 +6658,279 @@ function shotLabelsBox(opt){opt=opt||{};const o=slOpts();let recs=[],shots=[],bu
       opt.onCables?cablePanel():null);}
   draw();return box;}
 function shotLabels(){openView("🏷 Labels from screenshots",[shotLabelsBox()]);$(".sheet").classList.add("wide");}
+/* ===== JOB PACKET (Dec 2026): drop a print + run sheets + screenshots + Google Sheets (as .xlsx) at once → one cable list.
+   Each file is read on this device (nothing uploaded): prints by pdf.js text positions (pkPrint: schedule rows P0/P1/P2 + plan labels "(ROW-41)"),
+   sheets/CSV by pkSheet (every visible tab; a record = a row with a rack "SITE1-4-19" or 2-post "SITE1-1-269-78"; header = row above with 3+ words;
+   row from "(ROW-39)" text or a Row column below it), screenshots via rsRead/photoTable → pkSheet. pkMerge joins sheet records (rack+PP, 2-post+SPP,
+   2-post, rack tag) and matches print records by tag or by a number offset that agrees on ODF/path/priority ("BLK n = print tag n+36"). pkBuild picks a
+   value per field (per-cable pick → field rule print/sheet → first), flags rows changed from the run sheet, SPPX, missing pieces, one-file-only. */
+const PK_TAGRE=/\b[A-Z]{2,}\d*(?:-[A-Z0-9]+)*-[A-Z]*\s?\d+\b/g;
+const PK_RACK=/^[A-Z]{2,}\d+(-\d+){2}$/i,PK_LOC2=/^[A-Z]{2,}\d+(-\d+){3,}$/i;
+function pkTags(s){return (String(s).match(PK_TAGRE)||[]).map(t=>t.replace(/\s+/g," ").trim()).filter(t=>!PK_RACK.test(t)&&!PK_LOC2.test(t)&&/[A-Z]/i.test(t)&&!/^\d/.test(t)&&!/^(ROW|GRID|PATH|SHEET|PAGE|DWG)\b/i.test(t));}
+const pkNum=t=>{const m=String(t||"").match(/(\d+)\s*$/);return m?+m[1]:null;};
+function pkPrint(items){
+  const H=it=>it.h||8, recs=[], rowOf={}, pathOf={};
+  const same=(a,b)=>Math.abs(a.y-b.y)<Math.max(H(a),H(b))*0.6;
+  // A. schedule rows: a priority cell (P0/P1/P2) with a cable tag on the same line
+  const pris=items.filter(i=>/^P\d$/.test(i.s.trim()));
+  pris.forEach(p=>{const ln=items.filter(i=>i!==p&&same(i,p)&&i.x<p.x&&p.x-i.x<1200).sort((a,b)=>a.x-b.x);
+    const tags=ln.flatMap(i=>pkTags(i.s).map(t=>({t,i})));if(!tags.length)return;
+    const r={cableTag:tags[0].t,pri:p.s.trim(),y:p.y,x0:tags[0].i.x,px:p.x};
+    ln.forEach(i=>{const s=i.s.trim();let m;
+      if((m=s.match(/^PATH\s*([AB])\b/i)))r.path=m[1].toUpperCase();
+      if((m=s.match(/MDA-?([AB])\b/i))&&!r.mda)r.mda=m[1].toUpperCase();
+      if((m=s.match(/ODF\s*(\d+-\d+)/i)))r.odf=m[1];
+      if(/\d+\s*F\b.*(LC|MPO|SC)/i.test(s)){if(!r.srcType)r.srcType=s;else if(!r.dstType)r.dstType=s;}});
+    // rack tag: a tag just below this line, between the cable tag and the priority
+    const below=items.filter(i=>i.y>p.y&&i.y-p.y<H(p)*2.6&&i.x>r.x0&&i.x<p.x).sort((a,b)=>a.y-b.y);
+    for(const i of below){const t=pkTags(i.s).find(x=>x!==r.cableTag);if(t){r.rackTag=t;break;}}
+    recs.push(r);});
+  // path spans two rows in the schedule: carry it down
+  recs.sort((a,b)=>a.x0-b.x0||a.y-b.y);let last=null,lx=null;
+  recs.forEach(r=>{if(lx===null||Math.abs(r.x0-lx)>50)last=null;lx=r.x0;if(r.path)last=r.path;else r.path=last||r.mda||"";});
+  // B. plan labels: a tag with "(ROW-41)" under it (and maybe A-PATH/B-PATH)
+  items.filter(i=>/(^|\()ROW-?\s*\d+/i.test(i.s.trim())).forEach(rw=>{const n=+rw.s.match(/ROW-?\s*(\d+)/i)[1];
+    const up=items.filter(i=>i.y<rw.y&&rw.y-i.y<H(rw)*4.5&&Math.abs(i.x-rw.x)<70&&pkTags(i.s).length).sort((a,b)=>b.y-a.y);
+    if(!up.length)return;const t=pkTags(up[0].s)[0];if(!(t in rowOf))rowOf[t]=n;
+    const pt=items.find(i=>i.y<rw.y&&i.y>up[0].y&&Math.abs(i.x-rw.x)<70&&/^[AB]-PATH$/i.test(i.s.trim()));if(pt)pathOf[t]=pt.s.trim()[0].toUpperCase();});
+  // C. join: schedule rows get their row from the rack tag (or the cable tag) label
+  const out=recs.map(r=>{const row=rowOf[r.rackTag]??rowOf[r.cableTag];return {cableTag:r.cableTag,rackTag:r.rackTag||"",path:r.path||pathOf[r.rackTag]||"",odf:r.odf||"",pri:r.pri,row:row??null,srcType:r.srcType||"",dstType:r.dstType||""};});
+  // labels with no schedule row (prints without a schedule)
+  const known=new Set(out.flatMap(o=>[o.rackTag,o.cableTag]));
+  Object.keys(rowOf).forEach(t=>{if(!known.has(t))out.push({cableTag:"",rackTag:t,path:pathOf[t]||"",odf:"",pri:"",row:rowOf[t],srcType:"",dstType:""});});
+  return out;}
+const PS_RACK=/^[A-Z]{2,}\d+(-\d+){2}$/i,PS_LOC2=/^[A-Z]{2,}\d+(-\d+){3,}$/i;
+const psFirst=v=>String(v==null?"":v).split("\n")[0].trim();
+const psPP=v=>/^p\s*p\s*\d+\w*$/i.test(v),psSPP=v=>/^s\s*p\s*p\s*(\d+\w*|x)$/i.test(v);
+function pkSheet(rows,sheetName){
+  rows=(rows||[]).map(r=>(r||[]).map(v=>v==null?"":String(v)));
+  const isRec=r=>r.some(v=>PS_RACK.test(psFirst(v))||PS_LOC2.test(psFirst(v)));
+  const recIdx=rows.map((r,i)=>isRec(r)?i:-1).filter(i=>i>=0);if(!recIdx.length)return [];
+  const ctx=rows.slice(0,recIdx[0]).map(r=>r.join(" ")).join(" ")+" "+(sheetName||"");
+  let sidePath="";{let m;if((m=ctx.match(/MDA-?([AB])\b/i))||(m=ctx.match(/PATH[-_ ]?([AB])\b/i)))sidePath=m[1].toUpperCase();else if(/\(EVEN\)/i.test(ctx))sidePath="A";else if(/\(ODD\)/i.test(ctx))sidePath="B";}
+  // header = the closest row above the first record with 3+ words
+  let head=[];for(let i=recIdx[0]-1;i>=0;i--){if(rows[i].filter(v=>/[a-z]/i.test(v)).length>=3){head=rows[i].map(v=>psFirst(v).toLowerCase());break;}}
+  const hcol=(re,nth)=>{let k=0;for(let c=0;c<head.length;c++)if(re.test(head[c])){if(k===(nth||0))return c;k++;}return -1;};
+  const cTag=hcol(/tag/),cPri=hcol(/priority/),cLen=hcol(/length|^len\b/),cRu1=hcol(/^ru$/),cRu2=hcol(/^ru$/,1);
+  const lenM=cLen>=0&&/\(m\)|meter/.test(head[cLen]);
+  const out=[];
+  recIdx.forEach((ri,k)=>{const r=rows[ri],end=Math.min(k+1<recIdx.length?recIdx[k+1]:rows.length,ri+10);
+    const rec={src:"",pp:"",loc2:"",spp:"",tag:"",pri:"",len:"",row:null,path:sidePath,srcRu:"",dstRu:"",types:[],note:""};
+    r.forEach((v,c)=>{const f=psFirst(v);
+      if(PS_RACK.test(f)&&!rec.src)rec.src=f;else if(PS_LOC2.test(f)&&!rec.loc2){rec.loc2=f;const more=String(v).split("\n").slice(1).join(" ").trim();if(more)rec.note=more;}
+      else if(psPP(f)&&!rec.pp)rec.pp=f.replace(/\s+/g,"");else if(psSPP(f)&&!rec.spp)rec.spp=f.replace(/\s+/g,"");
+      else if(/\d+\s*f\b|smf|mpo|\blc\b/i.test(f)&&rec.types.length<2)rec.types.push(f);});
+    if(cTag>=0)rec.tag=psFirst(r[cTag]);
+    if(cPri>=0)rec.pri=/^x$/i.test(psFirst(r[cPri]))?"Priority":(psFirst(r[cPri])&&psFirst(r[cPri])!=="0"?psFirst(r[cPri]):"");
+    if(cLen>=0&&psFirst(r[cLen]))rec.len=psFirst(r[cLen])+(lenM?" m":"");
+    if(cRu1>=0)rec.srcRu=psFirst(r[cRu1]);if(cRu2>=0)rec.dstRu=psFirst(r[cRu2]);
+    // the row is often written under the location: "[FBR BLK 1 AB2 (ROW-39)]" or a "Row | 41" pair
+    for(let i=ri;i<end;i++){const txt=rows[i].join(" \n ");let m=txt.match(/ROW-?\s*(\d+)\b/i);
+      if(m){rec.row=+m[1];break;}
+      const ci=rows[i].findIndex(v=>/^row$/i.test(psFirst(v)));if(ci>=0){for(let j=i;j<end;j++){const n=psFirst(rows[j][ci+0]);if(/^\d+$/.test(n)){rec.row=+n;break;}}if(rec.row)break;}}
+    if(rec.tag&&/^(row|rack tag)$/i.test(rec.tag))rec.tag="";
+    out.push(rec);});
+  // label tabs (rack_a | panel_a | rack_z | panel_z): the cells right next to the rack are the panels
+  return out;}
+const pkNorm=v=>String(v==null?"":v).toUpperCase().replace(/\s+/g,"");
+const pkTagNum=t=>{const m=String(t||"").match(/^(.*?)(\d+)\s*$/);return m?{fam:pkNorm(m[1]),n:+m[2]}:null;};
+const pkPri=v=>{v=String(v||"").trim();if(!v)return "";if(/^p0$|^priority$|^x$/i.test(v))return "Priority";return "Non-priority";};
+const pkPathOfRack=src=>{const m=String(src||"").match(/-(\d+)$/);return m?(+m[1]%2?"B":"A"):"";};
+const PK_FIELDS=[["row","Row"],["path","Path"],["pri","Priority"],["odf","ODF / source"],["src","Cabinet (source rack)"],["pp","PP #"],["loc2","2-post location"],["spp","SPP #"],["len","Length"],["tag","Rack tag"]];
+function pkMerge(sources,opt){opt=opt||{};
+  // 1. run-sheet records: one group per cable (same rack+PP, same 2-post+SPP, same 2-post, or same rack tag)
+  const recs=[];sources.filter(s=>s.kind!=="print").forEach(s=>s.recs.forEach(r=>recs.push(Object.assign({},r,{_src:s.name}))));
+  const par=recs.map((_,i)=>i),find=i=>par[i]===i?i:(par[i]=find(par[i])),join=(a,b)=>{a=find(a);b=find(b);if(a!==b)par[b]=a;};
+  const seen={};const keyOf=r=>[r.src&&r.pp?"a|"+pkNorm(r.src)+"|"+pkNorm(r.pp):"",r.loc2&&r.spp&&!/x$/i.test(r.spp)?"z|"+pkNorm(r.loc2)+"|"+pkNorm(r.spp):"",r.loc2?"l|"+pkNorm(r.loc2):"",r.tag?"t|"+pkNorm(r.tag):""].filter(Boolean);
+  recs.forEach((r,i)=>keyOf(r).forEach(k=>{if(k in seen)join(seen[k],i);else seen[k]=i;}));
+  const gm={};recs.forEach((r,i)=>{(gm[find(i)]=gm[find(i)]||[]).push(r);});
+  const groups=Object.values(gm).map(rs=>{const g={sheet:rs,print:null,c:{}};
+    const add=(f,v,src,kind)=>{if(v==null||String(v).trim()==="")return;(g.c[f]=g.c[f]||[]).push({v:String(v).trim(),src,kind});};
+    rs.forEach(r=>{add("row",r.row,r._src,"sheet");add("path",r.path||"",r._src,"sheet");add("pri",r.pri?pkPri(r.pri):"",r._src,"sheet");
+      add("src",r.src,r._src,"sheet");add("odf",(String(r.src||"").match(/(\d+-\d+)$/)||[])[1],r._src,"sheet");add("pp",r.pp,r._src,"sheet");add("loc2",r.loc2,r._src,"sheet");
+      add("spp",r.spp,r._src,"sheet");add("len",r.len,r._src,"sheet");add("tag",r.tag,r._src,"sheet");
+      ["srcRu","dstRu","note"].forEach(k=>{if(r[k]&&!g[k])g[k]=r[k];});if(r.types&&r.types.length&&!g.types)g.types=r.types;});
+    if(!g.c.path&&g.c.src)g.c.path=[{v:pkPathOfRack(g.c.src[0].v),src:"guessed from the rack number",kind:"guess"}];
+    return g;});
+  // 2. print records: match by tag, else by a number offset that agrees on ODF/path/priority (BLK 1 = print 37)
+  const prints=[];sources.filter(s=>s.kind==="print").forEach(s=>s.recs.forEach(r=>prints.push(Object.assign({},r,{_src:s.name}))));
+  const used=new Set(),rules=[];
+  const gTag=g=>(g.c.tag||[])[0]&&g.c.tag[0].v;
+  groups.forEach(g=>{const t=pkNorm(gTag(g));if(!t)return;const p=prints.find(p=>!used.has(p)&&(pkNorm(p.rackTag)===t||pkNorm(p.cableTag)===t));if(p){g.print=p;used.add(p);}});
+  const fams={};groups.forEach(g=>{if(g.print)return;const tn=pkTagNum(gTag(g));if(tn)(fams[tn.fam]=fams[tn.fam]||[]).push([g,tn.n]);});
+  const pn=p=>{const t=pkTagNum(p.rackTag||p.cableTag);return t?t.n:null;};
+  Object.entries(fams).forEach(([fam,list])=>{const free=prints.filter(p=>!used.has(p)&&pn(p)!=null);if(!free.length)return;
+    const byN={};free.forEach(p=>{byN[pn(p)]=p;});
+    const agree=(g,p)=>{let s=0;const odf=g.c.odf&&g.c.odf[0].v,pa=g.c.path&&g.c.path[0].v,pr=g.c.pri&&g.c.pri[0].v;
+      if(odf&&p.odf)s+=odf===p.odf?1:-1;if(pa&&p.path)s+=pa===p.path?1:-1;if(pr&&p.pri)s+=pr===pkPri(p.pri)?1:-1;return s;};
+    let best=null;const cands=new Set();list.forEach(([g,n])=>free.forEach(p=>cands.add(pn(p)-n)));
+    cands.forEach(d=>{let sc=0,hit=0;list.forEach(([g,n])=>{const p=byN[n+d];if(p){hit++;sc+=agree(g,p);}});if(hit&&(!best||sc>best.sc))best={d,sc,hit};});
+    if(opt.offsets&&fam in opt.offsets){const d=opt.offsets[fam];if(d===null)return;best={d,sc:0,hit:0,set:true};}
+    if(!best||(!best.set&&(best.sc<Math.max(3,list.length*0.8)||best.hit<list.length*0.5)))return;
+    let n=0;list.forEach(([g,k])=>{const p=byN[k+best.d];if(p&&!used.has(p)){g.print=p;used.add(p);n++;}});
+    rules.push({fam,d:best.d,n,of:list.length,label:(list[0][0].c.tag[0].v.replace(/\d+\s*$/,"").trim()||fam)+" n = print "+((free.find(p=>pn(p)===list[0][1]+best.d)||{}).rackTag||"").replace(/\d+\s*$/,"")+"n"+(best.d>=0?"+":"")+best.d});});
+  prints.filter(p=>!used.has(p)).forEach(p=>groups.push({sheet:[],print:p,c:{}}));
+  groups.forEach(g=>{const p=g.print;if(!p)return;const add=(f,v)=>{if(v==null||String(v).trim()==="")return;(g.c[f]=g.c[f]||[]).push({v:String(v).trim(),src:p._src,kind:"print"});};
+    add("row",p.row);add("path",p.path);add("pri",pkPri(p.pri));add("odf",p.odf);if(!g.sheet.length){add("tag",p.rackTag||p.cableTag);}
+    if(g.c.path&&g.c.path.some(x=>x.kind==="guess"))g.c.path=g.c.path.filter(x=>x.kind!=="guess");
+    if(!g.types&&(p.srcType||p.dstType))g.types=[p.srcType,p.dstType].filter(Boolean);});
+  return {groups,rules,printCount:prints.length,sheetCount:recs.length};}
+/* which value wins: per-cable pick, else the field's rule (print / sheet), else the first value */
+function pkPick(g,f,win,picks){const cs=g.c[f]||[];if(!cs.length)return "";const key=(g.key||"")+"|"+f;
+  if(picks&&picks[key]!=null)return picks[key];const w=(win&&win[f])||"print";const hit=cs.find(x=>x.kind===w);return (hit||cs.find(x=>x.kind!=="guess")||cs[0]).v;}
+const pkDistinct=(g,f)=>[...new Set((g.c[f]||[]).map(x=>pkNorm(x.v)))];
+function pkBuild(m,win,picks,o){o=o||{};const sep=o.sep||", ",port=o.port||(v=>v),out=[];
+  m.groups.forEach((g,i)=>{const tag=pkPick(g,"tag",win,picks)||(g.print&&(g.print.rackTag||g.print.cableTag))||"";g.key=pkNorm(tag)||("#"+i);});
+  m.groups.forEach(g=>{const P=f=>pkPick(g,f,win,picks);
+    const row=P("row"),path=P("path"),pri=P("pri"),src=P("src"),odf=P("odf"),pp=P("pp"),loc2=P("loc2"),spp=P("spp"),len=P("len");
+    const id=P("tag")||(g.print&&(g.print.rackTag||g.print.cableTag))||"";
+    const conflicts=PK_FIELDS.map(x=>x[0]).filter(f=>pkDistinct(g,f).length>1);
+    const flags=[];const sheetRow=(g.c.row||[]).find(x=>x.kind==="sheet");
+    if(!g.sheet.length)flags.push("Only on the print");if(!g.print&&m.printCount)flags.push("Not on the print");
+    if(sheetRow&&String(row)!==String(sheetRow.v)&&loc2)flags.push("Row changed from run sheet (ROW-"+sheetRow.v+"): verify 2-post location");
+    if(g.sheet.length&&(!spp||/^s?pp\s*x$/i.test(spp)))flags.push("SPP # not assigned");
+    if(g.sheet.length&&!loc2)flags.push("No rack-end location");
+    const l1=[src||(odf?"ODF "+odf:""),port(pp,false)].filter(Boolean).join(sep),l2=[loc2,port(spp,true)].filter(Boolean).join(sep);
+    const ex={};const put=(k,v)=>{if(v!=null&&String(v).trim()!=="")ex[k]=String(v);};
+    put("Path",path?"PATH "+path:"");put("Priority Fiber",pri);put("Row",row?"ROW-"+row:"");put("PP #",pp);put("2 Post Rack Location",loc2);put("SPP#",spp);
+    put("ODF RU",g.srcRu);put("SPP RU",g.dstRu);put("Print Cable Tag",g.print&&g.print.cableTag);put("Print Rack Tag",g.print&&g.print.rackTag!==id?g.print.rackTag:"");
+    if(sheetRow&&String(row)!==String(sheetRow.v))put("Run sheet row (wrong)","ROW-"+sheetRow.v);put("Location note",g.note);
+    put("Files",[...new Set([...g.sheet.map(r=>r._src),g.print?g.print._src:""].filter(Boolean))].join(" · "));
+    out.push({g,id,name:id,rack:src||(odf?"ODF "+odf:""),pull:path||row?["Path "+(path||"?"),row?"Row "+row:""].filter(Boolean).join(" - "):"",len,
+      type:(g.types||[]).join(" to "),from:l1,to:l2,label:[l1,l2],note:flags.join("; "),extra:ex,path,pri,row:row?+row:null,conflicts,flags,ok:!flags.length});});
+  const hi=o.farHigh!==false;
+  out.sort((a,b)=>(a.path||"Z").localeCompare(b.path||"Z")||(a.pri==="Priority"?0:1)-(b.pri==="Priority"?0:1)||((hi?-1:1)*((a.row||0)-(b.row||0)))||String(a.id).localeCompare(String(b.id),undefined,{numeric:true}));
+  return out;}
+/* ---- reading one dropped file into sources {name,kind:"print"|"sheet",recs} ---- */
+const pkShort=n=>String(n||"").replace(/^copy of\s+/i,"").replace(/\.[a-z0-9]+$/i,"").replace(/\s+/g," ").trim().slice(0,48);
+async function pkReadFile(file,note){const nm=file.name||"file",low=nm.toLowerCase(),out=[];
+  if(/\.(xlsx|xlsm|xls|csv|tsv|txt)$/.test(low)){await loadXLSX();
+    const wb=/\.(csv|tsv|txt)$/.test(low)?XLSX.read(await file.text(),{type:"string"}):XLSX.read(await file.arrayBuffer(),{type:"array"});
+    wb.SheetNames.forEach((sn,i)=>{const meta=wb.Workbook&&wb.Workbook.Sheets&&wb.Workbook.Sheets[i];if(meta&&meta.Hidden)return;
+      const recs=pkSheet(XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:false,defval:""}),sn);
+      if(recs.length)out.push({name:pkShort(nm)+(wb.SheetNames.length>1?" · "+sn:""),kind:"sheet",recs});});
+    return out;}
+  if(/\.pdf$/.test(low)){await loadPdfLibs();const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+    for(let p=1;p<=pdf.numPages;p++){note("Reading "+nm+" page "+p+" of "+pdf.numPages+"…");const pg=await pdf.getPage(p),vp=pg.getViewport({scale:1}),tc=await pg.getTextContent();
+      const items=tc.items.filter(it=>String(it.str).trim()).map(it=>({s:it.str,x:it.transform[4],w:it.width,y:vp.height-it.transform[5],h:Math.abs(it.transform[3])||it.height||8}));
+      const pr=pkPrint(items),pg2=pdf.numPages>1?" · page "+p:"";
+      if(pr.length)out.push({name:pkShort(nm)+pg2,kind:"print",recs:pr});
+      else{const recs=pkSheet(ciRowsFromItems(items).map(r=>r.cells),"");if(recs.length)out.push({name:pkShort(nm)+pg2,kind:"sheet",recs});}}
+    return out;}
+  if(/^image\//.test(file.type||"")||/\.(png|jpe?g|heic|heif|webp|gif|bmp)$/.test(low)){
+    let res=null;try{res=await rsRead(file,note);}catch(e){res=null;}if(!res||!res.rows||res.rows.length<2)res=await photoTable([file],note);
+    const recs=pkSheet((res&&res.rows)||[],"");if(recs.length)out.push({name:pkShort(nm)+" (screenshot)",kind:"sheet",recs,photo:true});
+    return out;}
+  throw new Error("type");}
+/* ---- settings kept on this device ---- */
+const PK_KEY="cl_packet";
+function pkOpts(){let o={};try{o=JSON.parse(localStorage.getItem(PK_KEY)||"{}")||{};}catch(e){}return Object.assign({win:{row:"print",path:"print",pri:"print",odf:"print",src:"sheet",pp:"sheet",loc2:"sheet",spp:"sheet",len:"sheet",tag:"sheet"},farHigh:true},o);}
+function pkSaveOpts(o){try{localStorage.setItem(PK_KEY,JSON.stringify({win:o.win,farHigh:o.farHigh}));}catch(e){}}
+let pendingPacket=null;/* cables handed from the standalone Job packet to the new-job walkthrough or a job's Cables & steps */
+const pkCableOut=c=>{const o={name:c.name};["rack","pull","len","type","from","to","note"].forEach(k=>{if(c[k]!=null&&String(c[k]).trim()!=="")o[k]=String(c[k]).trim();});
+  if(c.label&&c.label.some(Boolean))o.label=c.label.slice();if(c.extra&&Object.keys(c.extra).length)o.extra=Object.assign({},c.extra);return o;};
+/* ---- the screen ---- */
+function jobPacketBox(opt){opt=opt||{};const o=pkOpts();
+  let files=[],fixes=[],picks={},skip=new Set(),offsets={},busy=false,filter="all";
+  const box=h("div",{class:"full stack",style:"gap:12px"}),note=h("span",{class:"status"});
+  const inp=h("input",{type:"file",multiple:true,hidden:true,accept:".pdf,.xlsx,.xlsm,.xls,.csv,.tsv,image/*"});
+  inp.addEventListener("change",async()=>{const fs=[...inp.files];inp.value="";if(!fs.length)return;busy=true;draw();
+    for(const f of fs){note.textContent="Reading "+f.name+"…";const rec={name:f.name,sources:[],err:""};
+      try{rec.sources=await pkReadFile(f,t=>{note.textContent=t;});if(!rec.sources.length)rec.err="No cables found in this file";}
+      catch(e){console.error(e);rec.err=e&&e.message==="type"?"Can't read this kind of file (use PDF, Excel, CSV or a picture)":"Couldn't read it. Check your signal (the readers load the first time) and try again.";}
+      files=files.filter(x=>x.name!==f.name);files.push(rec);}
+    note.textContent="";busy=false;draw();});
+  const sources=()=>{const all=files.flatMap(f=>f.sources);if(!fixes.length)return all;
+    return all.map(s=>({name:s.name,kind:s.kind,recs:s.recs.map(r=>{const c={};Object.entries(r).forEach(([k,v])=>{if(typeof v!=="string"){c[k]=v;return;}
+      fixes.forEach(fx=>{if(fx.find&&(fx.where==="*"||fx.where===s.name))v=v.split(fx.find).join(fx.repl);});c[k]=v;});return c;})}));};
+  const port=(v,z)=>{const so=slOpts();return slPort(v,z?true:so.pp2spp);};
+  const result=()=>{const m=pkMerge(sources(),{offsets});const cs=pkBuild(m,o.win,picks,{sep:slOpts().sep,port,farHigh:o.farHigh});return {m,cs};};
+  const sel=(opts,val,onch,label)=>{const s=h("select",{"aria-label":label||"",style:"font:inherit;font-size:.85rem;padding:3px 4px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);max-width:220px"},opts.map(([v,l])=>h("option",{value:v,selected:String(v)===String(val)},l)));s.addEventListener("change",()=>onch(s.value));return s;};
+  const WARNBG="background:rgba(237,137,54,.20)";
+  function cell(c,f,show){const g=c.g,cs=g.c[f]||[],vals=[...new Set(cs.map(x=>x.v))];
+    if(pkDistinct(g,f).length<2)return h("td",{},show);
+    const cur=pkPick(g,f,o.win,picks);
+    return h("td",{style:WARNBG},sel(vals.map(v=>[v,(f==="row"?"ROW-":"")+v+" · "+cs.filter(x=>x.v===v).map(x=>x.kind==="print"?"print":x.src).join(", ")]),cur,v=>{picks[g.key+"|"+f]=v;draw();},"Pick "+f));}
+  async function download(cs){const X=await loadXlsx(),wb=X.utils.book_new(),sides=[...new Set(cs.map(c=>c.path||"?"))].sort();
+    const head=["Cable ID","Cabinet","Pull","Length","Cable Type","From","To","Notes"],exK=[...new Set(cs.flatMap(c=>Object.keys(c.extra||{})))];
+    sides.forEach(p=>{const rows=cs.filter(c=>(c.path||"?")===p);
+      const ws=X.utils.aoa_to_sheet([head.concat(exK),...rows.map(c=>[c.name,c.rack,c.pull,c.len,c.type,c.from,c.to,c.note].concat(exK.map(k=>(c.extra||{})[k]||"")))]);
+      ws["!cols"]=head.concat(exK).map((k,i)=>({wch:Math.min(40,Math.max(8,...[k].concat(rows.map(c=>String([c.name,c.rack,c.pull,c.len,c.type,c.from,c.to,c.note][i]??(c.extra||{})[exK[i-8]]??""))).map(s=>String(s).length+2)))}));
+      X.utils.book_append_sheet(wb,ws,(p==="?"?"No path":p+" Pulls").slice(0,31));
+      const ready=rows.filter(c=>c.ok&&c.from&&c.to);if(ready.length){const ls=X.utils.aoa_to_sheet(ready.map(c=>[c.from,c.to]));ls["!cols"]=[{wch:32},{wch:32}];X.utils.book_append_sheet(wb,ls,(p==="?"?"Labels":p+" Labels").slice(0,31));}});
+    const chk=cs.filter(c=>!c.ok||c.conflicts.length);if(chk.length){const F=PK_FIELDS.filter(([f])=>chk.some(c=>c.conflicts.includes(f)));
+      const ws=X.utils.aoa_to_sheet([["Cable ID","Path","Needs","Used"].concat(F.map(([,l])=>l+" (each file)")),...chk.map(c=>[c.name,c.path,c.note,F.filter(([f])=>c.conflicts.includes(f)).map(([f,l])=>l+": "+pkPick(c.g,f,o.win,picks)).join("; ")].concat(F.map(([f])=>(c.g.c[f]||[]).map(x=>x.v+" ("+(x.kind==="print"?"print":x.src)+")").join(" | "))))]);
+      ws["!cols"]=[{wch:18},{wch:6},{wch:60},{wch:30}].concat(F.map(()=>({wch:50})));X.utils.book_append_sheet(wb,ws,"Check these");}
+    X.writeFile(wb,"Job packet "+new Date().toISOString().slice(0,10)+".xlsx");toast("Downloaded");}
+  function draw(){box.textContent="";
+    box.append(h("p",{style:"margin:0"},"Drop in everything you have for the job: the print (PDF from Bluebeam), run sheets (Excel, every tab is read), screenshots, and Google Sheets (File → Download → Microsoft Excel). The app lines up every cable across the files and shows where they don't agree."),
+      h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("button",{type:"button",class:"btn",disabled:busy,onclick:()=>inp.click()},files.length?"＋ Add more files":"📂 Pick files"),inp,note,
+        files.length?h("button",{type:"button",class:"btn ghost small",disabled:busy,onclick:()=>confirmBox("Start over?","This clears the "+files.length+" files and your picks.","Clear",()=>{files=[];fixes=[];picks={};skip=new Set();offsets={};draw();})},"Start over"):null),
+      h("span",{class:"status"},"Files are read on this device, not uploaded."));
+    if(!files.length)return;
+    // files read
+    {const nRec=files.reduce((a,f)=>a+f.sources.reduce((b,s)=>b+s.recs.length,0),0),bad=files.filter(f=>f.err).length;
+      const det=h("details",{class:"panel",style:"padding:10px"},h("summary",{style:"cursor:pointer;font-weight:600"},files.length+" file"+(files.length>1?"s":"")+" read · "+nRec+" cable rows found"+(bad?" · ⚠ "+bad+" couldn't be read":"")),
+        h("div",{style:"display:grid;gap:2px;margin-top:6px"},files.map(f=>{const n=f.sources.reduce((b,s)=>b+s.recs.length,0),pr=f.sources.some(s=>s.kind==="print");
+          return h("div",{style:"display:flex;gap:8px;align-items:center;min-width:0"},h("span",{style:"flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap",title:f.name},(f.err?"⚠ ":"✓ ")+f.name),
+            h("span",{class:"status",style:"white-space:nowrap;"+(f.err?"color:var(--over)":"")},f.err||((pr?"print · ":"")+n+" cable row"+(n>1?"s":"")+(f.sources.length>1?" in "+f.sources.length+" tabs":""))),
+            h("button",{type:"button",class:"iconbtn","aria-label":"Remove "+f.name,onclick:()=>{files=files.filter(x=>x!==f);draw();}},"✕"));})));
+      if(bad||files.length<=3)det.open=true;box.append(det);}
+    const {m,cs}=result();if(!cs.length)return;
+    // find / replace fixes (e.g. the print has an old prefix in its tags)
+    const fIn=h("input",{type:"text",placeholder:"Find, e.g. AB1","aria-label":"Find",style:"width:110px"}),rIn=h("input",{type:"text",placeholder:"Replace with, e.g. AB2","aria-label":"Replace with",style:"width:130px"});
+    const allSrc=[...new Set(files.flatMap(f=>f.sources.map(s=>s.name)))];let where="*";
+    const wSel=sel([["*","in every file"]].concat(allSrc.map(n=>[n,"in "+n])),"*",v=>{where=v;},"In which file");
+    box.append(h("div",{class:"panel",style:"padding:10px;display:grid;gap:6px"},h("strong",{},"Fix a mistake in a file"),
+      h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;align-items:center"},fIn,h("span",{},"→"),rIn,wSel,h("button",{type:"button",class:"btn ghost small",onclick:()=>{if(!fIn.value){toast("Type what to find");return;}fixes.push({find:fIn.value,repl:rIn.value,where});draw();}},"Apply")),
+      fixes.length?h("div",{class:"chips",style:"gap:6px"},fixes.map((fx,i)=>h("span",{class:"chip"},"“"+fx.find+"” → “"+fx.repl+"”"+(fx.where==="*"?"":" in "+fx.where)+" ",h("button",{type:"button",class:"iconbtn","aria-label":"Undo this fix",onclick:()=>{fixes.splice(i,1);draw();}},"✕")))):null));
+    // how files were matched
+    if(m.rules.length||Object.keys(offsets).length)box.append(h("div",{class:"panel",style:"padding:10px;display:grid;gap:6px"},h("strong",{},"Matched by number"),
+      m.rules.map(r=>h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("span",{},r.label+" ("+r.n+" of "+r.of+" cables)"),h("button",{type:"button",class:"btn ghost small",onclick:()=>{offsets[r.fam]=null;draw();}},"Don't match these"))),
+      Object.entries(offsets).filter(([,d])=>d===null).map(([fam])=>h("div",{style:"display:flex;gap:8px;align-items:center"},h("span",{class:"status"},fam+": not matched to the print"),h("button",{type:"button",class:"btn ghost small",onclick:()=>{delete offsets[fam];draw();}},"Match again"))),
+      h("p",{class:"status",style:"margin:0"},"The tags on the print and the run sheets don't share names, so the app lined them up by number where the ODF, path and priority agree. Check the first few rows below.")));
+    // which file wins
+    const confF=PK_FIELDS.filter(([f])=>cs.some(c=>c.conflicts.includes(f)));
+    if(confF.length)box.append(h("div",{class:"panel",style:"padding:10px;display:grid;gap:6px"},h("strong",{},"When the files don't agree, use…"),
+      h("div",{style:"display:flex;gap:14px;flex-wrap:wrap"},confF.map(([f,l])=>h("span",{style:"display:flex;gap:6px;align-items:center"},h("span",{},l+":"),
+        sel([["print","the print"],["sheet","the run sheets"]],o.win[f]||"print",v=>{o.win[f]=v;pkSaveOpts(o);Object.keys(picks).forEach(k=>{if(k.endsWith("|"+f))delete picks[k];});draw();},l)))),
+      h("p",{class:"status",style:"margin:0"},"Orange cells don't match between files. Change one cable by picking in its cell.")));
+    // the list
+    const inc=cs.filter(c=>!skip.has(c.g.key)),nConf=cs.filter(c=>c.conflicts.length).length,nAtt=cs.filter(c=>!c.ok).length;
+    const shown=cs.filter(c=>filter==="all"||(filter==="conf"&&c.conflicts.length)||(filter==="att"&&!c.ok)||(filter==="ok"&&c.ok&&!c.conflicts.length));
+    const far=h("input",{type:"checkbox",id:"pkFar",checked:o.farHigh!==false});far.addEventListener("change",()=>{o.farHigh=far.checked;pkSaveOpts(o);draw();});
+    box.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center"},
+        [["all","All "+cs.length],["conf","Don't match "+nConf],["att","Need attention "+nAtt],["ok","Ready "+cs.filter(c=>c.ok&&!c.conflicts.length).length]].map(([k,l])=>h("button",{type:"button",class:"btn small"+(filter===k?"":" ghost"),"aria-pressed":String(filter===k),onclick:()=>{filter=k;draw();}},l)),
+        h("label",{class:"check",for:"pkFar",style:"text-transform:none;letter-spacing:0;margin-left:auto"},far,"Farthest = highest row number")),
+      h("p",{class:"status",style:"margin:0"},"Pull order: A path, then B; priority first, then farthest row first. Untick a cable to leave it out (other jobs, growth panels)."),
+      h("div",{class:"preview",style:"max-height:460px"},h("table",{},
+        h("tr",{style:"font-weight:600"},h("td",{},""),h("td",{},"Cable ID"),h("td",{},"Path"),h("td",{},"Row"),h("td",{},"Priority"),h("td",{},"Cabinet"),h("td",{},"Labels (line 1 / line 2)"),h("td",{},"Needs")),
+        shown.map(c=>{const cb=h("input",{type:"checkbox",checked:!skip.has(c.g.key),"aria-label":"Use "+c.name});cb.addEventListener("change",()=>{cb.checked?skip.delete(c.g.key):skip.add(c.g.key);draw();});
+          return h("tr",{style:skip.has(c.g.key)?"opacity:.45":""},h("td",{},cb),h("td",{style:"white-space:nowrap;font-weight:600"},c.name||"(no ID)"),
+            cell(c,"path",c.path),cell(c,"row",c.row?"ROW-"+c.row:""),cell(c,"pri",c.pri),cell(c,"src",c.rack),
+            h("td",{style:"white-space:nowrap"+(c.flags.some(x=>/SPP|location/.test(x))?";"+WARNBG:"")},c.from,h("br"),c.to),
+            h("td",{style:"font-size:.8rem;min-width:180px;"+(c.ok?"":"color:var(--over)")},c.note||"✓"));}))));
+    // what to do with it
+    const ex=typeof opt.existing==="function"?opt.existing():0,rp=h("input",{type:"checkbox",id:"pkRep"});
+    const noId=inc.filter(c=>!c.name).length,cnt={};inc.forEach(c=>{if(c.name)cnt[c.name]=(cnt[c.name]||0)+1;});const dup=Object.keys(cnt).filter(k=>cnt[k]>1);
+    const out=()=>inc.map(pkCableOut);
+    box.append(h("div",{class:"panel",style:"padding:10px;display:grid;gap:8px;border:2px solid var(--accent,#2b6cb0)"},
+      h("strong",{},inc.length+" cables"+(nAtt?" · "+inc.filter(c=>!c.ok).length+" still need something (shown in Notes)":"")),
+      noId||dup.length?h("p",{class:"status",style:"margin:0;color:var(--over)"},(noId?noId+" cable"+(noId>1?"s have":" has")+" no ID. ":"")+(dup.length?"Same ID twice: "+dup.slice(0,4).join(", ")+". Untick one.":"")):null,
+      opt.canReplace&&ex?h("label",{class:"check",for:"pkRep",style:"text-transform:none;letter-spacing:0"},rp,"Replace the "+ex+" cables on this job (same ID keeps its check-offs)"):null,
+      h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},
+        opt.onCables?h("button",{type:"button",class:"btn",disabled:!!(noId||dup.length||!inc.length),onclick:()=>{const go=()=>opt.onCables(out(),{replace:rp.checked});
+          if(rp.checked)confirmBox("Replace the cables?","The "+ex+" cables on this job get swapped for these "+inc.length+". Same ID keeps its check-offs; the rest are removed when you save.","Replace",go);else go();}},"✓ Use these "+inc.length+" cables"):null,
+        !opt.onCables?h("button",{type:"button",class:"btn",disabled:!!(noId||dup.length||!inc.length),onclick:()=>{pendingPacket={cables:out()};closeGuard=null;closeSheet();setTimeout(()=>jobWizard(),60);}},"＋ Start a new job with these"):null,
+        !opt.onCables?h("button",{type:"button",class:"btn ghost",disabled:!!(noId||dup.length||!inc.length),onclick:()=>pkPickJob(out())},"Add to a job…"):null,
+        h("button",{type:"button",class:"btn ghost",onclick:()=>download(inc).catch(()=>toast("Couldn't make the Excel file. Check your signal and try again."))},"⬇ Excel (pulls, labels, mismatches)"))));}
+  const guard=()=>box.isConnected&&files.length>0&&!box.closest("[hidden]");closeGuard=guard;
+  draw();return box;}
+function pkPickJob(cables){const js=[...S.jobs].filter(j=>!isQuick(j)&&!(j.marks&&j.marks._job)).sort((a,b)=>(b.start||"")<(a.start||"")?-1:1);
+  if(!js.length){toast("No open jobs yet. Start a new job instead.");return;}
+  closeGuard=null;openView("Add the cables to which job?",[h("div",{class:"full moregrid"},js.map(j=>h("button",{type:"button",class:"moreitem",onclick:()=>{pendingPacket={cables};closeSheet();setTimeout(()=>cableEditor(j,"packet"),60);}},
+    h("span",{},h("strong",{},j.name),h("small",{},cablesOf(j).length+" cables now")))))]);}
+function jobPacket(){openView("📦 Job packet",[jobPacketBox()]);$(".sheet").classList.add("wide");}
 function cableLabels(jid){const m=MGR();let q="",edits={},fmt=null,fCab="",fSys="";
   try{fCab=localStorage.getItem("ctCab:"+jid)||"";fSys=localStorage.getItem("ctSys:"+jid)||"";}catch(e){}
   const box=h("div",{class:"full stack"});
@@ -6844,6 +7120,8 @@ function cableEditor(j,pre){
       logEvent("Cables updated: "+j.name+" ("+cc.length+" cables, "+ss.map(x=>x.name).join(" → ")+")",{ev:"cables",jobId:j.id});});
   $(".sheet").classList.add("wide");
   /* opened from "Cables from run-sheet screenshots": go straight to the screenshot box */
+  /* opened from the Job packet ("Add to a job…"): bring its cables in, then Tim checks and saves */
+  if(pre==="packet"&&pendingPacket){const pk=pendingPacket;pendingPacket=null;setTimeout(()=>{addRecs(pk.cables,false);toast("Cables from the job packet are in. Check them, then Save.");},80);}
   if(pre==="shots")setTimeout(()=>{impWrap.hidden=false;const b=[...impWrap.querySelectorAll("button")].find(x=>/run-sheet/.test(x.textContent));if(b){b.click();b.scrollIntoView({block:"start"});}},60);
 }
 /* ===== LABEL WORKBOOK + PULLS =====
@@ -7289,6 +7567,8 @@ function manageProfiles(back){const box=h("div",{class:"stack",style:"gap:8px"})
 function jobWizard(){
   const W={steps:CAB_STEPS_DEFAULT.map(n=>({name:n})),rk:rackInit(),cabs:[],kind:"",name:"",start:TODAY(),weeks:2,recs:null,syss:[],sum:null,warn:[],fiber:null,phases:[],crew:new Set(),
     prof:null,newProf:false,scan:{},scanOn:false,saveProf:false,saveNew:true,otherSave:false,otherName:"",profSave:"job",newName:""};
+  /* started from the Job packet: its cables are the fiber cable list (pick a fiber profile) */
+  if(pendingPacket){W.fiber=pendingPacket.cables;pendingPacket=null;setTimeout(()=>toast("Job packet cables loaded. Pick a fiber job type."),300);}
   let scr="kind",pi=0;
   const body=h("div",{class:"full stack",style:"gap:12px"});
   const nid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
