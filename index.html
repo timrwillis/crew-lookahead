@@ -4151,7 +4151,7 @@ function field(spec){const {id,label,type="text",value="",full,options,placehold
   else if(type==="checkbox"){inp=h("input",{type:"checkbox",id,checked:!!value});return h("label",{class:"check "+(full?"full":""),for:id},inp,label);}
   else inp=h("input",{id,type,value:value??"",placeholder,min,max,inputmode:type==="number"?"numeric":null});
   return h("div",{class:"field"+(full?" full":"")},h("label",{for:id},label),inp);}
-function openSheet(title,nodes,onSave,onDelete,readOnly){nextAfterSave=null;sheetBack=null;
+function openSheet(title,nodes,onSave,onDelete,readOnly){nextAfterSave=null;sheetBack=null;liveSheet=null;
   const rw=canWrite&&!readOnly;
   $("#sheetTitle").textContent=title;const f=$("#form");f.textContent="";nodes.forEach(n=>f.append(n));
   if(!rw)f.querySelectorAll("input,select,textarea,button").forEach(e=>e.disabled=true);
@@ -4161,14 +4161,15 @@ function openSheet(title,nodes,onSave,onDelete,readOnly){nextAfterSave=null;shee
   sheetSave=rw?onSave:null;$("#scrim").hidden=false;setTimeout(()=>{const first=f.querySelector("input,textarea,select");if(first)first.focus();},30);}
 let liveSheet=null,nextAfterSave=null,lastNewJob=null;
 function closeSheet(){if(typeof ckOpen!=="undefined")ckOpen=null;if(typeof markQ!=="undefined"&&markQ)flushMarks();$("#scrim").hidden=true;sheetSave=null;liveSheet=null;$(".sheet").classList.remove("wide");}
-function openView(title,nodes){sheetBack=null;$("#sheetTitle").textContent=title;const f=$("#form");f.textContent="";nodes.forEach(n=>f.append(n));
+function openView(title,nodes){sheetBack=null;liveSheet=null;$("#sheetTitle").textContent=title;const f=$("#form");f.textContent="";nodes.forEach(n=>f.append(n));
   f.append(h("div",{class:"actions"},h("span"),h("div",{class:"right"},h("button",{type:"button",class:"btn",onclick:userClose},"Close"))));sheetSave=null;$("#scrim").hidden=false;}
 function formErr(t){const e=$("#formErr");e.textContent=t;e.hidden=false;}
 $("#form").addEventListener("submit",async e=>{e.preventDefault();if(!sheetSave||!db){if(!db&&sheetSave)formErr("Can't reach the shared board right now.");return;}const b=$("#saveBtn");b.disabled=true;try{const r=await sheetSave();if(r!==false){const nx=nextAfterSave;nextAfterSave=null;closeSheet();toast("Saved");if(nx)nx();}}catch(err){formErr(err&&err.code==="permission-denied"?"You don't have permission to change that.":"Couldn't save. Check your connection and try again.");}finally{b.disabled=false;}});
 /* closing a sheet by hand (✕, Close, tap outside, Esc, phone back) returns to the sheet it was opened from, if any */
 let sheetBack=null;
 function userClose(){const b=sheetBack;sheetBack=null;closeSheet();if(b)setTimeout(b,60);}
-$("#scrim").addEventListener("click",e=>{if(e.target.id==="scrim")userClose();});
+$("#scrim").addEventListener("click",e=>{if(e.target.id==="scrim"){if(typeof closeGuard==="function"&&closeGuard()){toast("Use Close (or ✕) to close this screen");return;}userClose();}});
+let closeGuard=null;
 $("#sheetX").addEventListener("click",userClose);
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#scrim").hidden)userClose();});
 /* phone back button closes the open sheet instead of leaving the screen */
@@ -6416,7 +6417,18 @@ function slColName(nm,vals){const xs=vals.length&&vals.every(v=>/^x$/i.test(v)),
   if(/^(fiber|priority fiber)$/i.test(base)||(xs&&/^priority$/i.test(base)))return "Priority Fiber"+tail;
   if(/^(count|fiber count|ftb)$/i.test(base))return "FTB Fiber Count"+tail;
   if(/^structured$/i.test(base))return "SPP Structured"+tail;if(/^rack\s*ta\w?$/i.test(base))return "Rack Tag"+tail;return nm;}
-function shotLabelsBox(opt){opt=opt||{};const o=slOpts();let recs=[],shots=[],busy=false;
+const DIAG_KEY="cl_diag";
+function diagAdd(msg){try{const a=JSON.parse(localStorage.getItem(DIAG_KEY)||"[]");a.push({t:Date.now(),msg:String(msg).slice(0,300),where:($("#sheetTitle")&&!$("#scrim").hidden?$("#sheetTitle").textContent:tab)||""});localStorage.setItem(DIAG_KEY,JSON.stringify(a.slice(-30)));}catch(e){}}
+function diagList(){try{return JSON.parse(localStorage.getItem(DIAG_KEY)||"[]");}catch(e){return [];}}
+window.addEventListener("error",e=>diagAdd("Error: "+(e.message||e)+(e.lineno?" @"+e.lineno:"")));
+window.addEventListener("unhandledrejection",e=>diagAdd("Unhandled: "+((e.reason&&(e.reason.message||e.reason))||"?")));
+{try{const t=+localStorage.getItem("cl_sl_open")||0;if(t&&Date.now()-t<60e3)diagAdd("App reloaded while the label tool was open (the browser restarted the page)");localStorage.removeItem("cl_sl_open");}catch(e){}}
+/* label-tool progress is kept on this device, so a reload or an accidental close picks up where it left off */
+const SL_SAVE="cl_shotlbl_rows";
+function slLoadRows(){try{const v=JSON.parse(localStorage.getItem(SL_SAVE)||"null");return v&&Array.isArray(v.recs)?v:null;}catch(e){return null;}}
+function slSaveRows(recs){try{if(recs.length)localStorage.setItem(SL_SAVE,JSON.stringify({at:Date.now(),recs:recs.map(r=>Object.assign({},r,{shot:-1}))}));else localStorage.removeItem(SL_SAVE);}catch(e){}}
+function shotLabelsBox(opt){opt=opt||{};const o=slOpts();let recs=[],shots=[],busy=false,restored=0;
+  {const sv=slLoadRows();if(sv&&sv.recs.length){recs=sv.recs;restored=sv.at;}}
   const box=h("div",{class:"full stack",style:"gap:10px"}),put=(...k)=>box.append(...k.flat().filter(x=>x!=null&&x!==false)),note=h("span",{class:"status"});
   const phIn=h("input",{type:"file",accept:"image/*",multiple:true,style:"display:none"});
   phIn.addEventListener("change",async()=>{const fs=[...phIn.files];phIn.value="";if(!fs.length||busy)return;busy=true;draw();
@@ -6442,7 +6454,7 @@ function shotLabelsBox(opt){opt=opt||{};const o=slOpts();let recs=[],shots=[],bu
       if(!added)toast("Couldn't find Rack / 2-post rows in "+(fs.length>1?"those screenshots":"that screenshot")+". Try a straight screenshot of the sheet with the header row.");
       else toast("Read "+added+" row"+(added>1?"s":"")+(nFix?" · fixed "+nFix+" misread location"+(nFix>1?"s":""):"")+(bad?" · "+bad+" screenshot"+(bad>1?"s":"")+" had no rows I could use":""));}
     catch(e){console.error(e);note.textContent="";toast("Couldn't read the screenshot"+(fs.length>1?"s":"")+". Check your connection (the reader loads the first time) and try again.");}
-    finally{busy=false;draw();}});
+    finally{busy=false;if(rsWorker){const wp=rsWorker;rsWorker=null;wp.then(w=>w.terminate()).catch(()=>{});}draw();}});
   const lines=r=>{const sep=o.sep;return [[r.rack,slPort(r.pp,o.pp2spp)].filter(Boolean).join(sep),[r.loc2,slPort(r.spp,true)].filter(Boolean).join(sep)];};
   const sortCols=()=>{const s=new Set();recs.forEach(r=>Object.keys(r.row).forEach(k=>s.add(k)));return [...s];};
   const ordered=()=>{const k=o.sort;if(!k||!sortCols().includes(k))return recs.slice();
@@ -6479,13 +6491,19 @@ function shotLabelsBox(opt){opt=opt||{};const o=slOpts();let recs=[],shots=[],bu
       noId||dupId.length?h("p",{class:"status",style:"margin:0;color:var(--over)"},(noId?noId+" row"+(noId>1?"s have":" has")+" no ID. ":"")+(dupId.length?"Same ID on more than one row: "+dupId.slice(0,4).join(", ")+(dupId.length>4?"…":"")+". Pick a different Cable ID or fix the rows.":"")):null,
       opt.canReplace&&ex?h("label",{class:"check",for:"slRep",style:"text-transform:none;letter-spacing:0"},rp,"Replace the "+ex+" cables on this job (same ID = keeps its check-offs)"):null,
       opt.canReplace&&ex?h("p",{class:"status",style:"margin:0"},"Not checked: cables with the same ID get updated, new ones get added."):null,
-      h("div",{},h("button",{type:"button",class:"btn",disabled:!!(noId||dupId.length),onclick:()=>{const go=()=>opt.onCables(asCables(o.idFrom),{replace:rp.checked});
+      h("div",{},h("button",{type:"button",class:"btn",disabled:!!(noId||dupId.length),onclick:()=>{const go=()=>{opt.onCables(asCables(o.idFrom),{replace:rp.checked});slSaveRows([]);};
         if(rp.checked)confirmBox("Replace the cables?","The "+ex+" cables on this job get swapped for these "+cs.length+". Cables with the same ID keep their check-offs; the rest are removed when you save the job.","Replace",go);else go();}},"✓ Use these "+cs.length+" as cables")));}
-  function draw(){box.textContent="";
+  /* while open: heartbeat (to spot reloads), no closing by a stray tap outside */
+  const guard=()=>box.isConnected&&recs.length>0&&!box.closest("[hidden]");closeGuard=guard;
+  const beat=setInterval(()=>{if(!box.isConnected){clearInterval(beat);try{localStorage.removeItem("cl_sl_open");}catch(e){}if(closeGuard===guard)closeGuard=null;return;}try{localStorage.setItem("cl_sl_open",String(Date.now()));}catch(e){}},5000);
+  function draw(){box.textContent="";slSaveRows(recs);
     put(h("p",{style:"margin:0"},"Pick screenshots of the run sheet (as many as you want). Line 1 = Rack + PP #, line 2 = 2 Post Rack Location + SPP#. You get one EZ-Mark Excel file with a tab for the rack end and a tab for the 2-post end (flipped). Use the same files for the cable wraps and the panel labels."),
       h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("button",{type:"button",class:"btn",disabled:busy,onclick:()=>phIn.click()},recs.length?"📷 Add more screenshots":"📷 Pick screenshots"),phIn,note,
-        recs.length?h("button",{type:"button",class:"btn ghost small",disabled:busy,onclick:()=>confirmBox("Start over?","This clears the "+recs.length+" rows read so far.","Clear",()=>{recs=[];shots.forEach(u=>URL.revokeObjectURL(u));shots=[];draw();})},"Start over"):null),
-      h("span",{class:"status"},"Screenshots are read on this device, not uploaded."));
+        recs.length?h("button",{type:"button",class:"btn ghost small",disabled:busy,onclick:()=>confirmBox("Start over?","This clears the "+recs.length+" rows read so far.","Clear",()=>{recs=[];restored=0;shots.forEach(u=>URL.revokeObjectURL(u));shots=[];draw();})},"Start over"):null),
+      h("span",{class:"status"},"Screenshots are read on this device, not uploaded."),
+      restored&&recs.length?h("p",{class:"status",style:"margin:0;color:var(--accent,#2b6cb0)"},"Picked up where you left off: "+recs.length+" row"+(recs.length>1?"s":"")+" from "+new Date(restored).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+". Tap Start over for a new batch."):null,
+      diagList().length?h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:async()=>{const t=diagList().map(d=>new Date(d.t).toLocaleString()+" · "+d.where+" · "+d.msg).join("\n")+"\n"+navigator.userAgent;
+        try{await navigator.clipboard.writeText(t);toast("Copied. Paste it to Claude.");}catch(e){toast("Couldn't copy on this device");}}},"🩺 Copy the app's problem log ("+diagList().length+")"):null);
     if(!recs.length)return;
     const sepIn=h("input",{type:"text",value:o.sep,"aria-label":"Between the location and the port",style:"width:60px;font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)"});
     sepIn.addEventListener("change",()=>{o.sep=sepIn.value;slSave(o);draw();});
