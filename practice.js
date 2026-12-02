@@ -2,7 +2,7 @@
    saved in this device's storage only. Made-up crew and jobs; nothing reaches the real board.
    ?practice=1&as=crew shows the app the way a tech sees it. */
 (function(){
-const KEY="cl_practice_db_v3",AS=(location.search.match(/[?&]as=(crew|new)/)||[])[1]||"lead";
+const KEY="cl_practice_db_v4",AS=(location.search.match(/[?&]as=(crew|new)/)||[])[1]||"lead";
 const clone=o=>o==null?o:JSON.parse(JSON.stringify(o));
 let DB={};try{DB=JSON.parse(localStorage.getItem(KEY)||"null")||null;}catch(e){DB=null;}
 const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
@@ -23,6 +23,13 @@ function seed(){const T=new Date(),add=n=>{const d=new Date(T);d.setDate(d.getDa
   D["jobs/j1"]={name:"Practice · Cat6 IDF pulls",kind:"cat6",start:st0,weeks:4,pri:1,conf:"locked",techs:6,site:"Practice site",tools:"Hard hat, Gloves",steps,cables,marks,phases:ph,
     tasks:[tk("k1","2.01 BMS","p1","2.01","BMS",["t2","t3"]),tk("k2","2.01 Cameras","p1","2.01","Cameras",["t4"]),tk("k3","2.01 WAPs","p1","2.01","WAPs",[],{need:{lift:2,spotter:1,stager:1},due:add(3)}),
       tk("k4","2.02 BMS","p2","2.02","BMS",[]),tk("k5","2.02 Cameras","p2","2.02","Cameras",[]),tk("k6","2.02 WAPs","p2","2.02","WAPs",[])],crew:[],crewLog:{}};
+  {const st=[{id:"scan_cable",name:"Cable scanned"},{id:"p1",name:"Pull"},{id:"scan_src",name:"Source enclosure scanned"},{id:"p2",name:"Dress"},{id:"p3",name:"Label"},{id:"p4",name:"VFL"},{id:"scan_dst",name:"Dest enclosure scanned"}];
+    const cab=[["TRK-1","R-A1"],["TRK-2","R-A1"],["TRK-3","R-A1"],["TRK-4","R-A2"],["TRK-5","R-A2"]].map(([n,r],i)=>({id:"f"+(i+1),name:n,rack:r,to:"MDF-"+(i+1)}));
+    const ph=cab.map((c,i)=>({id:"fp"+(i+1),name:c.name,afterPrev:false}));
+    D["jobs/j3"]={name:"Practice · Torpedo trunks",kind:"fiber",start:add(-3),weeks:2,pri:2,conf:"locked",techs:4,site:"Practice site",steps:st,cables:cab,phases:ph,scanCk:true,
+      tasks:ph.map((p,i)=>({id:"ft"+(i+1),name:"Fiber pull",phase:p.id,after:[],crew:i===0?["t4","t5"]:[],crewLog:{}})),crew:[],crewLog:{},
+      marks:{f1:{scan_cable:{at:now-day,by:"p-crew"},p1:{at:now-day,by:"p-crew"},_ck:{serial:"1000001",serialBy:"p-crew",serialAt:now-day,src:"S/N PPA1-LC-01 P/N 77",srcBy:"p-crew",srcAt:now-day}},f2:{scan_cable:{at:now-day,by:"p-crew"}},_task_ft2:{state:"done",on:add(-1),at:now-day,by:"p-lead"}},
+      cks:{}};}
   D["jobs/j2"]={name:"Practice · Rack install",kind:"racks",start:add(4),weeks:1,pri:2,conf:"likely",techs:3,site:"Practice site"};
   D["messages/m1"]={text:"📅 GC coordination · Trailer",kind:"meeting",to:[],by:"p-lead",at:now,remindOn:iso(T),remindAt:"09:30",dur:60,done:false};
   D["timeoff/o1"]={techId:"t6",uid:"",type:"PTO",start:add(1),end:add(1),by:"p-lead",at:now};
