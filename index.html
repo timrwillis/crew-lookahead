@@ -6411,6 +6411,10 @@ function cableInfoImport(jid){
       const sample=c=>{const v=g0.slice(g0.indexOf(hr)+1).map(r=>String(r.cells[c]||"").trim()).find(Boolean);return v||"";};
       const docCols=Array.from({length:nc},(_,c)=>({n:String(hr.cells[c]||"Column "+(c+1)).trim(),v:sample(c)})).filter(x=>x.v&&/[A-Za-z]/.test(x.v)&&/\d/.test(x.v)).slice(0,8);
       const names=cablesOf(j).slice(0,4).map(c=>c.name);
+      /* does it fit another job better? */
+      let other=null;try{S.jobs.filter(x=>x.id!==j.id&&!x.archived&&cablesOf(x).length).forEach(x=>{let n=0;(groups||[]).forEach(g=>{const r=ciAnalyze(g,x,null);n+=r.recs.filter(z=>z.cable).length;});if(n&&(!other||n>other.n))other={j:x,n};});}catch(e){}
+      if(other)out.append(h("div",{class:"panel",style:"border:2px solid var(--ok)"},h("strong",{},"This file matches "+other.n+" cable"+(other.n===1?"":"s")+" on "+other.j.name),
+        h("div",{style:"margin-top:8px"},h("button",{type:"button",class:"btn",onclick:()=>{const f=file.files[0];closeSheet();setTimeout(()=>{cableInfoImport(other.j.id);if(f)setTimeout(()=>{const inp=$("#ciFile");if(inp){try{const dt=new DataTransfer();dt.items.add(f);inp.files=dt.files;inp.dispatchEvent(new Event("change"));}catch(e){}}},120);},60);}},"Add it to "+other.j.name+" instead"))));
       out.append(h("p",{class:"err",style:"margin:0"},"Couldn't match any rows to "+j.name+"'s cables."),
         h("div",{class:"panel",style:"display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px"},
           h("div",{},h("div",{class:"flabel"},"This job's cables are named"),h("div",{style:"font-family:var(--f-mono,monospace)"},names.join(", ")+(cablesOf(j).length>4?" …":""))),
