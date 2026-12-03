@@ -6999,8 +6999,24 @@ function labelSide(txt,f){let t=String(txt||"").replace(/\([^)]*\)/g," ");if(!f.
 const isPortCable=c=>!!(c&&c.rack&&c.type&&!c.to);
 /* job.labelFmt.l1 / l2: which column fills each line ("" = automatic, "none" = blank, "x:<name>" = an imported column) */
 const colVal=(c,k)=>!k||k==="none"?"":k.indexOf("x:")===0?String((c.extra||{})[k.slice(2)]||"").trim():cabVal(c,k);
-function labelAuto(j,c,fm){const f=fm||labelFmt(j);if(f.l1||f.l2){const b=labelAuto0(j,c,f);return [f.l1?colVal(c,f.l1):b[0],f.l2?colVal(c,f.l2):b[1]];}return labelAuto0(j,c,f);}
-function labelAuto0(j,c,fm){if(isPortCable(c))return [c.name,c.from||""];const f=fm||labelFmt(j),a=labelSide(c.from,f),b=labelSide(c.to,f);return f.top==="to"?[b,a]:[a,b];}
+/* run-sheet labels from the columns a run sheet / Add info put on the cables: line 1 = Rack + PP (as SPP), line 2 = 2-post location + SPP */
+const rsMapCache=new WeakMap();
+function rsMapOf(j){const cs=cablesOf(j||{});if(!cs.length)return null;if(rsMapCache.has(cs))return rsMapCache.get(cs);
+  const keys=[];cs.forEach(c=>Object.keys(c.extra||{}).forEach(k=>{if(!keys.includes(k))keys.push(k);}));
+  const withEx=cs.filter(c=>c.extra&&Object.keys(c.extra).length);
+  ["rack","from","to","tag"].forEach(k=>{if(withEx.some(c=>c[k]))keys.push("@"+k);});
+  let r=null;if(withEx.length){const m=slMap([keys.map(k=>k[0]==="@"?"":k),...withEx.map(c=>keys.map(k=>rsGet(c,k)))]),o={};["rack","pp","loc2","spp"].forEach(k=>{if(m[k]!=null)o[k]=keys[m[k]];});
+    if(o.rack&&o.loc2)r=o;}
+  rsMapCache.set(cs,r);return r;}
+const rsGet=(c,k)=>String((k[0]==="@"?c[k.slice(1)]:(c.extra||{})[k])||"");
+const rsName=k=>({"@rack":"Cabinet","@from":"From","@to":"To","@tag":"Tag"})[k]||k;
+function rsLine(j,c,n){const m=rsMapOf(j);if(!m)return "";const v=k=>m[k]?slFirst(rsGet(c,m[k])):"",o=slOpts();
+  return (n===1?[v("rack"),slPort(v("pp"),o.pp2spp)]:[v("loc2"),slPort(v("spp"),true)]).filter(Boolean).join(o.sep);}
+const lblVal=(j,c,k)=>k==="rs1"?rsLine(j,c,1):k==="rs2"?rsLine(j,c,2):colVal(c,k);
+function labelAuto(j,c,fm){const f=fm||labelFmt(j);if(f.l1||f.l2){const b=labelAuto0(j,c,f);return [f.l1?lblVal(j,c,f.l1):b[0],f.l2?lblVal(j,c,f.l2):b[1]];}return labelAuto0(j,c,f);}
+function labelAuto0(j,c,fm){if(isPortCable(c))return [c.name,c.from||""];
+  /* a job whose cables carry run-sheet columns gets run-sheet labels by default */
+  if(rsMapOf(j)){const a=rsLine(j,c,1),b=rsLine(j,c,2);if(a||b)return [a,b];}const f=fm||labelFmt(j),a=labelSide(c.from,f),b=labelSide(c.to,f);return f.top==="to"?[b,a]:[a,b];}
 const swapOf=(f,c)=>!!(f&&(f.swapSys?f.swapSys[(c&&c.type)||"_"]:f.swap));
 function labelLines(j,c,fm){const auto=labelAuto(j,c,fm),own=Array.isArray(c.label)?c.label:[],l=[own[0]||auto[0]||"",own[1]||auto[1]||""];return swapOf(fm||labelFmt(j),c)?[l[1],l[0]]:l;}
 let xlsxLib=null;
@@ -7545,10 +7561,12 @@ function cableLabels(jid){const m=MGR();let q="",edits={},fmt=null,fCab="",fSys=
     opts.append(h("div",{class:"chips",style:"gap:6px;align-items:center;flex-basis:100%"},h("span",{class:"status"},"Swap line 1 and 2:"),shownSys.map(sy=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(cur(sy)),disabled:!m,
       title:"Flip line 1 and line 2 on every "+(sy==="_"?"":sy+" ")+"label",onclick:()=>{const base=fmt||labelFmt(job());const ss_={};allSys.forEach(x=>ss_[x]=base.swapSys?!!base.swapSys[x]:!!base.swap);ss_[sy]=!ss_[sy];
         fmt=Object.assign({},base,{swapSys:ss_});delete fmt.swap;drawOpts();drawList();drawFoot();}},"⇅ "+(sy==="_"?"All labels":sy)+(cur(sy)?" · flipped":"")))));
-    if(j&&cs.length){const cols=cableCols(j).filter(x=>x.k!=="_done").map(x=>[x.k,x.l]);
-      opts.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex-basis:100%"},h("span",{class:"status"},"Line 1 prints:"),sel("Line 1 column","l1",[["","Automatic"],...cols]),
-        h("span",{class:"status"},"Line 2 prints:"),sel("Line 2 column","l2",[["","Automatic"],["none","Nothing (one-line labels)"],...cols])));
-      if(f0.l1||f0.l2)return;}
+    if(j&&cs.length){const cols=cableCols(j).filter(x=>x.k!=="_done").map(x=>[x.k,x.l]),rm=rsMapOf(j);
+      const rs1=rm?[["rs1","Rack + SPP (run sheet)"]]:[],rs2=rm?[["rs2","2-post location + SPP (run sheet)"]]:[];
+      opts.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex-basis:100%"},h("span",{class:"status"},"Line 1 prints:"),sel("Line 1 column","l1",[["",rm?"Automatic (rack + SPP)":"Automatic"],...rs1,...cols]),
+        h("span",{class:"status"},"Line 2 prints:"),sel("Line 2 column","l2",[["",rm?"Automatic (2-post + SPP)":"Automatic"],...rs2,["none","Nothing (one-line labels)"],...cols])));
+      if(rm&&!f0.l1&&!f0.l2)opts.append(h("span",{class:"status",style:"flex-basis:100%"},"Built from the run-sheet columns on these cables: "+[rm.rack,rm.pp,rm.loc2,rm.spp].filter(Boolean).map(rsName).join(", ")+". Line 1 = rack + PP (as SPP), line 2 = 2-post location + SPP."));
+      if(f0.l1||f0.l2||rm)return;}
     if(cs.length&&cs.every(isPortCable)){opts.append(h("span",{class:"status",style:"flex-basis:100%"},"Normally line 1 is the cabinet and port (1.14-1.801) and cameras add the camera name on line 2. Tap a system above to flip its two lines, then Save labels."));return;}
     opts.append(h("span",{class:"status"},"Top line:"),sel("Top line","top",[["to","To (destination)"],["from","From (source)"]]),
     sel("RU numbers","ru",[["false","Leave out RU"],["true","Keep RU"]]),sel("Separator","sep",[[",","comma ( , )"],[";","semicolon ( ; )"],[" ","space"]]));}
