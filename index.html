@@ -2330,7 +2330,7 @@ function dutySheet(jid,tid){const j0=S.jobs.find(x=>x.id===jid),t0=j0&&tasksOf(j
       const set=v=>{draft[p]=v;draw();};
       box.append(h("div",{class:"panel stack",style:"gap:6px"},h("div",{style:"display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"},h("strong",{},techName(p)),
           can?h("span",{style:"display:flex;gap:6px;flex-wrap:wrap"},
-            h("button",{type:"button",class:"btn ghost small",title:"Everything but pulling: dress, scans, labels…",onclick:()=>set(ss.filter(st=>!isPull(st)).map(st=>st.id))},"Pull lead"),
+            h("button",{type:"button",class:"btn ghost small",title:"At the first rack: marks the pull, dresses, scans and labels (not terminate / test)",onclick:()=>set(ss.filter(st=>!/term|splice|test|vfl|light|cert/i.test(st.name)||/scan/i.test(st.name)).map(st=>st.id))},"Pull lead"),
             ss.some(isPull)?h("button",{type:"button",class:"btn ghost small",onclick:()=>set(ss.filter(isPull).map(st=>st.id))},"Puller"):null,
             h("button",{type:"button",class:"btn ghost small",onclick:()=>set([])},"All steps")):null),
         h("div",{style:"display:flex;flex-wrap:wrap;gap:6px"},ss.map(st=>{const on=mine.includes(st.id);
