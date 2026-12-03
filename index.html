@@ -3530,6 +3530,8 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
           racks.map(r=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(mgF.cab===r),onclick:()=>{mgF.cab=r;drawHead();drawTable();}},r))):null),
       h("div",{class:"mgtools"},
         cablesOf(j).some(c=>c.pull)?h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>pullView(jid,{cab:mgF.cab||undefined}),60);}},"🧵 Work a row"):null,
+        !isRackJob(j)?h("button",{type:"button",class:"btn ghost small",title:"Every cable and column as a table you can sort and filter",onclick:()=>{closeSheet();setTimeout(()=>cableTable(jid),60);}},"▦ Table"):null,
+        MGR()&&!isRackJob(j)?h("button",{type:"button",class:"btn ghost small",title:"Add info from another document (Excel, PDF or a photo) to these cables",onclick:()=>{closeSheet();setTimeout(()=>cableInfoImport(jid),60);}},"＋ Add info"):null,
         MGR()&&!isRackJob(j)&&!isCat6Job(j)?h("button",{type:"button",class:"btn ghost small",title:"Count spools in the warehouse, match them to cables, and see what to write on each pallet",onclick:()=>{closeSheet();setTimeout(()=>spoolSheet(jid),60);}},"🧵 Spools"):null,
         CAN_POST()&&needsScan(j)?h("button",{type:"button",class:"btn ghost small",onclick:()=>scanFindCable(jid)},isLaptop()?"⌨ Scan":"📷 Scan"):null,
         CAN_POST()&&cablesOf(j).some(c=>c.pull)?h("button",{type:"button",class:"btn ghost small",title:"One tap marks a whole pull",onclick:()=>{closeSheet();setTimeout(()=>quickCheck(jid,o.tid||""),60);}},"⚡ By pull"):null,
@@ -5705,7 +5707,7 @@ async function scanFindCable(jid,pre){let codes,photo=null;
 /* ===== LIVE GOOGLE SHEET =====
    Each job can have a feed: feeds/<long random key>, readable by anyone who has the key, never listed.
    The app rewrites it whenever that job's cables change; a small script in the Google Sheet pulls it every few minutes. */
-function cableTable(j,asText){const cs=cablesOf(j),ss=stepsOf(j),who=u=>u?realName(u):"";
+function cableRows(j,asText){const cs=cablesOf(j),ss=stepsOf(j),who=u=>u?realName(u):"";
   const D=at=>{if(!at)return"";const d=new Date(at);if(!asText)return d;return (d.getMonth()+1)+"/"+d.getDate()+"/"+d.getFullYear()+" "+fmtTime(at);};
   const stateOf=c=>{const st=cabState(j,c,ss);return st==="done"?"Complete":st==="part"?"In progress":"Not started";};
   const head=["Cable ID","Status","Steps done","Row","Rack","Pull","Length","Cable type","Source (from)","Destination (to)","Notes",
@@ -5757,7 +5759,7 @@ const FEED_SCRIPT_V=3;
 async function gzB64(str){const cs=new Blob([str]).stream().pipeThrough(new CompressionStream("gzip"));const u=new Uint8Array(await new Response(cs).arrayBuffer());let b="";for(let i=0;i<u.length;i+=32768)b+=String.fromCharCode.apply(null,u.subarray(i,i+32768));return btoa(b);}
 /* the feed doc must stay under Firestore's 1 MB limit, so the full data goes in gzipped; the plain copies are only kept for old pasted scripts when they fit */
 async function writeFeed(j,loud){if(!j||!j.feedId||!db)return false;
-  try{const t=cableTable(j,true),cs=cablesOf(j),ss=stepsOf(j);
+  try{const t=cableRows(j,true),cs=cablesOf(j),ss=stepsOf(j);
     const summary=toCsv([["Job",j.name],["Updated",fmt(new Date(),{month:"numeric",day:"numeric",year:"numeric"})+" "+fmtTime(Date.now())],["Cables",cs.length],["Complete",cs.filter(c=>cabState(j,c,ss)==="done").length],
       ["Fully scanned (4/4)",cs.filter(c=>ckScanN(ckOf(j,c.id))===4).length],["Check lists done (5/5)",cs.filter(c=>ckItemN(ckOf(j,c.id))===5).length],["",""],["Step","Done"],...ss.map(st=>[st.name,stepCount(j,st.id)+" of "+cs.length])]);
     const history=toCsv([t.logHead,...t.log]),data=JSON.stringify(cableData(j));
@@ -6020,7 +6022,7 @@ function liveSheetPanel(jid){const box=h("div",{class:"full stack"});
 /* ===== EXCEL: everything about every cable on a job ===== */
 async function exportCablesXlsx(jid){const j=S.jobs.find(x=>x.id===jid);if(!j)return;toast("Building the spreadsheet…");
   try{await loadXLSX();}catch(e){toast("Couldn't load the spreadsheet maker. Check your signal and try again.");return;}
-  const cs=cablesOf(j),ss=stepsOf(j),t=cableTable(j,false),head=t.head,rows=t.rows,log=[t.logHead],body=t.log.map(r=>[r[0]?new Date(r[0]):"",...r.slice(1)]);
+  const cs=cablesOf(j),ss=stepsOf(j),t=cableRows(j,false),head=t.head,rows=t.rows,log=[t.logHead],body=t.log.map(r=>[r[0]?new Date(r[0]):"",...r.slice(1)]);
   const sum=[["Job",j.name],["Exported",new Date()],["Exported by",meName()],["Cables",cs.length],["Complete",cs.filter(c=>cabState(j,c,ss)==="done").length],
     ["Fully scanned (4/4)",cs.filter(c=>ckScanN(ckOf(j,c.id))===4).length],["Check lists done (5/5)",cs.filter(c=>ckItemN(ckOf(j,c.id))===5).length],[],["Step","Done","Of"],
     ...ss.map(st=>[st.name,stepCount(j,st.id),cs.length])];
