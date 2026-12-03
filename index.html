@@ -5206,6 +5206,37 @@ async function applyCodesToCk(jid,cid,codes,photo,hint,opts){const j=S.jobs.find
 async function savePhotoToCable(j,c,blob,what,more){const d=new Date(),stamp=iso(d)+" "+String(d.getHours()).padStart(2,"0")+String(d.getMinutes()).padStart(2,"0");
   const name=c.name+" · "+what.map(f=>CK_LABEL[f]).join(" + ")+" · "+stamp+".jpg";
   try{const ids=await uploadFiles([new File([blob],name,{type:blob.type||"image/jpeg"})],j.id,"",Object.assign({cableId:c.id,scanOf:what,quiet:true},more||{}));return ids[0]||"";}catch(e){return "";}}
+/* a scan photo put on the wrong cable: move the photo (and the codes read from it) to the right cable.
+   Managers, or whoever took the photo. Nothing on the right cable is replaced without asking. */
+async function moveScanPhoto(jid,fromCid,photoId,fields){const j=S.jobs.find(x=>x.id===jid),from=j&&cablesOf(j).find(x=>x.id===fromCid);if(!from)return false;
+  const src=JSON.parse(JSON.stringify(ckOf(j,fromCid))),pe=photoId?(src.photos||[]).find(p=>p.id===photoId):null;
+  /* the codes that travel with it: what the photo read and is still saved on this cable, or just the asked-for scan (no photo) */
+  const what=(fields&&fields.length?fields:[...new Set([...((pe&&pe.what)||[]),...["serial","qr","src","dst"].filter(f=>photoId&&src[f+"Photo"]===photoId)])]).filter(f=>src[f]&&(!photoId||!src[f+"Photo"]||src[f+"Photo"]===photoId||(fields||[]).includes(f)));
+  if(!photoId&&!what.length)return false;
+  const pick=await chooseCable(j,{codes:what.map(f=>String(src[f]))});if(!pick)return false;const to=pick.c;
+  if(to.id===fromCid){toast("That's the same cable.");return false;}
+  const dst=JSON.parse(JSON.stringify(ckOf(j,to.id))),lines=[];
+  for(const f of what){const v=String(src[f]);
+    if(dst[f]&&String(dst[f])!==v){if(!confirm("⚠ ALREADY SCANNED\n\n"+to.name+" already has "+CK_LABEL[f]+" "+String(dst[f]).slice(-30)+".\n\nReplace it with "+v.slice(-30)+"?"))return false;}
+    const other=cablesOf(j).find(o=>o.id!==fromCid&&o.id!==to.id&&String(ckOf(j,o.id)[f]||"")===v);
+    if(other&&!confirm("⚠ ALREADY USED\n\nThis "+CK_LABEL[f]+" is also saved on "+other.name+".\n\nMove it to "+to.name+" anyway?"))return false;
+    lines.push(CK_LABEL[f]+" "+v.slice(-24));}
+  if(!confirm("Move "+(photoId?"this scan photo":"this scan")+" from "+from.name+" to "+to.name+"?"+(lines.length?"\n\n"+lines.join("\n")+"\n\nThese come off "+from.name+" and go on "+to.name+".":"")))return false;
+  /* right cable: same codes, still credited to whoever scanned them */
+  what.forEach(f=>{dst[f]=src[f];dst[f+"By"]=src[f+"By"]||"";dst[f+"At"]=src[f+"At"]||Date.now();if(photoId)dst[f+"Photo"]=photoId;else delete dst[f+"Photo"];});
+  if(pe)dst.photos=[...(dst.photos||[]).filter(p=>p.id!==photoId),Object.assign({},pe,{movedFrom:from.name,movedBy:myId||"",movedAt:Date.now()})];
+  /* wrong cable: codes and photo come off. Item 1 "all 4 scans match" goes too if it was filled in by the scans */
+  what.forEach(f=>{delete src[f];delete src[f+"By"];delete src[f+"At"];delete src[f+"Photo"];});
+  if(photoId){src.photos=(src.photos||[]).filter(p=>p.id!==photoId);Object.keys(src).forEach(k=>{if(/Photo$/.test(k)&&src[k]===photoId)delete src[k];});}
+  if(src.items&&src.items[1]&&src.items[1].auto&&ckScanN(src)<4)delete src.items[1];
+  if(ckScanN(dst)===4&&!ckProblems(dst).length&&!(dst.items&&dst.items[1]&&dst.items[1].at)){dst.items=Object.assign({},dst.items||{});
+    const sBy=dst.serialBy||myId||"";dst.items[1]={by:sBy,techId:(S.techs.find(t=>t.uid===sBy)||{}).id||"",at:Date.now(),remark:"All 4 scans match",auto:true};}
+  await saveCk(j,fromCid,src);await saveCk(j,to.id,dst);
+  if(photoId){const fd=S.files.find(f=>f.id===photoId);
+    try{await db.collection("files").doc(photoId).update({cableId:to.id,name:fd&&fd.name&&fd.name.indexOf(from.name)===0?to.name+fd.name.slice(from.name.length):(fd&&fd.name)||to.name+" scan photo.jpg"});}catch(e){writeErr(e);}}
+  {const due=scanStepsDue(j,to.id,ckOf(j,to.id));for(const st of due)await setMarks(j,[[to.id,st.id]],true,dst[(st.id===scanStepFor(j,"cable")?"serial":st.id===scanStepFor(j,"dst")?"dst":"src")+"By"]||undefined);}
+  logEvent(meName()+" moved "+(photoId?"a scan photo":"a scan")+(what.length?" ("+what.map(f=>CK_LABEL[f]).join(" + ")+")":"")+" from "+from.name+" to "+to.name,{ev:"cables",jobId:jid});
+  toast("Moved to "+to.name);if(liveSheet)liveSheet();return to.id;}
 async function applyScanToCk(jid,cid,raw){return applyCodesToCk(jid,cid,[raw],null,"");}
 function handleWedgeScan(v){
   if(ckOpen&&!$("#scrim").hidden){applyScanToCk(ckOpen.jid,ckOpen.cid,v);return;}
@@ -5237,11 +5268,14 @@ function ckSheet(jid,cid,back,focus){if(back)ckBack={cid,fn:back};else if(!ckBac
           v&&ck[k+"By"]?h("div",{class:"status"},"Scanned by "+realName(ck[k+"By"])+(ck[k+"At"]?" · "+fmt(new Date(ck[k+"At"]),{month:"short",day:"numeric"})+" "+fmtTime(ck[k+"At"]):"")):null,
           pf?h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>openDoc(pf,()=>ckSheet(jid,cid))},"📷 View scan photo"):null),
         can?h("div",{class:"ckb"},h("button",{type:"button",class:"btn small"+(v?" ghost":""),onclick:async()=>{const r=await scanCode(l,hint);if(!r.codes.length)return;await applyCodesToCk(jid,cid,r.codes,r.photo,k);draw();}},v?"Rescan":(isLaptop()?"Scan":"📷 Scan")),
-          v?h("button",{type:"button",class:"linkbtn",onclick:async()=>{const j2=S.jobs.find(x=>x.id===jid),cur=Object.assign({},ckOf(j2,cid));delete cur[k];await saveCk(j2,cid,cur);draw();}},"Clear"):null):null));});
+          v?h("button",{type:"button",class:"linkbtn",onclick:async()=>{const j2=S.jobs.find(x=>x.id===jid),cur=Object.assign({},ckOf(j2,cid));delete cur[k];await saveCk(j2,cid,cur);draw();}},"Clear"):null,
+          v&&(MGR()||ck[k+"By"]===myId)?h("button",{type:"button",class:"linkbtn",onclick:async()=>{const id=await moveScanPhoto(jid,cid,...(ck[k+"Photo"]&&S.files.some(f=>f.id===ck[k+"Photo"])?[ck[k+"Photo"]]:[null,[k]]));if(id)draw();}},"Wrong cable?"):null):null));});
     if(probs.length)box.append(h("div",{class:"ckwarn"},probs.map(p=>h("div",{},"⚠ "+p))));
     const photos=(ck.photos||[]).map(p=>Object.assign({},p,{f:S.files.find(f=>f.id===p.id)})).filter(p=>p.f);
+    const canMove=p=>can&&(MGR()||(p.f&&p.f.by===myId));
     if(photos.length)box.append(h("div",{class:"flabel"},"Scan photos ("+photos.length+")"),h("div",{class:"gal"},photos.slice().reverse().map(p=>h("button",{type:"button",class:"doc",onclick:()=>openDoc(p.f,()=>ckSheet(jid,cid))},thumb(p.f),
-      h("span",{class:"nm"},(p.what||[]).map(f=>CK_LABEL[f]).join(" + ")),h("small",{},realName(p.by)+" · "+fmt(new Date(p.at),{month:"short",day:"numeric"})+" "+fmtTime(p.at))))));
+      h("span",{class:"nm"},(p.what||[]).map(f=>CK_LABEL[f]).join(" + ")||"Photo"),h("small",{},realName(p.by)+" · "+fmt(new Date(p.at),{month:"short",day:"numeric"})+" "+fmtTime(p.at)+(p.movedFrom?" · moved from "+p.movedFrom:"")),
+      canMove(p)?h("span",{role:"button",tabindex:"0",class:"linkbtn",style:"display:block;margin-top:2px",onclick:e=>{e.stopPropagation();moveScanPhoto(jid,cid,p.id).then(id=>{if(id)draw();});},onkeydown:e=>{if(e.key==="Enter"){e.stopPropagation();e.preventDefault();e.target.click();}}},"↪ Wrong cable? Move it"):null))));
     else if(ck.serial&&ck.qr&&snFromUrl(ck.qr))box.append(h("div",{class:"okline"},"✓ Cable serial matches the QR code."));
     box.append(h("div",{class:"flabel",style:"margin-top:6px"},"Installation check list ("+ckItemN(ck)+"/5)"));
     const techSel=MGR()?h("select",{class:"full-in","aria-label":"Done by",style:"max-width:240px"},activeTechs().map(t=>h("option",{value:t.id,selected:me&&t.id===me.id},t.name))):null;
