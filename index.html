@@ -6172,7 +6172,9 @@ function cableTable(jid){
    the most cables one-to-one, exact → same letters+numbers in any order → contains), group each record's extra lines
    (two-line cells, vertically centered cells) around its key line, then add every other column to c.extra. All on the device. */
 const ciN1=s=>String(s||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
-function ciToks(s){const t=String(s||"").toUpperCase().split(/[^A-Z0-9]+/).flatMap(w=>w.match(/[A-Z]+|\d+/g)||[]);
+/* filler words that one list writes and another leaves out ("SFBR-JU2-BLK 1" = "SFBR-JU2-1") */
+const CI_FILL=new Set(["BLK","BLOCK","CABLE","CBL","NO","NUM","NUMBER","ID","TAG"]);
+function ciToks(s){const t=String(s||"").toUpperCase().split(/[^A-Z0-9]+/).flatMap(w=>w.match(/[A-Z]+|\d+/g)||[]).filter(x=>!CI_FILL.has(x));
   return {d:t.filter(x=>/^\d/.test(x)).map(x=>String(+x)),l:t.filter(x=>!/^\d/.test(x))};}
 const ciLEq=(a,b)=>a===b||(Math.min(a.length,b.length)>=3&&(a.endsWith(b)||b.endsWith(a)));
 function ciLetSame(a,b){if(!a.length||!b.length)return a.length===b.length;const used=new Set();let n=0;a.forEach(x=>{const i=b.findIndex((y,ix)=>!used.has(ix)&&ciLEq(x,y));if(i>=0){used.add(i);n++;}});return n===a.length&&n===b.length;}
@@ -6185,14 +6187,16 @@ function ciIndex(j){const cs=cablesOf(j),fields=[["name","Cable ID"],["label","L
   const ent=[];fields.forEach(([k,l])=>{const vals=cs.map(c=>get(c,k).trim()).filter(Boolean);if(!vals.length)return;
     if(new Set(vals.map(ciN1)).size<Math.max(2,vals.length*0.8)&&cs.length>1)return;
     cs.forEach(c=>{const v=get(c,k).trim();if(v)v.split(/\n/).forEach(p=>{if(ciN1(p).length>=2){const t=ciToks(p);ent.push({c,k,l,n:ciN1(p),t,ds:t.d.slice().sort().join(",")});}});});});
-  const byN=new Map(),byD=new Map();ent.forEach(e=>{if(!byN.has(e.n))byN.set(e.n,[]);byN.get(e.n).push(e);if(e.t.d.length){if(!byD.has(e.ds))byD.set(e.ds,[]);byD.get(e.ds).push(e);}});
-  return {ent,byN,byD};}
+  const byN=new Map(),byD=new Map(),byLast=new Map();ent.forEach(e=>{const ls=e.t.d.length===1?e.t.d[0]:null;if(ls!=null&&e.t.l.length){if(!byLast.has(ls))byLast.set(ls,[]);byLast.get(ls).push(e);}if(!byN.has(e.n))byN.set(e.n,[]);byN.get(e.n).push(e);if(e.t.d.length){if(!byD.has(e.ds))byD.set(e.ds,[]);byD.get(e.ds).push(e);}});
+  return {ent,byN,byD,byLast};}
 function ciMatch(ix,v,onlyK){const n=ciN1(v);if(n.length<2)return null;
   const one=list=>{list=list.filter(e=>!onlyK||e.k===onlyK);const ids=[...new Set(list.map(e=>e.c.id))];return ids.length===1?list[0]:ids.length>1?"many":null;};
   let r=one(ix.byN.get(n)||[]);if(r)return r;
   const t=ciToks(v);if(!t.d.length)return null;
   r=one((ix.byD.get(t.d.slice().sort().join(","))||[]).filter(e=>e.t.l.length&&ciLetSame(e.t.l,t.l)));if(r)return r;
-  return one(ix.ent.filter(e=>e.t.d.length&&e.t.l.length&&ciDigIn(e.t.d,t.d)&&ciLetIn(e.t.l,t.l)));}
+  r=one(ix.ent.filter(e=>e.t.d.length&&e.t.l.length&&ciDigIn(e.t.d,t.d)&&ciLetIn(e.t.l,t.l)));if(r&&r!=="many")return r;
+  /* last resort, only for one-number names: same letters and the same last number ("FBR BLK 7" ↔ "SFBR-JU2-7") */
+  return one((ix.byLast.get(t.d[t.d.length-1])||[]).filter(e=>ciLetIn(e.t.l,t.l)))||r;}
 /* rows = [{y, cells:[text…]}] in reading order. Returns {cols, recs:[{key,cable,vals}], keyCol, how, miss} */
 function ciAnalyze(rows,j,force){const ix=ciIndex(j),nc=Math.max(0,...rows.map(r=>r.cells.length));
   let best={col:-1,n:0,k:""};
@@ -6379,7 +6383,16 @@ function cableInfoImport(jid){
       r.recs.forEach(rc=>{const v=Array(all.cols.length).fill("");rc.vals.forEach((x,c)=>{if(x)v[map[c]]=x;});rc.vals=v;all.recs.push(rc);});});
     if(all)all.recs.forEach(rc=>{while(rc.vals.length<all.cols.length)rc.vals.push("");});
     res=all;note("");
-    if(!res||!res.recs.some(r=>r.cable)){out.append(h("p",{class:"err",style:"margin:0"},"Couldn't match any rows to "+j.name+"'s cables."),
+    if(!res||!res.recs.some(r=>r.cable)){
+      /* show both sides so the mismatch is easy to see */
+      const g0=(groups||[]).find(g=>g.length)||[],nc=Math.max(0,...g0.map(r=>r.cells.length)),hr=g0.find(r=>r.cells.filter(Boolean).length>=3)||{cells:[]};
+      const sample=c=>{const v=g0.slice(g0.indexOf(hr)+1).map(r=>String(r.cells[c]||"").trim()).find(Boolean);return v||"";};
+      const docCols=Array.from({length:nc},(_,c)=>({n:String(hr.cells[c]||"Column "+(c+1)).trim(),v:sample(c)})).filter(x=>x.v&&/[A-Za-z]/.test(x.v)&&/\d/.test(x.v)).slice(0,8);
+      const names=cablesOf(j).slice(0,4).map(c=>c.name);
+      out.append(h("p",{class:"err",style:"margin:0"},"Couldn't match any rows to "+j.name+"'s cables."),
+        h("div",{class:"panel",style:"display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px"},
+          h("div",{},h("div",{class:"flabel"},"This job's cables are named"),h("div",{style:"font-family:var(--f-mono,monospace)"},names.join(", ")+(cablesOf(j).length>4?" …":""))),
+          h("div",{},h("div",{class:"flabel"},"This file has"),docCols.length?docCols.map(x=>h("div",{style:"font-size:.9rem"},h("strong",{},x.n+": "),h("span",{style:"font-family:var(--f-mono,monospace)"},x.v))):h("div",{class:"status"},"No name-like columns found"))),
         h("p",{class:"status",style:"margin:0"},"Check it's the right job, or that the document uses the same names as the cable list (cable ID, label, or from/to). "+(src==="photo"?"For photos: take it straight on, close up, in good light, or use the Excel/PDF version.":"")));return;}
     const recs=res.recs,ok=recs.filter(r=>r.cable),miss=recs.filter(r=>!r.cable),dupe=ok.length-new Set(ok.map(r=>r.cable.id)).size;
     const cols=res.cols.map((n,c)=>({n,c})).filter(x=>x.c!==res.keyCol&&ok.some(r=>r.vals[x.c]));
