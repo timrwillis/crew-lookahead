@@ -2694,10 +2694,34 @@ function renderDeleted(v){const cut=Date.now()-TRASH_DAYS*864e5;
   if(!list.length){v.append(h("div",{class:"empty"},h("strong",{},"Nothing deleted"),"Deleted jobs, techs, material, notes and documents show up here."));return;}
   v.append(h("div",{class:"panel",style:"padding:4px 14px"},list.map(t=>h("div",{class:"ack"},h("div",{class:"t"},(COL_LBL[t.col]||t.col)+": "+(t.label||t.data&&(t.data.name||t.data.item||t.data.text)||"item"),
     h("small",{},"Deleted "+ago(t.at)+" by "+(names[t.by]||"someone"))),MGR()?h("button",{type:"button",class:"btn small",onclick:()=>restoreTrash(t)},"Restore"):null))));}
+/* put back cable info from a saved copy without undoing anything added since (e.g. after Add info) */
+const MB_FIELDS=["rack","from","to","type","len","pull","note","tag","sheet"];
+function mergeBackPlan(cur,old){const cs=cablesOf(cur).map(c=>Object.assign({},c,{extra:Object.assign({},c.extra||{})})),byId=new Map(cs.map(c=>[c.id,c])),byName=new Map(cs.map(c=>[String(c.name||"").trim().toLowerCase(),c]));
+  const miss=[],chg=[],gone=[];
+  cablesOf(old).forEach(o=>{const c=byId.get(o.id)||byName.get(String(o.name||"").trim().toLowerCase());if(!c){gone.push(o);return;}
+    const put=(k,ov,cv,set)=>{ov=String(ov==null?"":ov).trim();cv=String(cv==null?"":cv).trim();if(!ov||ov===cv)return;(cv?chg:miss).push({c,k,ov,cv,set});};
+    MB_FIELDS.forEach(k=>put(k,o[k],c[k],v=>{c[k]=v;}));
+    if(Array.isArray(o.label)&&o.label.some(Boolean)&&!(Array.isArray(c.label)&&c.label.some(Boolean)))miss.push({c,k:"label",ov:o.label.join(" / "),cv:"",set:()=>{c.label=o.label.slice();}});
+    Object.entries(o.extra||{}).forEach(([k,v])=>put("x:"+k,v,c.extra[k],nv=>{c.extra[k]=nv;}));});
+  return {cs,miss,chg,gone};}
+function mergeBackSheet(jid,t){const box=h("div",{class:"full stack",style:"gap:10px"});let withChg=false,withGone=false;
+  const draw=()=>{const j=S.jobs.find(x=>x.id===jid);box.textContent="";if(!j)return;const P=mergeBackPlan(j,t.data),nm=k=>k.indexOf("x:")===0?k.slice(2):({rack:"Cabinet",from:"From",to:"To",type:"Type",len:"Length",pull:"Pull",note:"Notes",tag:"Tag",sheet:"Sheet",label:"Label lines"})[k]||k;
+    const list=(arr,lim)=>h("div",{style:"overflow:auto;max-height:28vh;border:1px solid var(--line);border-radius:8px"},h("table",{class:"mtable",style:"font-size:.8rem"},h("tbody",{},arr.slice(0,lim).map(x=>h("tr",{},h("td",{style:"text-align:left;font-weight:600;white-space:nowrap"},x.c.name),h("td",{style:"text-align:left"},nm(x.k)),h("td",{style:"text-align:left"},x.cv?x.cv+" → "+x.ov:x.ov))))));
+    const nMiss=P.miss.length+(withChg?P.chg.length:0)+(withGone?P.gone.length:0);
+    box.append(...[h("p",{style:"margin:0"},"From the copy saved "+fmt(new Date(t.at),{month:"short",day:"numeric"})+" "+fmtTime(t.at)+" ("+(t.why||"before an edit")+"). This puts back what's missing now and keeps everything added since (like the Add info columns), plus check-offs and scans."),
+      h("strong",{},P.miss.length+" value"+(P.miss.length===1?"":"s")+" missing now"),P.miss.length?list(P.miss,300):h("p",{class:"status",style:"margin:0"},"Nothing is missing."),
+      P.chg.length?h("label",{class:"check",style:"text-transform:none;letter-spacing:0"},(()=>{const cb=h("input",{type:"checkbox",checked:withChg});cb.addEventListener("change",()=>{withChg=cb.checked;draw();});return cb;})(),"Also put back "+(P.chg.length===1?"1 value that was":P.chg.length+" values that were")+" changed since (now → before)"):null,
+      withChg&&P.chg.length?list(P.chg,300):null,
+      P.gone.length?h("label",{class:"check",style:"text-transform:none;letter-spacing:0"},(()=>{const cb=h("input",{type:"checkbox",checked:withGone});cb.addEventListener("change",()=>{withGone=cb.checked;draw();});return cb;})(),"Add back "+P.gone.length+" cable"+(P.gone.length===1?"":"s")+" that are no longer on the job ("+P.gone.slice(0,4).map(c=>c.name).join(", ")+(P.gone.length>4?"…":"")+")"):null,
+      h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},h("button",{type:"button",class:"btn",disabled:!nMiss,onclick:async e=>{e.currentTarget.disabled=true;const jj=S.jobs.find(x=>x.id===jid);if(!jj)return;const Q=mergeBackPlan(jj,t.data);
+        Q.miss.forEach(x=>x.set(x.ov));if(withChg)Q.chg.forEach(x=>x.set(x.ov));const cables=Q.cs.map(c=>{if(!Object.keys(c.extra).length)delete c.extra;return c;});if(withGone)Q.gone.forEach(o=>cables.push(Object.assign({},o)));
+        try{await saveVersion(jj,"Before bringing back info");await db.collection("jobs").doc(jid).update({cables,updatedAt:Date.now()});toast("Brought back "+nMiss+" value"+(nMiss===1?"":"s"));closeSheet();setTimeout(()=>cableTable(jid),60);}catch(err){writeErr(err);}}},nMiss?"Bring back "+nMiss:"Nothing to bring back"),
+        h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();const jj=S.jobs.find(x=>x.id===jid);if(jj)setTimeout(()=>versionsSheet(jj),60);}},"‹ Back"))].filter(Boolean));};
+  openView("Bring back lost info",[box]);liveSheet=draw;draw();}
 function versionsSheet(j){const vs=S.trash.filter(t=>t.kind==="version"&&t.docId===j.id).sort((a,b)=>b.at-a.at);
   openView("History · "+j.name,[h("p",{class:"status full",style:"margin:0"},"Saved copies of this job from before each edit. Restoring puts tasks, cables and settings back the way they were (the current version is saved first, so you can undo)."),
     h("div",{class:"full panel",style:"padding:4px 14px"},vs.length?vs.map(t=>h("div",{class:"ack"},h("div",{class:"t"},t.why||"Before edit",h("small",{},fmt(new Date(t.at),{weekday:"short",month:"short",day:"numeric"})+" "+fmtTime(t.at)+" · "+(names[t.by]||"someone")+" · "+tasksOf(t.data).length+" tasks, "+cablesOf(t.data).length+" cables")),
-      MGR()?h("button",{type:"button",class:"btn ghost small",onclick:async()=>{await restoreTrash(t);closeSheet();}},"Restore"):null)):h("div",{class:"status",style:"padding:10px 0"},"No earlier versions yet. One is saved every time the job is edited."))]);}
+      MGR()?h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end"},cablesOf(t.data).length?h("button",{type:"button",class:"btn small",onclick:()=>mergeBackSheet(j.id,t)},"Bring back lost info"):null,h("button",{type:"button",class:"btn ghost small",onclick:async()=>{await restoreTrash(t);closeSheet();}},"Restore")):null)):h("div",{class:"status",style:"padding:10px 0"},"No earlier versions yet. One is saved every time the job is edited."))]);}
 
 /* ===== DOCUMENTS ===== */
 const CHUNK=700000,MAXFILE=15*1024*1024,blobCache={};
