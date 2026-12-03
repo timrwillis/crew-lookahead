@@ -5273,23 +5273,40 @@ async function decodePhoto(file,onStep){const found=new Map(),spots=[];
   URL.revokeObjectURL(img.src);
   return [...found.keys()];}
 /* returns {codes:[…], photo:Blob|null}. A photo (or the camera frame) can hold the S/N barcode and the label QR at once. */
-function scanCode(title,hint){return new Promise(resolve=>{
+/* opts.pair: a cable's S/N barcode + label QR. If a photo (or the live camera, or the handheld) only gets one of them,
+   the window stays open, keeps what it got and asks for the other one; "Save what I have" stops early. Enclosure codes finish right away. */
+const pairDone=cs=>cs.some(v=>scanKind(v)==="pp")||(cs.some(v=>scanKind(v)==="qr")&&(cs.some(v=>scanKind(v)==="serial")||cs.some(v=>snFromUrl(v))));
+function scanCode(title,hint,opts){opts=opts||{};return new Promise(resolve=>{
   const wrap=h("div",{class:"popwrap scanwrap"}),pop=h("div",{class:"pop",role:"dialog","aria-modal":"true","aria-label":title});wrap.append(pop);
   const area=h("div",{id:"scanArea",class:"scanarea"}),msg=h("div",{class:"status",style:"margin-top:6px"},"Starting camera…");
   const ctl=h("div",{class:"scanctl"});
   const typed=h("input",{type:"text",class:"full-in",placeholder:hasKeyboardScanner()?"Scan with the handheld scanner, or type":"Or type / paste it here","aria-label":"Type the code",autocomplete:"off"});
-  typed.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();e.stopPropagation();const v=typed.value.trim();if(v)finish([v],null);}});
+  typed.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();e.stopPropagation();const v=typed.value.trim();if(v)got([v],null);}});
   const file=h("input",Object.assign({type:"file",accept:"image/*",style:"display:none"},isLaptop()?{}:{capture:"environment"}));
   let qr=null,done=false,busy=false,live=false;
   const liveBtn=h("button",{type:"button",class:"btn ghost",onclick:()=>{liveBtn.remove();startLive();}},"🎥 Use live scanner");
   const stopCam=async()=>{try{if(qr&&qr.isScanning)await qr.stop();}catch(e){}try{qr&&qr.clear();}catch(e){}};
-  const finish=async(codes,photo)=>{if(done)return;done=true;scanDialogOpen=false;await stopCam();wrap.remove();codes=(codes||[]).filter(Boolean);
-    if(codes.length){try{navigator.vibrate&&navigator.vibrate(80);}catch(e){}beep();}resolve({codes,photo:photo||null});};
+  const finish=async(codes,photo,photos)=>{if(done)return;done=true;scanDialogOpen=false;await stopCam();wrap.remove();codes=(codes||[]).filter(Boolean);
+    if(codes.length){try{navigator.vibrate&&navigator.vibrate(80);}catch(e){}beep();}resolve({codes,photo:photo||null,photos:(photos||(photo?[photo]:[])).filter(Boolean)});};
+  const acc=[],shots=[],gotBox=h("div",{class:"panel",style:"display:none;margin-top:8px;padding:8px 10px"});
+  const saveBtn=h("button",{type:"button",class:"btn",style:"display:none;width:100%;margin-top:8px",onclick:()=>finish(acc.slice(),shots[0],shots)},"✓ Save what I have");
+  /* every result goes through here: finish, or (pair mode, one code missing) keep it and ask for the other */
+  const got=(codes,photo)=>{codes=(codes||[]).map(x=>String(x).trim()).filter(Boolean);
+    if(!opts.pair)return finish(codes,photo);
+    codes.forEach(v=>{if(!acc.includes(v))acc.push(v);});if(photo)shots.push(photo);
+    if(pairDone(acc))return finish(acc.slice(),shots[0],shots);
+    try{navigator.vibrate&&navigator.vibrate(40);}catch(e){}
+    const hasQr=acc.some(v=>scanKind(v)==="qr"),hasSn=acc.some(v=>scanKind(v)==="serial");
+    gotBox.style.display="";gotBox.textContent="";gotBox.append(h("div",{},hasSn?"✓ S/N barcode: "+acc.find(v=>scanKind(v)==="serial"):"S/N barcode: not yet"),h("div",{},hasQr?"✓ Label QR":"Label QR: not yet"));
+    msg.textContent=hasSn?"Got the S/N. Now get the label QR: take another photo of it"+(live?" or point the camera at it":"")+", or tap Save.":"Got the QR. Now get the S/N barcode: take another photo of it"+(live?" or point the camera at it":"")+", or tap Save.";
+    saveBtn.style.display="";busy=false;typed.value="";
+    if(live&&qr){try{qr.resume();}catch(e){}}
+    if(hasKeyboardScanner())setTimeout(()=>typed.focus(),50);};
   pop.append(h("div",{style:"display:flex;justify-content:space-between;align-items:center;gap:8px"},h("strong",{},title),h("button",{type:"button",class:"iconbtn","aria-label":"Close",onclick:()=>finish([],null)},"✕")),
-    h("div",{class:"status",style:"margin:2px 0 8px"},isLaptop()?"Scan "+hint+" with the handheld scanner, or upload a photo of it.":"Take a close photo with the S/N barcode and the label QR both in it. It fills both at once."),area,ctl,msg,
+    h("div",{class:"status",style:"margin:2px 0 8px"},isLaptop()?"Scan "+hint+" with the handheld scanner, or upload a photo of it.":"Take a close photo with the S/N barcode and the label QR both in it. It fills both at once."),area,ctl,msg,gotBox,saveBtn,
     h("div",{style:"display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"},h("button",{type:"button",class:"btn"+(isLaptop()?" small":""),onclick:()=>file.click()},isLaptop()?"🖼 Upload a photo":"📸 Take a photo"),file,
       isLaptop()?null:liveBtn),
-    h("div",{style:"display:flex;gap:8px;margin-top:8px"},typed,h("button",{type:"button",class:"btn ghost small",onclick:()=>{const v=typed.value.trim();if(v)finish([v],null);}},"Use")));
+    h("div",{style:"display:flex;gap:8px;margin-top:8px"},typed,h("button",{type:"button",class:"btn ghost small",onclick:()=>{const v=typed.value.trim();if(v)got([v],null);}},"Use")));
   document.body.append(wrap);scanDialogOpen=true;
   if(hasKeyboardScanner())setTimeout(()=>typed.focus(),50);
   file.addEventListener("change",async()=>{let f=file.files[0];file.value="";if(!f)return;busy=true;await stopCam();area.style.display="none";ctl.textContent="";
@@ -5297,7 +5314,7 @@ function scanCode(title,hint){return new Promise(resolve=>{
     try{if(await isHeicFile(f)){msg.textContent="Converting the photo…";f=await viewablePhoto(f);msg.textContent="Reading photo…";}
       const codes=await decodePhoto(f,()=>{n++;msg.textContent="Reading photo… "+"•".repeat(1+n%4);});
       if(!codes.length){busy=false;msg.textContent="Couldn't find a code in that photo. Get closer so the codes fill the picture, keep it sharp, and try again.";return;}
-      finish(codes,f);}
+      got(codes,f);}
     catch(e){busy=false;msg.textContent=e&&e.message==="heic"?"Couldn't open that HEIC photo. Check your signal and try again, or set the camera to save JPG.":"Couldn't read that photo. Try again or type the code.";}});
   if(isLaptop()){area.style.display="none";msg.textContent="Waiting for the scanner…";loadScanLib().catch(()=>{});return;}
   /* phones and tablets: straight to the camera for a photo; the live scanner is the backup */
@@ -5312,7 +5329,7 @@ function scanCode(title,hint){return new Promise(resolve=>{
     let codes=[txt];
     if(shot){msg.textContent="Got it. Checking the picture for the other code…";
       try{const more=await Promise.race([decodePhoto(new File([shot],"frame.jpg",{type:"image/jpeg"})),new Promise(r=>setTimeout(()=>r([]),6000))]);more.forEach(m=>{if(!codes.includes(m))codes.push(m);});}catch(e){}}
-    finish(codes,shot);};
+    got(codes,shot);};
   function startLive(){if(live||done)return;live=true;area.style.display="";msg.textContent="Starting camera…";
   loadScanLib().then(async()=>{if(done)return;
     qr=new Html5Qrcode("scanArea",{verbose:false,formatsToSupport:SCAN_FMTS(),experimentalFeatures:{useBarCodeDetectorIfSupported:true}});
@@ -5542,7 +5559,7 @@ function ckSheet(jid,cid,back,focus){if(back)ckBack={cid,fn:back};else if(!ckBac
       box.append(h("div",{class:"ckrow"+(v?" ok":""),"data-ck":k},h("div",{class:"ckl"},h("strong",{},l),v?h("div",{class:"mono ckv"},v):h("div",{class:"status"},"Not scanned"),
           v&&ck[k+"By"]?h("div",{class:"status"},"Scanned by "+realName(ck[k+"By"])+(ck[k+"At"]?" · "+fmt(new Date(ck[k+"At"]),{month:"short",day:"numeric"})+" "+fmtTime(ck[k+"At"]):"")):null,
           pf?h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>openDoc(pf,()=>ckSheet(jid,cid))},"📷 View scan photo"):null),
-        can?h("div",{class:"ckb"},h("button",{type:"button",class:"btn small"+(v?" ghost":""),onclick:async()=>{const r=await scanCode(l,hint);if(!r.codes.length)return;await applyCodesToCk(jid,cid,r.codes,r.photo,k);draw();}},v?"Rescan":(isLaptop()?"Scan":"📷 Scan")),
+        can?h("div",{class:"ckb"},h("button",{type:"button",class:"btn small"+(v?" ghost":""),onclick:async()=>{const pr=k==="serial"||k==="qr",r=await scanCode(l,hint,{pair:pr});if(!r.codes.length)return;await applyCodesToCk(jid,cid,r.codes,r.photo,k);if(r.photos.length>1)await saveExtraPhotos(jid,cid,r.photos.slice(1));draw();}},v?"Rescan":(isLaptop()?"Scan":"📷 Scan")),
           v?h("button",{type:"button",class:"linkbtn",onclick:async()=>{const j2=S.jobs.find(x=>x.id===jid),cur=Object.assign({},ckOf(j2,cid));delete cur[k];await saveCk(j2,cid,cur);draw();}},"Clear"):null,
           v&&(MGR()||ck[k+"By"]===myId)?h("button",{type:"button",class:"linkbtn",onclick:async()=>{const id=await moveScanPhoto(jid,cid,...(ck[k+"Photo"]&&S.files.some(f=>f.id===ck[k+"Photo"])?[ck[k+"Photo"]]:[null,[k]]));if(id)draw();}},"Wrong cable?"):null):null));});
     if(probs.length)box.append(h("div",{class:"ckwarn"},probs.map(p=>h("div",{},"⚠ "+p))));
@@ -5685,21 +5702,26 @@ function scanBar(j){const cs=cablesOf(j),sc=cs.filter(c=>ckScanN(ckOf(j,c.id))==
     h("span",{class:"status"},sc+"/"+cs.length+" fully scanned · "+ckd+"/"+cs.length+" check lists done"+(bad?" · ":"")),
     hasKeyboardScanner()?h("span",{class:"status",title:"USB or Bluetooth barcode scanners work on this page: just scan"},"⌨ Handheld scanner ready"):null,bad?h("span",{style:"color:var(--over);font-weight:600;font-size:.82rem"},"⚠ "+bad+" to fix"):null);}
 /* scan with the cable picked first: pick it (same finder as everywhere, your last way of finding is remembered), then the camera opens for that cable */
+/* the 2nd photo when the S/N and QR took two photos: saved with the cable too */
+async function saveExtraPhotos(jid,cid,photos){const j=S.jobs.find(x=>x.id===jid),c=j&&cablesOf(j).find(x=>x.id===cid);if(!c||!photos||!photos.length)return;
+  const cur=Object.assign({},ckOf(j,cid)),add=[];for(const p of photos){const id=await savePhotoToCable(j,c,p,["serial","qr"].filter(f=>cur[f]));if(id)add.push({id,at:Date.now(),by:myId||"",what:[]});}
+  if(add.length){cur.photos=[...(cur.photos||[]),...add];await saveCk(j,cid,cur);}}
 async function scanPickedCable(jid,c,end){const j=S.jobs.find(x=>x.id===jid);if(!j||!c)return;
   const ck=ckOf(j,c.id),need=[!ck.serial||!ck.qr?"S/N barcode and label QR":"",!ck.src&&end!=="dst"?"source enclosure":"",!ck.dst&&end!=="src"?"destination enclosure":""].filter(Boolean);
-  const r=await scanCode("Scan "+c.name,need.length?need.join(" · "):"anything on "+c.name);if(!r.codes.length)return;
-  await applyCodesToCk(jid,c.id,r.codes,r.photo,end==="src"||end==="dst"?end:"");}
+  const r=await scanCode("Scan "+c.name,need.length?need.join(" · "):"anything on "+c.name,{pair:!ck.serial||!ck.qr});if(!r.codes.length)return;
+  await applyCodesToCk(jid,c.id,r.codes,r.photo,end==="src"||end==="dst"?end:"");
+  if(r.photos.length>1)await saveExtraPhotos(jid,c.id,r.photos.slice(1));}
 async function scanFindCable(jid,pre){let codes,photo=null;
   if(!pre){const j=S.jobs.find(x=>x.id===jid);if(!j)return;const pick=await chooseCable(j,{scanFirst:true});if(!pick)return;
     if(pick.c){await scanPickedCable(jid,pick.c,pick.end);closeSheet();setTimeout(()=>ckSheet(jid,pick.c.id),60);return;}}
-  if(pre)codes=[pre];else{const r=await scanCode("Scan a cable","the cable's S/N barcode and label QR");codes=r.codes;photo=r.photo;}
+  let extra=[];if(pre)codes=[pre];else{const r=await scanCode("Scan a cable","the cable's S/N barcode and label QR",{pair:true});codes=r.codes;photo=r.photo;extra=(r.photos||[]).slice(1);}
   if(!codes.length)return;const j=S.jobs.find(x=>x.id===jid);if(!j)return;
   const keys=new Set();codes.forEach(v=>{v=String(v).trim();keys.add(v);const sn=snFromUrl(v);if(sn)keys.add(sn);});
   const c=cablesOf(j).find(c=>{const ck=ckOf(j,c.id);return keys.has(String(ck.serial||"").trim())||keys.has(String(ck.qr||"").trim())||keys.has((c.name||"").trim());});
-  if(c){const byName=codes.length===1&&!photo&&String(codes[0]).trim()===(c.name||"").trim();if(!byName)await applyCodesToCk(jid,c.id,codes,photo,"");closeSheet();setTimeout(()=>ckSheet(jid,c.id),60);return;}
+  if(c){const byName=codes.length===1&&!photo&&String(codes[0]).trim()===(c.name||"").trim();if(!byName){await applyCodesToCk(jid,c.id,codes,photo,"");if(extra.length)await saveExtraPhotos(jid,c.id,extra);}closeSheet();setTimeout(()=>ckSheet(jid,c.id),60);return;}
   const sn=[...keys].find(k=>/^\d{6,}$/.test(k))||codes[0];
   const free=cablesOf(j).filter(c=>!ckOf(j,c.id).serial),rest=cablesOf(j).filter(c=>ckOf(j,c.id).serial);
-  const link=async c=>{closeSheet();await applyCodesToCk(jid,c.id,codes,photo,"serial");setTimeout(()=>ckSheet(jid,c.id),60);};
+  const link=async c=>{closeSheet();await applyCodesToCk(jid,c.id,codes,photo,"serial");if(extra.length)await saveExtraPhotos(jid,c.id,extra);setTimeout(()=>ckSheet(jid,c.id),60);};
   openView("Which cable is this?",[h("div",{class:"full stack"},h("div",{class:"panel"},h("div",{class:"status"},"Scanned"+(codes.length>1?" ("+codes.length+" codes)":"")),codes.map(v=>h("div",{class:"mono",style:"overflow-wrap:anywhere;font-size:.82rem"},v))),
     h("p",{class:"status",style:"margin:0"},"Serial "+sn+" isn't on a cable yet. Tap the cable it belongs to."+(photo?" The photo will be saved with it.":"")),
     free.map(c=>h("button",{type:"button",class:"moreitem",onclick:()=>link(c)},h("span",{},"🧵"),h("span",{},h("strong",{},c.name),h("small",{},[rowOf(c),c.from&&c.to?c.from+" → "+c.to:""].filter(Boolean).join(" · ")||"Not scanned yet")),h("span",{class:"status"},"›"))),
@@ -6733,8 +6755,8 @@ function scanTodoSheet(jid,sid,filt){
   wrap.addEventListener("click",e=>{if(e.target===wrap)close();});
   const qIn=h("input",{type:"search",class:"full-in",placeholder:"Search: BLK, rack, PP, from/to…","aria-label":"Search cables",autocomplete:"off"});qIn.addEventListener("input",()=>{q=qIn.value;draw();});
   const body=h("div",{style:"overflow:auto;flex:1;min-height:0;display:flex;flex-direction:column;gap:6px"});
-  async function doScan(j,c,k){if(busy)return;busy=true;try{const lab=CK_SCANS.find(x=>x[0]===k)||[k,k,""];const r=await scanCode(c.name+" · "+lab[1],lab[2]);
-      if(r&&r.codes&&r.codes.length)await applyCodesToCk(jid,c.id,r.codes,r.photo,k);}finally{busy=false;draw();}}
+  async function doScan(j,c,k){if(busy)return;busy=true;try{const lab=CK_SCANS.find(x=>x[0]===k)||[k,k,""];const pr=k==="serial"||k==="qr",r=await scanCode(c.name+" · "+lab[1],lab[2],{pair:pr});
+      if(r&&r.codes&&r.codes.length){await applyCodesToCk(jid,c.id,r.codes,r.photo,k);if(r.photos.length>1)await saveExtraPhotos(jid,c.id,r.photos.slice(1));}}finally{busy=false;draw();}}
   function draw(){const j=S.jobs.find(x=>x.id===jid),st=j&&stepsOf(j).find(x=>x.id===sid);if(!st){close();return;}
     const kinds=scanKindsFor(j,sid),cs=(filt?cablesOf(j).filter(filt):cablesOf(j)).filter(c=>cableMatch(j,c,q));
     const todo=cs.filter(c=>!markOf(j,c.id,sid)),done=cs.filter(c=>markOf(j,c.id,sid));
