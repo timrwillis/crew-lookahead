@@ -6220,16 +6220,41 @@ function ciMatch(ix,v,onlyK){const n=ciN1(v);if(n.length<2)return null;
   /* last resort, only for one-number names: same letters and the same last number ("FBR BLK 7" ↔ "SFBR-JU2-7") */
   return one((ix.byLast.get(t.d[t.d.length-1])||[]).filter(e=>ciLetIn(e.t.l,t.l)))||r;}
 /* rows = [{y, cells:[text…]}] in reading order. Returns {cols, recs:[{key,cable,vals}], keyCol, how, miss} */
+/* number offset: the file and the job count the same cables differently ("SFBR-JU2-1" = "ST-FBR-JU2-37").
+   Tries every offset that keeps the zone numbers the same and keeps the one whose other columns agree most (ODF, priority, row…). */
+const ciNum=v=>{const s=String(v||"").trim();const m=s.match(/^(.*?[A-Za-z].*?)(\d+)\s*$/);if(!m||s.length>40)return null;return {n:+m[2],pd:(m[1].match(/\d+/g)||[]).map(x=>String(+x)).join(","),pre:m[1]};};
+function ciOffset(rows,j,force){const cs=cablesOf(j),cm=new Map(),nc=Math.max(0,...rows.map(r=>r.cells.length));
+  cs.forEach(c=>{const p=ciNum(c.name);if(p)cm.set(p.pd+"|"+p.n,c);});if(!cm.size)return null;
+  const cvals=new Map(cs.map(c=>{const vs=[c.rack,c.from,c.to,c.label,c.type,...Object.values(c.extra||{})].map(x=>String(x||"")).filter(Boolean);return [c.id,{n1:vs.map(ciN1),dg:vs.map(x=>x.replace(/\D/g,""))}];}));
+  const agree=(r,c,kc)=>{let s=0;const V=cvals.get(c.id);r.cells.forEach((v,i)=>{if(i===kc)return;const a=ciN1(v);if(a.length<2)return;const d=String(v).replace(/\D/g,"");
+    if(V.n1.includes(a)||(d.length>=3&&/[-.]/.test(String(v))&&V.dg.some(x=>x.length>=d.length&&x.endsWith(d))))s++;});return s;};
+  let best=null;
+  for(let c=0;c<nc;c++){if(force&&force.col!=null&&force.col!==c)continue;
+    const ps=rows.map(r=>({r,p:ciNum(r.cells[c])})).filter(x=>x.p);if(ps.length<2)continue;
+    const ds=new Set();if(force&&force.d!=null)ds.add(force.d);else ps.forEach(x=>cs.forEach(cb=>{const q=ciNum(cb.name);if(q&&q.pd===x.p.pd)ds.add(q.n-x.p.n);}));
+    ds.forEach(d=>{let hits=0,sc=0;const used=new Set();ps.forEach(x=>{const cb=cm.get(x.p.pd+"|"+(x.p.n+d));if(cb&&!used.has(cb.id)){used.add(cb.id);hits++;sc+=agree(x.r,cb,c);}});
+      if(!hits)return;const score=sc*100+hits;if(!best||score>best.score)best={col:c,d,hits,sc,score,of:ps.length,docPre:ps[0].p.pre};});}
+  if(!best)return null;
+  if(!(force&&force.d!=null)&&best.hits<Math.max(3,best.of*0.5))return null;
+  const c0=cs.map(c=>ciNum(c.name)).find(Boolean);best.cabPre=c0?c0.pre:"";
+  best.map=v=>{const p=ciNum(v);if(!p)return null;const cb=cm.get(p.pd+"|"+(p.n+best.d));return cb?{c:cb,k:"name",l:"Cable ID"}:null;};
+  return best;}
 function ciAnalyze(rows,j,force){const ix=ciIndex(j),nc=Math.max(0,...rows.map(r=>r.cells.length));
   let best={col:-1,n:0,k:""};
-  for(let c=0;c<nc;c++){if(force&&force.col!=null&&force.col!==c)continue;let n=0;const ks={};
+  for(let c=0;c<nc;c++){if(force&&(force.d!=null||(force.col!=null&&force.col!==c)))continue;let n=0;const ks={};
     let fill=0;rows.forEach(r=>{const m=ciMatch(ix,r.cells[c],force&&force.k);if(m&&m!=="many"){n++;fill+=r.cells.filter(Boolean).length;ks[m.k]=(ks[m.k]||0)+1;}});
     /* most matches wins; on a tie, the column whose matches sit on the fullest lines (the record's main line) */
     const sc=n*1000+Math.min(999,n?fill/n*10:0);
     if(n&&sc>(best.sc||0))best={col:c,n,sc,k:Object.keys(ks).sort((a,b)=>ks[b]-ks[a])[0]};}
+  /* names don't line up: try matching by number with an offset */
+  const keyish=rows.filter(r=>r.cells.some(v=>ciNum(v))).length;let off=null;
+  if(force&&force.d!=null)off=ciOffset(rows,j,force);
+  else if(best.n<Math.max(3,keyish*0.5)){const o=ciOffset(rows,j,null);if(o&&o.hits>best.n)off=o;}
+  let mf=v=>ciMatch(ix,v,force&&force.k);
+  if(off){best={col:off.col,n:off.hits,k:"name"};mf=off.map;}
   if(best.col<0)return {cols:[],recs:[],keyCol:-1,miss:[]};
   const kc=best.col,keyRows=[];
-  rows.forEach((r,i)=>{const m=ciMatch(ix,r.cells[kc],force&&force.k);if(m&&m!=="many")keyRows.push({i,y:r.y,m});});
+  rows.forEach((r,i)=>{const m=mf(r.cells[kc]);if(m&&m!=="many")keyRows.push({i,y:r.y,m});});
   /* a key line could also be a partner line of the same record (e.g. a two-line cell): keep the first of a run with the same cable */
   const ky=keyRows.filter((k,x)=>!(x&&keyRows[x-1].m.c.id===k.m.c.id&&k.i===keyRows[x-1].i+1));
   const gaps=ky.slice(1).map((k,x)=>k.y-ky[x].y).filter(g=>g>0).sort((a,b)=>a-b),gap=gaps.length?gaps[Math.floor(gaps.length/2)]:2;
@@ -6244,7 +6269,7 @@ function ciAnalyze(rows,j,force){const ix=ciIndex(j),nc=Math.max(0,...rows.map(r
   /* header = the last full-ish row above the first record that isn't a cable (3+ cells, mostly words) */
   const firstA=anchors.length?anchors[0].y:0;let headY=-1e9;
   rows.forEach(r=>{if(r.y>=firstA)return;const f=r.cells.map(x=>String(x||"").trim()).filter(Boolean);
-    if(f.length>=3&&f.filter(x=>/[A-Za-z]/.test(x)).length>=f.length*0.6&&!ciMatch(ix,r.cells[kc]))headY=Math.max(headY,r.y);});
+    if(f.length>=3&&f.filter(x=>/[A-Za-z]/.test(x)).length>=f.length*0.6&&!mf(r.cells[kc]))headY=Math.max(headY,r.y);});
   const headRows=[];
   rows.forEach((r,i)=>{if(r.y<=headY){headRows.push(r);return;}let bi=-1,bd=1e9;anchors.forEach((a,x)=>{const d=Math.abs(a.y-r.y)+(a.y>r.y?0.001:0);if(d<bd){bd=d;bi=x;}});
     if(bi<0||bd>thr){if(r.y<firstY)headRows.push(r);return;}
@@ -6260,7 +6285,7 @@ break;}}
   names.forEach((n,c)=>{const same=names.map((x,i)=>[x,i]).filter(x=>x[0].toLowerCase()===n.toLowerCase());if(same.length>1)same.forEach(([,i],k)=>{if(k)names[i]=n+" ("+(k+1)+")";});});
   recs.forEach(r=>{r.vals=r.parts.map(p=>p.join(" ").replace(/\s+/g," ").trim());delete r.parts;});
   const fld=(ix.ent.find(e=>e.k===best.k)||{}).l||"";
-  return {cols:names,recs,keyCol:kc,how:{col:names[kc],field:fld,k:best.k},nc};}
+  return {cols:names,recs,keyCol:kc,how:{col:names[kc],field:fld||"Cable ID",k:best.k,off:off?{d:off.d,docPre:off.docPre,cabPre:off.cabPre,sc:off.sc}:null},nc};}
 /* ---- turning files into rows ---- */
 function ciRowsFromSheet(aoa){return aoa.map((r,i)=>({y:i,cells:(r||[]).map(x=>x==null?"":String(x).replace(/\s*\n\s*/g," ").trim())}));}
 /* positioned words (PDF text or OCR) → rows with columns. items: {s,x,w,y,h} with y measured from the top */
@@ -6431,6 +6456,12 @@ function cableInfoImport(jid){
       h("div",{class:"panel stack",style:"gap:6px"},
         h("div",{},h("strong",{style:"color:var(--ok)"},"✓ "+new Set(ok.map(r=>r.cable.id)).size+" of "+cablesOf(j).length+" cables matched"),miss.length?h("span",{style:"color:var(--over)"}," · "+miss.length+" rows not found"):null,dupe?h("span",{class:"status"}," · "+dupe+" listed twice (last one wins)"):null),
         h("div",{style:"display:flex;gap:6px;align-items:center;flex-wrap:wrap"},h("span",{class:"status"},"Matched by"),keySel,h("span",{class:"status"},"↔ "+(res.how.field||"cable"))),
+        res.how.off?(()=>{const o=res.how.off,sg=d=>(d>=0?"+":"−")+Math.abs(d),bump=k=>{force={col:res.keyCol,d:o.d+k};pick=null;run();};
+          return h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px;border:1px dashed var(--line);border-radius:8px"},
+            h("span",{},"By number: file’s ",h("strong",{},o.docPre+"n")," = cable ",h("strong",{},o.cabPre+"n "+sg(o.d))),
+            h("button",{type:"button",class:"btn ghost small","aria-label":"Offset minus one",onclick:()=>bump(-1)},"−1"),
+            h("button",{type:"button",class:"btn ghost small","aria-label":"Offset plus one",onclick:()=>bump(1)},"+1"),
+            h("span",{class:"status"},o.sc?"Other columns agree on "+o.sc+" values.":"Check a few rows below before adding."));})():null,
         miss.length?h("details",{},h("summary",{class:"status"},"Rows not found ("+miss.length+")"),h("p",{class:"status",style:"margin:4px 0 0"},miss.slice(0,60).map(r=>r.key).join(", ")+(miss.length>60?" …":""))):null),
       h("div",{class:"flabel"},"Columns to add to each cable"),
       h("div",{class:"chips",style:"gap:6px"},cols.map(x=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(pick.has(x.n)),onclick:()=>{if(pick.has(x.n))pick.delete(x.n);else pick.add(x.n);run();}},x.n))),
