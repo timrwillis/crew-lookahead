@@ -9,6 +9,7 @@ Live at https://timrwillis.github.io/crew-lookahead (GitHub Pages from `main` of
 - `firebase-config.js` — public Firebase web config (project `workflow-98636`).
 - `sw.js` — service worker (notifications, install).
 - `practice.js` — Practice board: loaded only with `?practice=1` (`&as=crew` = tech view, `&as=new` = brand-new user with no company). Swaps `window.firebase` for an in-browser fake saved in localStorage `cl_practice_db_v4`, seeded with a made-up company `po`/crew `pc` and crew/jobs (public file: never real names or sites). `window.CL_PRACTICE` {reset,exit,switchTo}; notifications and the setup popup are off in practice. Entry: avatar sheet → 🧪 Practice board (managers). If you add Firestore calls the fake doesn't support, add them there.
+- `theme.css` — the design system (Dec 2026 "new look", Safety Orange): color/font/radius variables for light + dark, loaded after the main `<style>` so it wins. Change colors there, not in index.html. Fonts (Inter, JetBrains Mono) are self-hosted in `fonts/` — no Google Fonts. Dark is the main look: bg #0b0f14, panels #121821, borders #232d3a, accent #ff7a1a (light mode accent #c2410c); blue = in progress/locked, green = done, red = problem. Flat cards (border, no shadow).
 - `import-data.json` — only `hoursPlan` now. Never put names or site info here: it's public.
 
 ## Companies and crews (Nov 2026, for selling)

@@ -1,0 +1,68 @@
+/* Crew Lookahead — theme (the design system).
+   Every color, font and corner size the app uses comes from the variables below.
+   To rebrand: change --accent (and --accent-ink, the text color on top of it) in each block.
+   Loaded after the main <style> in index.html, so anything here wins. */
+
+/* Fonts live in this repo (fonts/), so nothing loads from Google or anywhere else. */
+@font-face{font-family:"Inter";font-style:normal;font-weight:400;font-display:swap;src:url(fonts/inter-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-style:normal;font-weight:500;font-display:swap;src:url(fonts/inter-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-style:normal;font-weight:600;font-display:swap;src:url(fonts/inter-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-style:normal;font-weight:700;font-display:swap;src:url(fonts/inter-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:400;font-display:swap;src:url(fonts/jetbrains-mono-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:500;font-display:swap;src:url(fonts/jetbrains-mono-latin-500-normal.woff2) format("woff2")}
+
+/* ---------- Tokens: light ---------- */
+:root,
+:root[data-theme="light"]{
+  --bg:#f3f5f8; --panel:#ffffff; --raise:#eaeef3; --ink:#111821; --muted:#55616f; --line:#dde3ea;
+  --accent:#c2410c; --accent-ink:#ffffff; --soft:#fdeee4;
+  --idea:#8a96a4; --likely:#b7791f; --amber-ink:#8a5a00; --locked:#2563eb; --over:#c62828; --over-soft:#fde8e7;
+  --ok:#2f8a57; --ok-soft:#e2f2e8; --quick:#7b4ac4; --quick-soft:#efe7fa;
+  --f-display:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-body:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
+  --r-card:16px; --r-ctl:10px;
+}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){
+  --bg:#f3f5f8; --panel:#ffffff; --raise:#eaeef3; --ink:#111821; --muted:#55616f; --line:#dde3ea;
+  --accent:#c2410c; --accent-ink:#ffffff; --soft:#fdeee4}}
+
+/* ---------- Tokens: dark (the main look) ---------- */
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0b0f14; --panel:#121821; --raise:#1c2430; --ink:#e6edf3; --muted:#8b98a9; --line:#232d3a;
+  --accent:#ff7a1a; --accent-ink:#0b0f14; --soft:#2a1a0e;
+  --idea:#5b6676; --likely:#e3b341; --amber-ink:#f0c060; --locked:#4c9aff; --over:#f85149; --over-soft:#3a1d1c;
+  --ok:#3fb950; --ok-soft:#14301f; --quick:#b896f0; --quick-soft:#2a2140; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0b0f14; --panel:#121821; --raise:#1c2430; --ink:#e6edf3; --muted:#8b98a9; --line:#232d3a;
+  --accent:#ff7a1a; --accent-ink:#0b0f14; --soft:#2a1a0e;
+  --idea:#5b6676; --likely:#e3b341; --amber-ink:#f0c060; --locked:#4c9aff; --over:#f85149; --over-soft:#3a1d1c;
+  --ok:#3fb950; --ok-soft:#14301f; --quick:#b896f0; --quick-soft:#2a2140; color-scheme:dark}
+
+/* ---------- Type ---------- */
+body{font-feature-settings:"cv11","ss01";letter-spacing:-.005em}
+h1,h2,.jhead h3{text-transform:none;letter-spacing:-.015em;font-weight:700}
+h1{font-size:2rem}
+h2{font-size:1.15rem}
+.dph h3{font-size:.78rem;font-weight:600;letter-spacing:.08em;color:var(--muted)}
+.nav .lbl,.dayhd button{text-transform:none;letter-spacing:-.01em}
+.dn{font-weight:700;letter-spacing:-.02em}
+
+/* ---------- Surfaces: flat cards, thin borders, no drop shadows ---------- */
+.panel,.dpanel,.card,.wcard,.moreitem,.flow,.brick{box-shadow:none}
+.dpanel,.flow{border-radius:var(--r-card)}
+.dpanel.link:hover{box-shadow:none;border-color:var(--accent)}
+.wcard.main{box-shadow:none}
+
+/* ---------- Controls ---------- */
+.btn{border-radius:var(--r-ctl);min-height:40px}
+.btn.small{min-height:32px;border-radius:8px}
+.btn.ghost{background:transparent;border-color:var(--line)}
+.btn.ghost:hover{border-color:var(--accent)}
+.tab[aria-selected="true"]{background:var(--raise);color:var(--accent)}
+.subnav button[aria-pressed="true"]{box-shadow:none;background:var(--raise);color:var(--ink)}
+.fab{box-shadow:0 6px 20px rgba(0,0,0,.35)}
+@media (max-width:760px){
+  .tab[aria-selected="true"]{background:transparent;color:var(--accent)}
+  .tabs{box-shadow:none}
+}
