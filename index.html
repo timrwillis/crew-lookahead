@@ -6415,12 +6415,25 @@ function ptCombine(tables){const flags=new Set(),fixed={n:0};
   const fl=new Set();flags.forEach(k=>{const [r,c]=k.split(",").map(Number);if(remap[c]!=null)fl.add(r+","+remap[c]);});
   return {rows,flags:fl,fixed:fixed.n};}
 
+/* zone guard: a letters+number piece that every cable name on the job shares (JU2, MCI12…). A file row with the same letters but
+   another number (JU1) belongs to a different zone and is never matched on its own. */
+function ciZones(j){const cs=cablesOf(j);if(cs.length<2)return {};const cnt={};
+  cs.forEach(c=>{const seen=new Set();String(c.name||"").toUpperCase().split(/[^A-Z0-9]+/).forEach(w=>{const m=w.match(/^([A-Z]{1,4})(\d{1,2})$/);if(m&&!seen.has(m[1])){seen.add(m[1]);(cnt[m[1]]=cnt[m[1]]||{})[m[2]]=(cnt[m[1]][m[2]]||0)+1;}});});
+  const z={};Object.entries(cnt).forEach(([L,o])=>{const e=Object.entries(o);if(e.length===1&&e[0][1]>=cs.length*0.8)z[L]=e[0][0];});return z;}
+function ciZoneBad(z,vals){for(const v of vals)for(const w of String(v||"").toUpperCase().split(/[^A-Z0-9]+/)){const m=w.match(/^([A-Z]{1,4})(\d{1,2})$/);
+  if(m&&z[m[1]]!=null&&m[2]!==z[m[1]])return "Zone "+w+" — this job is "+m[1]+z[m[1]];}return "";}
+/* flag (not block): the row's ODF doesn't fit the cable's rack (ODF 4-17 vs MCI12-4-21) */
+function ciOdfFlag(r,c,kc){const pr=x=>{const m=String(x||"").match(/(\d+)-(\d+)\s*$/);return m?m[1]+"-"+m[2]:"";};
+  const cab=pr(c.rack)||pr(c.from);if(!cab)return "";const v=r.vals.find((x,i)=>i!==kc&&/\bODF\b/i.test(String(x||"")));if(!v)return "";
+  const d=pr(v);return d&&d!==cab?"File says "+String(v).trim()+", cable is on "+(c.rack||c.from):"";}
 function cableInfoImport(jid){
   const j0=S.jobs.find(x=>x.id===jid);if(!j0)return;
   const box=h("div",{class:"full stack",style:"gap:10px"}),out=h("div",{class:"stack",style:"gap:10px"}),msg=h("p",{class:"status",style:"margin:0"});
   const file=h("input",{type:"file",id:"ciFile",accept:".xlsx,.xls,.csv,.tsv,.txt,.pdf,image/*"});
   const paste=h("textarea",{id:"ciPaste",placeholder:"Or copy the cells in Excel / Google Sheets and paste here",style:"min-height:60px;font-size:.85rem"});
-  let groups=null,src="",force=null,res=null,pick=null,keepOld=false,wbk=null,ren={},ovr={};
+  let groups=null,src="",force=null,res=null,pick=null,keepOld=false,wbk=null,ren={},ovr=Object.assign({},j0.importPicks||{}),savePicks=true,newRule="";
+  const rulesOf=()=>(((S.jobs.find(x=>x.id===jid)||{}).importRules||{}).skip||[]);
+  async function setRules(list){try{await db.collection("jobs").doc(jid).update({importRules:{skip:list},updatedAt:Date.now()});}catch(e){writeErr(e);}setTimeout(run,80);}
   const nmOf=x=>(ren[x.n]||x.n).replace(/[.~*\[\]`]/g," ").replace(/\s+/g," ").trim()||x.n;
   const note=t=>{msg.textContent=t;};
   /* one file row + a drop-down of cables to send it to */
@@ -6432,7 +6445,8 @@ function cableInfoImport(jid){
       used.length?h("optgroup",{label:"Already has a row"},used.map(c=>h("option",{value:c.id,selected:r.cable&&r.cable.id===c.id},c.name+"  (← "+taken.get(c.id)+")"))):null);
     sel.addEventListener("change",()=>{ovr[r.key]=sel.value;run();});
     return h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 8px;border:1px solid "+(r.cable?"var(--line)":"var(--over)")+";border-radius:8px"},
-      h("div",{style:"flex:1;min-width:180px"},h("strong",{style:"font-family:var(--f-mono,monospace)"},r.key),r.manual?h("span",{class:"status"}," · set by hand"):null,h("div",{class:"status",style:"font-size:.8rem"},ctx)),
+      h("div",{style:"flex:1;min-width:180px"},h("strong",{style:"font-family:var(--f-mono,monospace)"},r.key),r.manual?h("span",{class:"status"}," · set by hand"):null,h("div",{class:"status",style:"font-size:.8rem"},ctx),
+        r.block?h("div",{style:"font-size:.8rem;color:var(--over);font-weight:600"},"⛔ "+r.block):null,r.flag?h("div",{style:"font-size:.8rem;color:var(--likely,#d97706);font-weight:600"},"⚠ "+r.flag):null),
       h("span",{"aria-hidden":"true"},"→"),sel);}
   function run(){out.textContent="";const j=S.jobs.find(x=>x.id===jid);if(!j||!groups)return;
     /* each page / sheet is read on its own (headers repeat), then put together */
@@ -6442,7 +6456,16 @@ function cableInfoImport(jid){
     if(all)all.recs.forEach(rc=>{while(rc.vals.length<all.cols.length)rc.vals.push("");});
     res=all;note("");
     /* rows you pointed at a cable by hand ("" = skip this row) */
-    if(res)res.recs.forEach(r=>{if(!(r.key in ovr))return;r.manual=true;r.cable=ovr[r.key]?cablesOf(j).find(x=>x.id===ovr[r.key])||null:null;});
+    /* a pick is found under the row's key or any of its other name-like values (the key column can change between imports) */
+    const vCount=new Map();if(res)res.recs.forEach(r=>new Set([r.key,...r.vals].map(v=>String(v||"").trim()).filter(Boolean)).forEach(v=>vCount.set(v,(vCount.get(v)||0)+1)));
+    const pickKey=r=>r.key in ovr?r.key:[r.key,...r.vals].map(v=>String(v||"").trim()).find(v=>v&&vCount.get(v)===1&&v in ovr);
+    if(res)res.recs.forEach(r=>{const k=pickKey(r);if(k==null)return;if(k!==r.key)ovr[r.key]=ovr[k];r.manual=true;r.cable=ovr[k]?cablesOf(j).find(x=>x.id===ovr[k])||null:null;});
+    /* block: your skip rules and other zones (unless you placed the row yourself); flag: ODF doesn't fit the cable */
+    if(res){const Z=ciZones(j),rules=rulesOf();res.recs.forEach(r=>{r.block="";r.flag="";if(r.manual)return;
+        const hit=rules.find(t=>t&&[r.key,...r.vals].some(v=>String(v||"").toUpperCase().includes(t.toUpperCase())));
+        if(hit){r.block="Has “"+hit+"” (your skip rule for this job)";r.cable=null;return;}
+        const z=ciZoneBad(Z,[r.key,...r.vals]);if(z){r.block=z;r.cable=null;}});
+      res.recs.forEach(r=>{if(r.cable)r.flag=ciOdfFlag(r,r.cable,res.keyCol);});}
     if(!res||!res.recs.some(r=>r.cable)){
       /* show both sides so the mismatch is easy to see */
       const g0=(groups||[]).find(g=>g.length)||[],nc=Math.max(0,...g0.map(r=>r.cells.length)),hr=g0.find(r=>r.cells.filter(Boolean).length>=3)||{cells:[]};
@@ -6458,7 +6481,8 @@ function cableInfoImport(jid){
           h("div",{},h("div",{class:"flabel"},"This job's cables are named"),h("div",{style:"font-family:var(--f-mono,monospace)"},names.join(", ")+(cablesOf(j).length>4?" …":""))),
           h("div",{},h("div",{class:"flabel"},"This file has"),docCols.length?docCols.map(x=>h("div",{style:"font-size:.9rem"},h("strong",{},x.n+": "),h("span",{style:"font-family:var(--f-mono,monospace)"},x.v))):h("div",{class:"status"},"No name-like columns found"))),
         h("p",{class:"status",style:"margin:0"},"Check it's the right job, or that the document uses the same names as the cable list (cable ID, label, or from/to). "+(src==="photo"?"For photos: take it straight on, close up, in good light, or use the Excel/PDF version.":"")));return;}
-    const recs=res.recs,ok=recs.filter(r=>r.cable),miss=recs.filter(r=>!r.cable),dupe=ok.length-new Set(ok.map(r=>r.cable.id)).size;
+    const recs=res.recs,ok=recs.filter(r=>r.cable),miss=recs.filter(r=>!r.cable&&!r.block),blocked=recs.filter(r=>!r.cable&&r.block),flagged=ok.filter(r=>r.flag),dupe=ok.length-new Set(ok.map(r=>r.cable.id)).size;
+    const usedPicks=recs.filter(r=>r.manual&&[r.key,...r.vals].some(v=>{v=String(v||"").trim();return v&&vCount.get(v)===1&&(j.importPicks||{})[v]!=null;})).length;
     const cols=res.cols.map((n,c)=>({n,c})).filter(x=>x.c!==res.keyCol&&ok.some(r=>r.vals[x.c]));
     if(!pick)pick=new Set(cols.map(x=>x.n));
     const existing=(c,n)=>String((c.extra||{})[n]||"").trim();
@@ -6475,6 +6499,17 @@ function cableInfoImport(jid){
             h("button",{type:"button",class:"btn ghost small","aria-label":"Offset minus one",onclick:()=>bump(-1)},"−1"),
             h("button",{type:"button",class:"btn ghost small","aria-label":"Offset plus one",onclick:()=>bump(1)},"+1"),
             h("span",{class:"status"},o.sc?"Other columns agree on "+o.sc+" values.":"Check a few rows below before adding."));})():null,
+        usedPicks?h("p",{class:"status",style:"margin:0"},"Used "+usedPicks+" pick"+(usedPicks===1?"":"s")+" you made last time on this job. ",h("button",{type:"button",class:"linkbtn",onclick:async()=>{Object.keys(j.importPicks||{}).forEach(k=>delete ovr[k]);try{await db.collection("jobs").doc(jid).update({importPicks:{},updatedAt:Date.now()});}catch(e){}setTimeout(run,80);}},"Forget them")):null,
+        blocked.length?h("div",{class:"stack",style:"gap:6px;margin-top:4px"},h("strong",{style:"color:var(--over)"},"⛔ Not for this job ("+blocked.length+"): left out"),
+          h("p",{class:"status",style:"margin:0"},"They won't be added. If one really belongs here, pick its cable."),
+          ...blocked.map(r=>{const holder=cablesOf(j).find(c=>Object.values(c.extra||{}).some(v=>String(v).trim()===r.key));
+            const row=rowPick(r,j,ok);if(!holder)return row;
+            return h("div",{class:"stack",style:"gap:4px"},row,h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-left:8px"},h("span",{class:"status",style:"color:var(--over)"},"This row's info is already on "+holder.name+" from an earlier import."),
+              h("button",{type:"button",class:"btn ghost small",onclick:async()=>{const jj=S.jobs.find(x=>x.id===jid);if(!jj||!confirm("Take "+r.key+"'s info off "+holder.name+"?"))return;const vals=new Set([r.key,...r.vals].map(v=>String(v||"").trim()).filter(Boolean));
+                const cables=cablesOf(jj).map(c=>{if(c.id!==holder.id)return c;const ex={};Object.entries(c.extra||{}).forEach(([k,v])=>{if(!vals.has(String(v).trim()))ex[k]=v;});return Object.assign({},c,{extra:ex});});
+                try{await saveVersion(jj,"Before taking "+r.key+" off "+holder.name);await db.collection("jobs").doc(jid).update({cables,updatedAt:Date.now()});toast("Cleared from "+holder.name);setTimeout(run,120);}catch(e){writeErr(e);}}},"Take it off "+holder.name)));})):null,
+        flagged.length?h("div",{class:"stack",style:"gap:6px;margin-top:4px"},h("strong",{style:"color:var(--likely,#d97706)"},"⚠ Check these ("+flagged.length+")"),
+          h("p",{class:"status",style:"margin:0"},"Matched, but something on the row doesn't fit the cable. They'll be added unless you change or skip them."),...flagged.map(r=>rowPick(r,j,ok))):null,
         (()=>{/* cables in the job that no file row points at: pick a row for them from the cable's side */
           const have=new Set(ok.map(r=>r.cable.id)),none=cablesOf(j).filter(c=>!have.has(c.id));if(!none.length)return null;
           const rowsAll=res.recs;
@@ -6489,6 +6524,16 @@ function cableInfoImport(jid){
         miss.length?h("div",{class:"stack",style:"gap:6px;margin-top:4px"},h("strong",{style:"color:var(--over)"},"Rows not found ("+miss.length+"): pick the cable each one goes to, or leave it on Skip"),
           ...miss.slice(0,40).map(r=>rowPick(r,j,ok))):null,
         ok.length?h("details",{},h("summary",{class:"status"},"Change a match ("+ok.length+" rows)"),h("div",{class:"stack",style:"gap:6px;margin-top:6px"},...ok.map(r=>rowPick(r,j,ok)))):null),
+      (()=>{const rules=rulesOf(),inp=h("input",{id:"ciRule",value:newRule,placeholder:"e.g. JU1",autocomplete:"off",style:"max-width:160px"});inp.addEventListener("input",()=>newRule=inp.value);
+        const add=()=>{const t=newRule.trim();if(!t)return;newRule="";if(!rules.some(x=>x.toLowerCase()===t.toLowerCase()))setRules([...rules,t]);};
+        inp.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();add();}});
+        const cb=h("input",{type:"checkbox",id:"ciRemember",checked:savePicks});cb.addEventListener("change",()=>savePicks=cb.checked);
+        return h("details",{class:"panel",open:!!rules.length},h("summary",{},h("strong",{},"Rules for this job"),rules.length?h("span",{class:"status"}," · skipping rows with "+rules.join(", ")):null),
+          h("div",{class:"stack",style:"gap:8px;margin-top:8px"},
+            h("div",{class:"flabel"},"Always skip rows that contain"),
+            h("div",{class:"chips",style:"gap:6px;align-items:center"},...rules.map(t=>h("button",{type:"button",class:"chipbtn","aria-pressed":"true",title:"Remove this rule",onclick:()=>setRules(rules.filter(x=>x!==t))},t+" ✕")),inp,h("button",{type:"button",class:"btn ghost small",onclick:add},"＋ Add")),
+            h("p",{class:"status",style:"margin:0"},"Other zones (e.g. JU1 on a JU2 job) are already left out on their own."),
+            h("label",{class:"check",for:"ciRemember",style:"text-transform:none;letter-spacing:0"},cb,"Remember the rows I place or skip by hand, for the next import on this job")));})(),
       h("div",{class:"flabel"},"Columns to add to each cable"),
       h("div",{class:"chips",style:"gap:6px"},cols.map(x=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(pick.has(x.n)),onclick:()=>{if(pick.has(x.n))pick.delete(x.n);else pick.add(x.n);run();}},x.n))),
       h("div",{style:"overflow:auto;max-height:40vh;border:1px solid var(--line);border-radius:8px"},h("table",{class:"mtable",style:"font-size:.8rem"},
@@ -6505,10 +6550,13 @@ function cableInfoImport(jid){
       cols.forEach(x=>{const v=r.vals[x.c],k=nmOf(x);if(!v)return;if(keepOld&&String(ex[k]||"").trim())return;if(ex[k]!==v){ex[k]=v;ch=true;}});
       if(!ch)return c;n++;return Object.assign({},c,{extra:ex});});
     if(!n){toast("Nothing new to add");b.disabled=false;return;}
-    try{await saveVersion(j,"Before adding info from "+(src||"a file"));await db.collection("jobs").doc(j.id).update({cables,updatedAt:Date.now()});
+    const upd={cables,updatedAt:Date.now()};if(savePicks){const man={};const nameLike=v=>{v=String(v||"").trim();return v.length>=5&&v.length<40&&/[A-Za-z].*-.*\d/.test(v)&&!/^(ODF|ROW|RU|PP|SPP)\b/i.test(v)&&!/^\d+(\.\d+)?\s*(m|ft|')$/i.test(v)&&!/\d+\/\d+\/\d+/.test(v);};
+      const cnt=new Map();res.recs.forEach(r=>new Set([r.key,...r.vals].map(v=>String(v||"").trim())).forEach(v=>cnt.set(v,(cnt.get(v)||0)+1)));
+      res.recs.forEach(r=>{if(!(r.key in ovr))return;[r.key,...r.vals.filter(nameLike)].map(v=>String(v).trim()).filter(v=>v===r.key||cnt.get(v)===1).forEach(v=>{man[v]=ovr[r.key]||"";});});if(Object.keys(man).length)upd.importPicks=Object.assign({},j.importPicks||{},man);}
+    try{await saveVersion(j,"Before adding info from "+(src||"a file"));await db.collection("jobs").doc(j.id).update(upd);
       logEvent("Added info to "+n+" cables on "+j.name+" from "+(src||"a file"),{ev:"cables",jobId:j.id});toast("Added info to "+n+" cables");closeSheet();setTimeout(()=>cableTable(jid),60);}
     catch(err){writeErr(err);b.disabled=false;}}
-  async function useFile(f){out.textContent="";groups=null;force=null;pick=null;wbk=null;ren={};ovr={};const nm=f.name||"";src=nm;
+  async function useFile(f){out.textContent="";groups=null;force=null;pick=null;wbk=null;ren={};ovr=Object.assign({},((S.jobs.find(x=>x.id===jid)||{}).importPicks)||{});const nm=f.name||"";src=nm;
     try{if(/\.pdf$/i.test(nm)||f.type==="application/pdf"){note("Reading the PDF on this device…");groups=await ciRowsFromPdf(f,note);}
       else if(/^image\//.test(f.type)||/\.(jpe?g|png|heic|heif|webp)$/i.test(nm)){src="photo";groups=await ciRowsFromPhoto(f,note);}
       else if(/\.(csv|tsv|txt)$/i.test(nm)){groups=[ciRowsFromSheet(parseDelimited(await f.text()))];}
@@ -6518,7 +6566,7 @@ function cableInfoImport(jid){
       run();}
     catch(err){note("");toast(src==="photo"?"Couldn't read the photo. Check your signal (the text reader downloads once) and try again.":"Couldn't read that file.");}}
   file.addEventListener("change",()=>{const f=file.files[0];if(f)useFile(f);});
-  paste.addEventListener("input",()=>{const t=paste.value;if(!t.trim())return;src="pasted cells";groups=[ciRowsFromSheet(parseDelimited(t))];force=null;pick=null;ovr={};run();});
+  paste.addEventListener("input",()=>{const t=paste.value;if(!t.trim())return;src="pasted cells";groups=[ciRowsFromSheet(parseDelimited(t))];force=null;pick=null;ovr=Object.assign({},((S.jobs.find(x=>x.id===jid)||{}).importPicks)||{});run();});
   box.append(h("p",{class:"status",style:"margin:0"},"Pick a document with more info about these cables (Excel, CSV, PDF, or a photo of the printout). The app finds the column that names each cable and adds the other columns to the matching cables. It's read on this device, not uploaded."),
     h("div",{class:"field"},h("label",{for:"ciFile"},"Document"),file),paste,msg,out);
   openView("Add info to cables · "+j0.name,[box]);$(".sheet").classList.add("wide");liveSheet=null;sheetBack=()=>cableTable(jid);}
