@@ -7580,7 +7580,7 @@ function cableEditor(j,pre){
     steps.forEach((st,i)=>{const inp=h("input",{type:"text",id:"st-"+i,value:st.name,"aria-label":"Step name"});inp.addEventListener("input",()=>{st.name=inp.value;});inp.addEventListener("change",()=>drawSteps());
       const k=stepKey(st.name),kit=splitTools((crewDoc.stepTools||{})[k]),isOpen=toolOpen.has(i);
       const card=h("div",{class:"stepcard"});stepBox.append(card);
-      card.append(h("div",{class:"crow2"},h("span",{class:"ix"},(i+1)+"."),inp,h("button",{type:"button",class:"btn ghost small","aria-pressed":String(isSplit(st)),title:"Sign-off by part: each person records what part they did",style:"white-space:nowrap",onclick:()=>{st.split=!isSplit(st);drawSteps();}},isSplit(st)?"✎ Sign-off":"✓ Check"),h("button",{type:"button",class:"iconbtn","aria-label":"Move up",disabled:i===0,onclick:()=>{[steps[i-1],steps[i]]=[steps[i],steps[i-1]];drawSteps();}},"↑"),h("button",{type:"button",class:"iconbtn","aria-label":"Remove step",onclick:()=>{steps.splice(i,1);toolOpen.clear();drawSteps();}},"✕")));
+      card.append(h("div",{class:"crow2"},h("span",{class:"ix"},(i+1)+"."),inp,h("button",{type:"button",class:"btn ghost small","aria-pressed":String(isSplit(st)),title:"Sign-off by part: each person records what part they did",style:"white-space:nowrap",onclick:()=>{st.split=!isSplit(st);drawSteps();}},isSplit(st)?"✎ Sign-off":"✓ Check"),h("button",{type:"button",class:"iconbtn","aria-label":"Move up",disabled:i===0,onclick:()=>{[steps[i-1],steps[i]]=[steps[i],steps[i-1]];drawSteps();}},"↑"),h("button",{type:"button",class:"iconbtn","aria-label":"Move down",disabled:i===steps.length-1,onclick:()=>{[steps[i+1],steps[i]]=[steps[i],steps[i+1]];drawSteps();}},"↓"),h("button",{type:"button",class:"iconbtn","aria-label":"Remove step",onclick:()=>{steps.splice(i,1);toolOpen.clear();drawSteps();}},"✕")));
       if(/^scan_/.test(st.id||"")||!k)return;
       card.append(h("button",{type:"button",class:"tlink"+(kit.length?" on":""),"aria-expanded":String(isOpen),onclick:()=>{isOpen?toolOpen.delete(i):toolOpen.add(i);drawSteps();}},kit.length?"🧰 "+kit.join(", "):"🧰 Add tools for "+(st.name||"this step")));
       if(isOpen)card.append(h("div",{class:"tpanel"},h("div",{class:"status"},"Tools for "+(st.name||"this step")+". Saved for every job that has this step."),
@@ -7645,7 +7645,14 @@ function cableEditor(j,pre){
     const jj=Object.assign({},j,{cables,steps,slack});
     matBox.append(materialTable(materialCheck(jj,typeMat),true,(type,id)=>{typeMat[type]=id;drawMat();}),
       h("div",{class:"bulk",style:"margin-top:6px"},h("label",{for:"cbSlack",class:"status"},"Extra for slack/waste %"),sl,h("span",{class:"status"},"Set “Feet per unit” on material items (e.g. 1000 for a box) to compare.")));}
-  const addStep=n=>{if(steps.some(x=>x.name.toLowerCase()===n.toLowerCase()))return;steps.push({id:nid("s"),name:n});drawSteps();};
+  /* one button = one step. If that name is already a step, ask and add a numbered copy ("Labeled 2") instead of silently doing nothing.
+     Sets (Cat6/Fiber) skip names the job already has. The new step lands at the bottom, scrolled to and selected (↑ moves it up). */
+  const addStep=(n,one)=>{const ex=steps.findIndex(x=>x.name.trim().toLowerCase()===n.toLowerCase());
+    if(ex>=0){if(!one)return false;if(!confirm("\""+n+"\" is already step "+(ex+1)+" on this job.\n\nAdd another "+n+" step?"))return false;
+      let k=2;while(steps.some(x=>x.name.trim().toLowerCase()===(n+" "+k).toLowerCase()))k++;n=n+" "+k;}
+    steps.push({id:nid("s"),name:n});drawSteps();
+    if(one!==false)setTimeout(()=>{const el=document.getElementById("st-"+(steps.length-1));if(el){el.scrollIntoView({block:"center",behavior:"smooth"});el.focus();el.select();}},30);return true;};
+  const addSet=set=>{const n=set.filter(x=>addStep(x,false)).length;toast(n?"Added "+n+" step"+(n>1?"s":""):"Those steps are already on this job");};
   const addRecs=(recs,replace)=>{const oldId=new Map(cables.map(c=>[c.name,c.id]));if(replace)cables=[];const byName=new Map(cables.map(c=>[c.name,c]));let add=0,upd=0;
     recs.forEach(r=>{const name=(r.name||"").trim();if(!name)return;const ex=byName.get(name);if(r.tagOnly&&!ex)return;const data={};["rack","pull","len","type","from","to","note","sheet","tag"].forEach(k=>{if(r[k]!=null&&String(r[k]).trim()!=="")data[k]=String(r[k]).trim();});if(Array.isArray(r.label))data.label=r.label.slice();if(r.extra&&typeof r.extra==="object")data.extra=Object.assign({},(ex&&ex.extra)||{},r.extra);
       if(ex){Object.assign(ex,data);upd++;}else{const c=Object.assign({id:(replace&&oldId.get(name))||nid("c"),name},data);cables.push(c);byName.set(name,c);add++;}});
@@ -7686,8 +7693,8 @@ function cableEditor(j,pre){
     h("div",{class:"field full"},h("span",{class:"flabel"},"Job profile"),h("p",{class:"status",style:"margin:0"},"Start from a setup you saved before, or save this one (steps, system order, material) for the next job."),profBox),
     h("div",{class:"field full"},h("span",{class:"flabel"},"Systems, in the order you pull them into each cabinet"),sysBox),
     h("div",{class:"field full"},h("span",{class:"flabel"},"Steps for every cable (in order) · same for every cabinet on this job"),stepBox,
-      h("div",{class:"presets"},h("button",{type:"button",class:"btn small",onclick:()=>CAB_STEPS_DEFAULT.forEach(addStep)},"+ Cat6: Pull → Dress → Terminate → Label → Test"),h("button",{type:"button",class:"btn ghost small",onclick:()=>STD_STEPS.forEach(addStep)},"+ Fiber: Pulled → Dressed → Labeled → Ported → Tested"),STEP_PRESETS.map(n=>h("button",{type:"button",class:"btn ghost small",onclick:()=>addStep(n)},"+ "+n)),
-        h("button",{type:"button",class:"btn ghost small",onclick:()=>{steps.push({id:nid("s"),name:"New step"});drawSteps();}},"+ Other"))),
+      h("div",{class:"presets"},h("button",{type:"button",class:"btn small",onclick:()=>addSet(CAB_STEPS_DEFAULT)},"+ Cat6: Pull → Dress → Terminate → Label → Test"),h("button",{type:"button",class:"btn ghost small",onclick:()=>addSet(STD_STEPS)},"+ Fiber: Pulled → Dressed → Labeled → Ported → Tested"),STEP_PRESETS.map(n=>h("button",{type:"button",class:"btn ghost small",onclick:()=>addStep(n,true)},"+ "+n)),
+        h("button",{type:"button",class:"btn ghost small",onclick:()=>addStep("New step",true)},"+ Other"))),
     h("div",{class:"field full"},h("div",{style:"display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"},h("span",{class:"flabel"},"Cables in pull order · ",cabCount),
       h("div",{style:"display:flex;gap:6px;flex-wrap:wrap"},h("button",{type:"button",class:"btn small",onclick:()=>{lwbWrap.hidden=!lwbWrap.hidden;impWrap.hidden=true;}},"Import label workbook"),
         h("button",{type:"button",class:"btn ghost small",onclick:()=>{impWrap.hidden=!impWrap.hidden;lwbWrap.hidden=true;}},"Import one sheet or CSV"))),lwbWrap,impWrap,cabBox),
