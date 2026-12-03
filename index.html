@@ -2291,9 +2291,19 @@ function sectionStrip(j,d){const ss=sectionsOf(j),m=MGR();if(!ss.length){return 
    Who does what: marks._duty_<taskId> {techId:[stepId]} — anyone on the task can set their own, leads set anyone's.
    A person's check-off grid shows only their steps (they can show all). */
 function sameArea(j,a,b){if(!a||!b||a.id===b.id||!j)return false;const ra=taskRacks(j,a);if(!ra.length)return false;const rb=new Set(taskRacks(j,b));return ra.some(r=>rb.has(r));}
+/* pull lead on a job (job.pullLeads [techId], leads set it): can be on any open task of the job at once (not just the same area),
+   their check-off opens the whole job, and their steps default to the pull-lead set when no one picked steps for them */
+const pullLeadsOf=j=>Array.isArray(j&&j.pullLeads)?j.pullLeads:[];
+const isPullLead=(j,tid)=>!!tid&&pullLeadsOf(j).includes(tid);
+const roamOK=(j,a,b,tid)=>!!(a&&b&&a.id!==b.id)&&(isPullLead(j,tid)||sameArea(j,a,b));
+const plSteps=j=>stepsOf(j).filter(st=>!/term|splice|test|vfl|light|cert/i.test(st.name)||/scan/i.test(st.name)).map(st=>st.id);
+async function setPullLead(j,tid,on){const cur=pullLeadsOf(j),next=on?[...new Set([...cur,tid])]:cur.filter(x=>x!==tid);
+  try{await db.collection("jobs").doc(j.id).update({pullLeads:next,updatedAt:Date.now()});logEvent(techName(tid)+(on?" is pull lead on ":" is no longer pull lead on ")+j.name,{ev:"edit",jobId:j.id});
+    const u=(techById(tid)||{}).uid;if(on&&u)logEvent("You're pull lead on "+j.name+": you can work any task on it, and Check off work shows the whole job.",{ev:"notice",notify:[u],title:"Pull lead",jobId:j.id});
+    toast(techName(tid)+(on?" is pull lead":" is off pull lead"));}catch(e){writeErr(e);}}
 const alsoOf=(j,tid,d)=>{const c=(j.marks||{})["_also_"+tid];return c&&c.at&&iso(new Date(c.at))===d?(c.taskIds||[]):[];};
 function tasksForTech(j,tid,d){const main=taskFor(j,tid,d);if(!main)return [];const al=new Set(alsoOf(j,tid,d));
-  return [main,...tasksOf(j).filter(t=>t.id!==main.id&&taskOpen(t,d)&&!t.doneOn&&!heldOn(t,d)&&!blockedOn(j,t,d)&&(crewOn(t,d).includes(tid)||al.has(t.id))&&sameArea(j,main,t))];}
+  return [main,...tasksOf(j).filter(t=>t.id!==main.id&&taskOpen(t,d)&&!t.doneOn&&!heldOn(t,d)&&!blockedOn(j,t,d)&&(crewOn(t,d).includes(tid)||al.has(t.id))&&roamOK(j,main,t,tid))];}
 const onTaskNow=(j,t,tid,d)=>tasksForTech(j,tid,d).some(x=>x.id===t.id);
 async function addAlso(tid,j,t,off){const d=TODAY();const tasks=tasksOf(j).map(x=>x.id!==t.id?x:(()=>{const y=Object.assign({},x,logChange(x,j.start,endOf(j),d,off?crewOn(x,d).filter(y=>y!==tid):[...new Set([...crewOn(x,d),tid])],false));if(!off)y.crewAt=Object.assign({},y.crewAt||{},{[tid]:1});return y;})());
   await db.collection("jobs").doc(j.id).update({tasks,updatedAt:Date.now()});
@@ -2314,9 +2324,11 @@ function applyAlso(){if(!MGR()||alsoBusy)return;const d=TODAY(),jobsUp=[];
   if(!jobsUp.length)return;alsoBusy=true;Promise.all(jobsUp.map(([id,u])=>db.collection("jobs").doc(id).update(u))).catch(writeErr).finally(()=>{setTimeout(()=>{alsoBusy=false;},3000);});}
 /* who does what */
 const dutiesOf=(j,t)=>Object.assign({},(j.marks||{})["_duty_"+t.id]||{});
-function myStepIds(j,tid,tasks){const out=new Set();let any=false;(tasks||[]).forEach(t=>{const dd=dutiesOf(j,t)[tid];if(Array.isArray(dd)&&dd.length){any=true;dd.forEach(x=>out.add(x));}});return any?out:null;}
+function myStepIds(j,tid,tasks){const out=new Set();let any=false;(tasks||[]).forEach(t=>{const dd=dutiesOf(j,t)[tid];if(Array.isArray(dd)&&dd.length){any=true;dd.forEach(x=>out.add(x));}});
+  if(!any&&isPullLead(j,tid)){const ps=plSteps(j);if(ps.length)return new Set(ps);}return any?out:null;}
 const dutyNames=(j,ids)=>stepsOf(j).filter(st=>ids.includes(st.id)).map(st=>st.name);
-function dutyLine(j,t){const dd=dutiesOf(j,t),ks=Object.keys(dd).filter(k=>Array.isArray(dd[k])&&dd[k].length&&techById(k));return ks.length?ks.map(k=>(techById(k)||{}).name.split(" ")[0]+": "+dutyNames(j,dd[k]).join(", ")).join(" · "):"";}
+function dutyLine(j,t){const dd=dutiesOf(j,t),ks=Object.keys(dd).filter(k=>Array.isArray(dd[k])&&dd[k].length&&techById(k));const pls=pullLeadsOf(j).filter(k=>!ks.includes(k)&&techById(k)&&onTaskNow(j,t,k,TODAY()));
+  return [...ks.map(k=>(isPullLead(j,k)?"⭐ ":"")+(techById(k)||{}).name.split(" ")[0]+": "+dutyNames(j,dd[k]).join(", ")),...pls.map(k=>"⭐ "+(techById(k)||{}).name.split(" ")[0]+" (pull lead)")].join(" · ");}
 function dutySheet(jid,tid){const j0=S.jobs.find(x=>x.id===jid),t0=j0&&tasksOf(j0).find(x=>x.id===tid);if(!t0)return;const d=TODAY(),me=myTech(),mgr=MGR();
   const ss=stepsOf(j0);if(!ss.length){toast("This job has no steps to split up.");return;}
   const people=[...new Set([...crewOn(t0,d),...workingOn(j0,d).filter(x=>onTaskNow(j0,t0,x,d)),...(me&&!mgr?[me.id]:[])])].filter(techById);
@@ -2328,14 +2340,16 @@ function dutySheet(jid,tid){const j0=S.jobs.find(x=>x.id===jid),t0=j0&&tasksOf(j
     if(!people.length)box.append(h("p",{class:"status"},"No one is on "+t0.name+" today."));
     people.forEach(p=>{const mine=draft[p]||[],can=mgr||(me&&me.id===p);
       const set=v=>{draft[p]=v;draw();};
-      box.append(h("div",{class:"panel stack",style:"gap:6px"},h("div",{style:"display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"},h("strong",{},techName(p)),
+      const jj=S.jobs.find(x=>x.id===jid)||j0,pl=isPullLead(jj,p);
+      box.append(h("div",{class:"panel stack",style:"gap:6px"+(pl?";border-color:var(--accent)":"")},h("div",{style:"display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"},h("strong",{},(pl?"⭐ ":"")+techName(p)),
+          mgr?h("button",{type:"button",class:"btn small "+(pl?"ghost":""),title:"Free roam of the whole job",onclick:async()=>{await setPullLead(jj,p,!pl);if(!pl&&!(draft[p]||[]).length)draft[p]=plSteps(jj);setTimeout(draw,300);}},pl?"✕ Not pull lead":"⭐ Make pull lead"):(pl?h("span",{class:"pill"},"⭐ Pull lead"):null),
           can?h("span",{style:"display:flex;gap:6px;flex-wrap:wrap"},
             h("button",{type:"button",class:"btn ghost small",title:"At the first rack: marks the pull, dresses, scans and labels (not terminate / test)",onclick:()=>set(ss.filter(st=>!/term|splice|test|vfl|light|cert/i.test(st.name)||/scan/i.test(st.name)).map(st=>st.id))},"Pull lead"),
             ss.some(isPull)?h("button",{type:"button",class:"btn ghost small",onclick:()=>set(ss.filter(isPull).map(st=>st.id))},"Puller"):null,
             h("button",{type:"button",class:"btn ghost small",onclick:()=>set([])},"All steps")):null),
         h("div",{style:"display:flex;flex-wrap:wrap;gap:6px"},ss.map(st=>{const on=mine.includes(st.id);
           return h("button",{type:"button",class:"chipbtn","aria-pressed":String(on),disabled:!can,onclick:()=>set(on?mine.filter(x=>x!==st.id):[...mine,st.id])},st.name);})),
-        h("small",{class:"status"},mine.length?"Does: "+dutyNames(j0,mine).join(", "):"Every step")));});};
+        h("small",{class:"status"},(mine.length?"Does: "+dutyNames(j0,mine).join(", "):pl?"Pull lead steps: "+dutyNames(j0,plSteps(j0)).join(", "):"Every step")+(pl?" · can work any task on the job":""))));});};
   openSheet("Who does what · "+t0.name,[box],async()=>{const j=S.jobs.find(x=>x.id===jid);if(!j)return;
     const out={};Object.keys(draft).forEach(k=>{if(draft[k]&&draft[k].length)out[k]=draft[k];});
     const val=mgr?out:Object.assign(dutiesOf(j,t0),me?{[me.id]:out[me.id]||null}:{});Object.keys(val).forEach(k=>{if(!val[k])delete val[k];});
@@ -2352,7 +2366,7 @@ function switchTaskSheet(){const me=myTech(),d=TODAY();if(!me)return;const cur=a
     const grid=h("div",{class:"bricks"});
     open.forEach(t=>{const held=heldOn(t,d),wait=!held&&blockedOn(j,t,d),here=curT&&j===cur&&curT.id===t.id,L=taskLink(j,t),left=L?linkLeft(j,L).length:0,on=workingOn(j,d).filter(x=>onTaskNow(j,t,x,d)&&x!==me.id);
       const sec=secOfTask(j,t),sub=[sec?sec.name:"",held?"⏸ On hold":wait?"Waiting on another task":"",L?(left?left+" "+itemNoun(j,left)+" left":"All done ✓"):"",on.length?"👷 "+crewNames(on):""].filter(Boolean).join(" · ");
-      const near=j===cur&&curT&&!here&&!held&&!wait&&sameArea(j,curT,t),also=near&&onTaskNow(j,t,me.id,d);
+      const near=j===cur&&curT&&!here&&!held&&!wait&&roamOK(j,curT,t,me.id),also=near&&onTaskNow(j,t,me.id,d);
       grid.append(h("div",{class:"stack",style:"gap:6px"},h("button",{type:"button",class:"brick"+(here||also?" on":""),disabled:held||wait||here,onclick:async()=>{closeSheet();await switchTo(j,t);}},
         h("span",{class:"bi"},here?"●":also?"✓":held?"⏸":"▶"),h("span",{class:"bl"},t.name+(here?" (you're here)":also?" (also on it)":"")),sub?h("small",{},sub):null),
         near?h("button",{type:"button",class:"btn "+(also?"ghost ":"")+"small",onclick:async()=>{closeSheet();await setAlso(j,t,!also);}},also?"✕ Stop doing this too":"＋ Also do this (same area)"):null));});
@@ -2492,7 +2506,7 @@ async function takeOffOthers(jobId,ids,taskId,d){d=d||TODAY();ids=(ids||[]).filt
   const moves=ids.map(tid=>{const only=[];jobsOn(d).forEach(j=>{if(heldOn(j,d))return;
       if(j.id!==jobId&&crewOn(j,d).includes(tid))only.push(j.id+"|");
       const tgt=taskId?tasksOf(j).find(x=>x.id===taskId):null;
-      tasksOf(j).forEach(t=>{if(!taskOpen(t,d)||heldOn(t,d)||!crewOn(t,d).includes(tid))return;if(j.id===jobId&&tgt&&sameArea(j,tgt,t))return;if(j.id!==jobId||(taskId&&t.id!==taskId))only.push(j.id+"|"+t.id);});});
+      tasksOf(j).forEach(t=>{if(!taskOpen(t,d)||heldOn(t,d)||!crewOn(t,d).includes(tid))return;if(j.id===jobId&&tgt&&roamOK(j,tgt,t,tid))return;if(j.id!==jobId||(taskId&&t.id!==taskId))only.push(j.id+"|"+t.id);});});
     return only.length?{tid,to:[],only}:null;}).filter(Boolean);
   if(!moves.length)return;
   await moveSet(moves,{},{d});
@@ -2539,7 +2553,7 @@ function renderLive(v,opt){opt=opt||{};
   if(qWait.length)v.append(h("div",{class:"stack",style:"margin-bottom:12px"},h("div",{class:"month"},"Quick tasks waiting ("+qWait.length+")"),qWait.map(quickCard)));
   if(picked&&MGR())v.append(h("div",{class:"hint"},h("span",{},"Moving ",h("strong",{},techName(picked)),". Tap where they're going."),h("button",{class:"btn small",type:"button",onclick:()=>{picked=null;render();}},"Cancel")));
   const fl=myAlertFlags();if(fl.length&&!opt.board)v.append(h("div",{class:"stack",style:"margin-bottom:12px"},fl.map(flagCard)));
-  const targets=liveTargets(d),info=dayInfo(d),ap=activePush();checkPushExpiry();applyClaims();applyAlso();
+  const targets=liveTargets(d),info=dayInfo(d),ap=activePush();checkPushExpiry();applyClaims();applyAlso();sortCablePhotos();
   {const pb=pushBanner(d);if(pb)v.append(h("div",{style:"margin-bottom:10px"},pb));}
   const grid=h("div",{class:"board"});
   if(!targets.length)grid.append(h("div",{class:"empty"},h("strong",{},"Nothing active today"),MGR()?"Add a job on the Jobs tab, or resume something on hold.":"Check back once a lead sets up today's work."));
@@ -2695,13 +2709,23 @@ async function shrinkImage(file){if(!/^image\/(jpeg|png|webp|heic|heif)/.test(fi
   try{const url=URL.createObjectURL(file);const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url;});
     const sc=Math.min(1,2000/Math.max(img.width,img.height));const c=document.createElement("canvas");c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);c.getContext("2d").drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);
     const blob=await new Promise(r=>c.toBlob(r,"image/jpeg",.82));return blob&&blob.size<file.size?new File([blob],file.name.replace(/\.\w+$/,"")+".jpg",{type:"image/jpeg"}):file;}catch(e){return file;}}
+/* every picture tied to a cable lives in Documents › Cable photos › <cable name> */
+const CABLE_PHOTOS="Cable photos";
+const cableFolder=(jobId,cid)=>{const j=S.jobs.find(x=>x.id===jobId),c=j&&cablesOf(j).find(x=>x.id===cid);return CABLE_PHOTOS+"/"+String((c&&c.name)||cid).replace(/\//g,"-").trim();};
+/* a lead's app files older cable pictures (and ones whose cable was renamed) into their cable's folder, a few at a time */
+const sortTried=new Set();let sortBusy=false;
+function sortCablePhotos(){if(!MGR()||sortBusy||!S.files)return;
+  const todo=S.files.filter(f=>f.cableId&&f.jobId&&isImg(f)&&!sortTried.has(f.id)&&S.jobs.some(j=>j.id===f.jobId&&cablesOf(j).some(c=>c.id===f.cableId))&&f.folder!==cableFolder(f.jobId,f.cableId)).slice(0,40);
+  if(!todo.length)return;sortBusy=true;todo.forEach(f=>sortTried.add(f.id));
+  Promise.all(todo.map(f=>db.collection("files").doc(f.id).update({folder:cableFolder(f.jobId,f.cableId)}).catch(()=>{}))).finally(()=>{sortBusy=false;});}
 async function uploadFiles(files,jobId,taskId,extra){const ids=[];extra=extra||{};const quiet=!!extra.quiet;delete extra.quiet;
   for(let file of files){file=await shrinkImage(file);
+    const ex=extra.cableId&&/^image\//.test(file.type||"")?Object.assign({},extra,{folder:cableFolder(jobId,extra.cableId)}):extra;
     if(file.size>MAXFILE){toast(file.name+" is too big (15 MB max). Add it as a link instead.");continue;}
     const id=db.collection("files").doc().id,buf=await file.arrayBuffer(),data=b64(buf),parts=Math.ceil(data.length/CHUNK)||1;
     if(!quiet)toast("Uploading "+file.name+"…");
     try{for(let i=0;i<parts;i++)await db.collection("fileparts").doc(id+"_"+i).set({fileId:id,i,data:data.slice(i*CHUNK,(i+1)*CHUNK)});
-      await db.collection("files").doc(id).set(Object.assign({kind:"file",name:file.name,mime:file.type||"application/octet-stream",size:file.size,parts,jobId,taskId:taskId||"",by:myId||"",at:Date.now()},extra));
+      await db.collection("files").doc(id).set(Object.assign({kind:"file",name:file.name,mime:file.type||"application/octet-stream",size:file.size,parts,jobId,taskId:taskId||"",by:myId||"",at:Date.now()},ex));
       ids.push(id);if(jobId!=="chat"&&!quiet){logEvent("Document added: "+file.name+" · "+jobName(jobId),{ev:"doc",jobId});toast("Added "+file.name);}}
     catch(err){writeErr(err);}}
   return ids;}
@@ -2774,6 +2798,7 @@ function moveDocForm(f,j,after){const wrap=h("div",{class:"popwrap"}),pop=h("div
       return h("button",{type:"button",class:"moreitem","aria-pressed":String(f.folder===fo),style:"margin-left:"+(depth*18)+"px;width:calc(100% - "+(depth*18)+"px)",onclick:()=>go(fo)},h("span",{},depth?"↳📁":"📁"),h("span",{},h("strong",{},pathName(fo))),h("span",{class:"status"},f.folder===fo?"here now":"›"));}),
       f.folder?h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>go("")},"Take it out of its folder"):null));
   document.body.append(wrap);}
+function openCableFolder(jid,cid){closeSheet();setTimeout(()=>{galJob=jid;galPath=cableFolder(jid,cid);galQ="";galKind="";docsGallery(jid);},60);}
 function docsGallery(jobId,taskId){const j=S.jobs.find(x=>x.id===jobId)||{name:""};galTask=taskId===undefined?null:taskId;
   if(galJob!==jobId){galJob=jobId;galPath="";galQ="";galKind="";}
   const box=h("div",{class:"full stack"}),view=h("div",{class:"stack",style:"gap:10px"});
@@ -3306,8 +3331,11 @@ function pickTarget(tid){const d=TODAY(),tg=liveTargets(d),ap=activePush(),onPus
   if(ap&&onPush&&back)fast.push(h("button",{type:"button",class:"btn full",onclick:async()=>{closeSheet();try{await moveSet([{tid,to:((ap.p.snap||{})[tid]||[]).map(placeTarget).filter(Boolean)}]);toast(techName(tid)+" → back to "+back);}catch(e){writeErr(e);}}},"↩ Back to their regular work: "+back));
   if(ap&&!onPush)fast.push(h("button",{type:"button",class:"btn full",onclick:async()=>{closeSheet();try{await pushAdd(ap,[tid]);toast(techName(tid)+" → all hands on "+pushLabel(ap));}catch(e){writeErr(e);}}},"🚨 To all hands: "+pushLabel(ap)));
   {const a=assignOn(tid,d),mt=a?taskFor(a,tid,d):null;if(a&&mt){const cur=new Set(tasksForTech(a,tid,d).map(x=>x.id));
-    const near=tasksOf(a).filter(t=>t.id!==mt.id&&taskOpen(t,d)&&!t.doneOn&&!heldOn(t,d)&&!blockedOn(a,t,d)&&sameArea(a,mt,t));
-    if(near.length)fast.push(h("div",{class:"full stack",style:"gap:6px"},h("div",{class:"flabel"},"Also on, same area as "+mt.name+" (keeps them on it)"),
+    const near=tasksOf(a).filter(t=>t.id!==mt.id&&taskOpen(t,d)&&!t.doneOn&&!heldOn(t,d)&&!blockedOn(a,t,d)&&roamOK(a,mt,t,tid));
+    const pl=isPullLead(a,tid);
+    fast.push(h("button",{type:"button",class:"btn "+(pl?"ghost":"")+" full",style:"justify-self:stretch",onclick:async()=>{closeSheet();await setPullLead(a,tid,!pl);}},pl?"✕ Take off pull lead on "+a.name:"⭐ Make pull lead on "+a.name),
+      h("p",{class:"status full",style:"margin:-4px 0 0"},pl?"Pull lead: can work any task on this job and sees the whole job when checking off.":"Pull lead: free roam of the job — any task, whole-job check-off, steps set to Pull, Dress, scans, Label."));
+    if(near.length)fast.push(h("div",{class:"full stack",style:"gap:6px"},h("div",{class:"flabel"},pl?"Also on (pull lead: any task on this job)":"Also on, same area as "+mt.name+" (keeps them on it)"),
       h("div",{style:"display:flex;flex-wrap:wrap;gap:6px"},near.map(t=>{const on=cur.has(t.id);return h("button",{type:"button",class:"chipbtn","aria-pressed":String(on),onclick:async()=>{closeSheet();try{await addAlso(tid,a,t,on);toast(techName(tid)+(on?" off ":" also on ")+t.name);}catch(e){writeErr(e);}}},(on?"✓ ":"＋ ")+t.name);})),
       h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>{closeSheet();setTimeout(()=>dutySheet(a.id,mt.id),60);}},"🧩 Who does what on "+mt.name)));}}
   openView("Put "+techName(tid)+" on…",[...fast,h("div",{class:"full moregrid"},tg.map(x=>h("button",{type:"button",class:"moreitem",onclick:async()=>{closeSheet();await moveTech(tid,{job:x.job,task:x.task});toast(techName(tid)+" → "+targetLabel(x.job,x.task));}},
@@ -3346,7 +3374,7 @@ function flowCard(n,title,state,body,opts){opts=opts||{};
 function daySheet(title,build,wide){const box=h("div",{class:"full stack"});const draw=()=>{box.textContent="";const n=build();if(n)box.append(n);};draw();openView(title,[box]);liveSheet=draw;if(wide)$(".sheet").classList.add("wide");}
 function secRoll(d,all){const r=rollCall(d);return h("div",{class:"stack",style:"gap:8px"},rollBar(d),rollList(d,!all,0,true));}
 function secAssign(d){const r=rollCall(d),di=dayInfo(d),ap=activePush(),tg=liveTargets(d),outOn_=r.out.filter(t=>assignOn(t.id,d));
-  const ab=h("div",{class:"stack",style:"gap:8px"});checkPushExpiry();applyClaims();applyAlso();
+  const ab=h("div",{class:"stack",style:"gap:8px"});checkPushExpiry();applyClaims();applyAlso();sortCablePhotos();
   {const pb=pushBanner(d);if(pb)ab.append(pb);}
   {const pc=prioCard(d);if(pc)ab.append(h("details",{class:"priobox"},h("summary",{},ap?"Today's priorities":"Today's priorities · what to push"),pc));}
   outOn_.forEach(t=>ab.append(h("div",{class:"arow warn"},h("span",{},h("strong",{},t.name+" is out"),h("small",{},"Was on "+assignLabel(t.id,d))),h("button",{type:"button",class:"btn ghost small",onclick:()=>moveTech(t.id,null).then(()=>toast(t.name+" taken off"))},"Take off"))));
@@ -3489,12 +3517,12 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
   const drawHead=()=>{const j=job();if(!j)return;head.textContent="";const tl=tks(j),t=tl[0]||null,base=cabsFor(j,tl),racks=[...new Set(base.map(c=>c.rack||""))].filter(Boolean);
     if(mgF.cab&&!racks.includes(mgF.cab))mgF.cab="";
     {const ti=$("#sheetTitle");if(ti)ti.textContent=(t?tl.map(x=>x.name).join(" + ")+" · ":"")+j.name;}
-    const me=myTech(),mySS=me&&tl.length?myStepIds(j,me.id,tl):null;
+    const me=myTech(),mySS=me?myStepIds(j,me.id,tl.length?tl:tasksOf(j)):null,dutyT=t||(me&&tasksOf(j).find(x=>onTaskNow(j,x,me.id,TODAY())));
     head.append(...[
       t?h("div",{class:"status",style:"margin:0"},"For ",h("strong",{style:"color:var(--ink)"},tl.map(x=>x.name).join(" + ")),phaseName(j,t)?" · "+phaseName(j,t):""," · ",base.length+" "+(base.length===1?"cable":"cables"),
         h("button",{type:"button",class:"linkbtn",style:"margin-left:6px",onclick:()=>{o.tid="";o.tids=null;drawHead();drawTable();}},"Show whole job")):null,
       mySS?h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;align-items:center"},h("button",{type:"button",class:"chipbtn","aria-pressed":String(mgF.mine!==false),onclick:()=>{mgF.mine=mgF.mine===false;drawHead();drawTable();}},"🧩 Only my steps: "+dutyNames(j,[...mySS]).join(", ")),
-        h("button",{type:"button",class:"linkbtn",onclick:()=>dutySheet(j.id,t.id)},"Change")):null,
+        dutyT?h("button",{type:"button",class:"linkbtn",onclick:()=>dutySheet(j.id,dutyT.id)},"Change"):null):null,
       h("div",{class:"mgbar"},q,
         h("button",{type:"button",class:"chipbtn","aria-pressed":String(myView(j).hideDone),onclick:()=>{const V=myView(j);V.hideDone=!V.hideDone;saveMyView(j,V);drawHead();drawTable();}},"Not done only"),
         h("button",{type:"button",class:"chipbtn",title:"Sort, group and what you see, just for you",onclick:()=>myViewPop(job(),()=>{drawHead();drawTable();})},"↕ My view"),
@@ -3507,7 +3535,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
         CAN_POST()&&cablesOf(j).some(c=>c.pull)?h("button",{type:"button",class:"btn ghost small",title:"One tap marks a whole pull",onclick:()=>{closeSheet();setTimeout(()=>quickCheck(jid,o.tid||""),60);}},"⚡ By pull"):null,
         h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,"",mgF.cab?{cab:mgF.cab}:undefined),60);}},"🧰 Labels, notes, report…"))].filter(Boolean));};
   const drawTable=()=>{const j=job();if(!j){closeSheet();return;}tableBox.textContent="";
-    const tl=tks(j),t=tl[0]||null,me=myTech(),mySS=me&&tl.length?myStepIds(j,me.id,tl):null,ss=mySS&&mgF.mine!==false?stepsOf(j).filter(st=>mySS.has(st.id)):stepsOf(j),can=CAN_POST(),scanSet=needsScan(j)?scanIdsOf(j):new Set(),bulk=new Set(bulkSteps(j).map(x=>x.id));
+    const tl=tks(j),t=tl[0]||null,me=myTech(),mySS=me?myStepIds(j,me.id,tl.length?tl:tasksOf(j)):null,ss=mySS&&mgF.mine!==false?stepsOf(j).filter(st=>mySS.has(st.id)):stepsOf(j),can=CAN_POST(),scanSet=needsScan(j)?scanIdsOf(j):new Set(),bulk=new Set(bulkSteps(j).map(x=>x.id));
     const L=t?taskLink(j,t):null,focus=L&&L.step?L.step.id:"";
     let cs=cabsFor(j,tl);
     if(mgF.cab)cs=cs.filter(c=>(c.rack||"")===mgF.cab);
@@ -4018,7 +4046,8 @@ function renderMyWork(v){const d=TODAY(),me=myTech(),t=today();
     tk&&tk.due&&!tk.doneOn?h("div",{class:"duechip"+(tk.due<=TODAY()?" now":"")},"📅 Due "+(tk.due===TODAY()?"today":tk.due<TODAY()?"overdue ("+fmtS(tk.due)+")":fmtS(tk.due,{weekday:"short",month:"short",day:"numeric"}))):null,
     crew.length?h("div",{class:"status"},"With "+crewNames(crew)):null,
     (()=>{const ts=tk?tasksForTech(j,me.id,d):[],ms=ts.length?myStepIds(j,me.id,ts):null;
-      return ts.length>1||ms?h("div",{class:"status",style:"color:var(--ink)"},ts.length>1?h("div",{},"➕ Also on: ",h("strong",{},ts.slice(1).map(x=>x.name).join(", "))):null,ms?h("div",{},"🧩 Your steps: ",h("strong",{},dutyNames(j,[...ms]).join(", "))):null):null;})(),
+      const pl=isPullLead(j,me.id);
+      return ts.length>1||ms||pl?h("div",{class:"status",style:"color:var(--ink)"},pl?h("div",{},h("strong",{},"⭐ Pull lead")," · any task on this job is yours to work"):null,ts.length>1?h("div",{},"➕ Also on: ",h("strong",{},ts.slice(1).map(x=>x.name).join(", "))):null,ms?h("div",{},"🧩 Your steps: ",h("strong",{},dutyNames(j,[...ms]).join(", "))):null):null;})(),
     toolsLine(j,tk),
     tk&&needTotal(tk)?h("div",{class:"status",style:"color:var(--ink)"},"👥 Crew: "+needText(tk)):null,
     stepBars(j,tk),
@@ -4045,7 +4074,7 @@ function renderMyWork(v){const d=TODAY(),me=myTech(),t=today();
   v.append(card);
   /* everything a tech does, as big buttons */
   if(CAN_POST()){const myTs=tk?tasksForTech(j,me.id,d):[],bx=h("div",{class:"bricks"}),nd=docsFor(j.id,tk?tk.id:undefined).length||docsFor(j.id).length,on=openNotesOf(j),sw=switchCount(me,d)-(tk?1:0),lc=myTs.length>1?myTs.reduce((a,x)=>{const L2=taskLink(j,x);return a+(L2?linkLeft(j,L2).length:0);},0):step?left.length:0;
-    if(cablesOf(j).length&&stepsOf(j).length)bx.append(brick("✓","Check off work",step?(lc?lc+" "+itemNoun(j,lc)+" left on "+(myTs.length>1?"your "+myTs.length+" tasks":"this task"):"All "+itemNoun(j)+" done ✓"):cablesOf(j).length+" "+itemNoun(j),()=>markGrid(j.id,{tid:tk?tk.id:"",tids:myTs.map(x=>x.id)}),"pri"));
+    if(cablesOf(j).length&&stepsOf(j).length)bx.append(brick("✓","Check off work",step?(lc?lc+" "+itemNoun(j,lc)+" left on "+(myTs.length>1?"your "+myTs.length+" tasks":"this task"):"All "+itemNoun(j)+" done ✓"):cablesOf(j).length+" "+itemNoun(j),()=>markGrid(j.id,isPullLead(j,me.id)?{tid:"",tids:null,plTids:myTs.map(x=>x.id)}:{tid:tk?tk.id:"",tids:myTs.map(x=>x.id)}),"pri"));
     if(needsScan(j))bx.append(brick(isLaptop()?"⌨":"📷","Scan a cable","Pick the cable, then scan",()=>scanFindCable(j.id)));
     if(tk&&stepsOf(j).length){const ms=myStepIds(j,me.id,myTs);bx.append(brick("🧩","My steps",ms?dutyNames(j,[...ms]).join(", "):"Pick what you do here (e.g. pull lead)",()=>dutySheet(j.id,tk.id)));}
     if(sw>0)bx.append(brick("⇄","Switch task",sw+" other open task"+(sw>1?"s":"")+" you can move to",switchTaskSheet));
@@ -4745,7 +4774,7 @@ function jobForm(j,sec){
   // crews + tasks
   const genWrap=h("div",{});const taskWrap=h("div",{class:"tasked"});const crewTaskWrap=h("div",{class:"stack"});
   // adding someone to one task moves them off this job's other open tasks (no pausing or ✕-ing by hand)
-  function moveInDraft(t,tid){const was=tasks.filter(x=>x!==t&&!x.doneOn&&x.set.has(tid)&&!(j&&sameArea(j,x,t)));if(!was.length)return false;was.forEach(x=>x.set.delete(tid));
+  function moveInDraft(t,tid){const was=tasks.filter(x=>x!==t&&!x.doneOn&&x.set.has(tid)&&!(j&&roamOK(j,x,t,tid)));if(!was.length)return false;was.forEach(x=>x.set.delete(tid));
     toast(techName(tid)+" moved off "+was.map(x=>x.name).join(", "));drawCrews();return true;}
   function drawCrews(){const days=spanDays();
     genWrap.textContent="";genWrap.append(techChips(crewSet,days,j?.id,ro));
@@ -5477,7 +5506,7 @@ async function moveScanPhoto(jid,fromCid,photoId,fields){const j=S.jobs.find(x=>
     const sBy=dst.serialBy||myId||"";dst.items[1]={by:sBy,techId:(S.techs.find(t=>t.uid===sBy)||{}).id||"",at:Date.now(),remark:"All 4 scans match",auto:true};}
   await saveCk(j,fromCid,src);await saveCk(j,to.id,dst);
   if(photoId){const fd=S.files.find(f=>f.id===photoId);
-    try{await db.collection("files").doc(photoId).update({cableId:to.id,name:fd&&fd.name&&fd.name.indexOf(from.name)===0?to.name+fd.name.slice(from.name.length):(fd&&fd.name)||to.name+" scan photo.jpg"});}catch(e){writeErr(e);}}
+    try{await db.collection("files").doc(photoId).update({cableId:to.id,folder:cableFolder(jid,to.id),name:fd&&fd.name&&fd.name.indexOf(from.name)===0?to.name+fd.name.slice(from.name.length):(fd&&fd.name)||to.name+" scan photo.jpg"});}catch(e){writeErr(e);}}
   {const due=scanStepsDue(j,to.id,ckOf(j,to.id));for(const st of due)await setMarks(j,[[to.id,st.id]],true,dst[(st.id===scanStepFor(j,"cable")?"serial":st.id===scanStepFor(j,"dst")?"dst":"src")+"By"]||undefined);}
   logEvent(meName()+" moved "+(photoId?"a scan photo":"a scan")+(what.length?" ("+what.map(f=>CK_LABEL[f]).join(" + ")+")":"")+" from "+from.name+" to "+to.name,{ev:"cables",jobId:jid});
   toast("Moved to "+to.name);if(liveSheet)liveSheet();return to.id;}
@@ -5517,6 +5546,7 @@ function ckSheet(jid,cid,back,focus){if(back)ckBack={cid,fn:back};else if(!ckBac
     if(probs.length)box.append(h("div",{class:"ckwarn"},probs.map(p=>h("div",{},"⚠ "+p))));
     const photos=(ck.photos||[]).map(p=>Object.assign({},p,{f:S.files.find(f=>f.id===p.id)})).filter(p=>p.f);
     const canMove=p=>can&&(MGR()||(p.f&&p.f.by===myId));
+    {const nAll=docsFor(jid).filter(f=>f.cableId===cid&&isImg(f)).length;if(nAll)box.append(h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>openCableFolder(jid,cid)},"📁 All "+nAll+" photo"+(nAll>1?"s":"")+" for this cable (Documents › "+cableFolder(jid,cid).split("/").join(" › ")+")"));}
     if(photos.length)box.append(h("div",{class:"flabel"},"Scan photos ("+photos.length+")"),h("div",{class:"gal"},photos.slice().reverse().map(p=>h("button",{type:"button",class:"doc",onclick:()=>openDoc(p.f,()=>ckSheet(jid,cid))},thumb(p.f),
       h("span",{class:"nm"},(p.what||[]).map(f=>CK_LABEL[f]).join(" + ")||"Photo"),h("small",{},realName(p.by)+" · "+fmt(new Date(p.at),{month:"short",day:"numeric"})+" "+fmtTime(p.at)+(p.movedFrom?" · moved from "+p.movedFrom:"")),
       canMove(p)?h("span",{role:"button",tabindex:"0",class:"linkbtn",style:"display:block;margin-top:2px",onclick:e=>{e.stopPropagation();moveScanPhoto(jid,cid,p.id).then(id=>{if(id)draw();});},onkeydown:e=>{if(e.key==="Enter"){e.stopPropagation();e.preventDefault();e.target.click();}}},"↪ Wrong cable? Move it"):null))));
