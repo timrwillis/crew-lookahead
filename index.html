@@ -1329,6 +1329,8 @@ const taskFor=(j,tid,d)=>{{const cl=claimOf(j,tid,d);if(cl&&cl.taskId){const t=t
   if(!c.length&&crewOn(j,d).includes(tid)){/* whole-job crew works the job's current task: top phase first, skipping held or waiting ones */
     const pi=t=>{const i=phaseIdx(j,t);return i<0?1e6:i;};
     return tasksOf(j).filter(t=>taskOpen(t,d)&&!heldOn(t,d)&&!blockedOn(j,t,d)).sort((a,b)=>pi(a)-pi(b))[0]||null;}
+  /* crewAt 1 = added as an extra task in the same area: never their main task unless it's the only one */
+  {const main=c.filter(t=>+((t.crewAt||{})[tid])!==1);if(main.length&&main.length<c.length)return main.length>1?main.reduce((b,t)=>(+((t.crewAt||{})[tid])||0)>(+((b.crewAt||{})[tid])||0)?t:b,main[0]):main[0];}
   return c.length>1?c.reduce((b,t)=>(+((t.crewAt||{})[tid])||0)>(+((b.crewAt||{})[tid])||0)?t:b,c[0]):c[0]||null;};
 function assignOn(tid,d){const k="a"+tid+d;if(k in memo)return memo[k];let r=null;
   if(!offRec(tid,d)){const c=jobsOn(d).filter(j=>!heldOn(j,d)&&membersOn(j,d).includes(tid));
@@ -1849,12 +1851,12 @@ function whereCrew(j,t,d){const ids=[...new Set([...crewOn(t,d),...crewOn(j,d)])
   return out.length?"Crew elsewhere: "+out.join(", "):"No crew yet";}
 function taskRow(j,t,d){
   const [st,lbl]=taskStatus(j,t,d);
-  const crew=st==="active"?workingOn(j,d).filter(x=>(taskFor(j,x,d)||{}).id===t.id):crewOn(t,d);
+  const crew=st==="active"?workingOn(j,d).filter(x=>onTaskNow(j,t,x,d)):crewOn(t,d);
   const elsewhere=st==="active"?crewOn(t,d).filter(x=>!crew.includes(x)&&!offRec(x,d)).map(x=>{const a=assignOn(x,d);if(!a)return "";if(a!==j)return (techById(x)||{}).name+" (on "+a.name+")";const o=taskFor(j,x,d);return o&&o.id!==t.id?(techById(x)||{}).name+" (on "+o.name+")":"";}).filter(Boolean):[];
   const step=stepForTask(j,t),TL=taskLink(j,t),tLeft=TL?linkLeft(j,TL).length:0,sp=TL&&TL.step?(TL.cables.length-tLeft)+"/"+TL.cables.length+" "+TL.step.name.toLowerCase():"";
   const cs=tstate(j,t),csTxt=cs&&st!=="done"?(cs.state==="working"?"Working since "+fmtTime(cs.at):cs.state==="hold"?"Crew says on hold: "+(cs.reason||""):""):"";
   const sub=[csTxt,st==="wait"?waitTxt({job:j,task:t,waits:waitsOn(j,t,d)}):"",st==="hold"?(t.hold||j.hold||{}).reason||"":"",st==="done"&&t.doneOn?"Done "+fmtS(t.doneOn)+(t.crewDone&&t.doneBy?" by "+(names[t.doneBy]||"crew"):""):"",
-    crew.length?(st==="active"?"On it: ":"Crew: ")+crewNames(crew):(st==="done"||elsewhere.length?"":whereCrew(j,t,d)),elsewhere.length?"Also on it: "+elsewhere.join(", "):"",TL&&cablePill(j,t)?"":sp].filter(Boolean).join(" · ");
+    crew.length?(st==="active"?"On it: ":"Crew: ")+crewNames(crew):(st==="done"||elsewhere.length?"":whereCrew(j,t,d)),elsewhere.length?"Also on it: "+elsewhere.join(", "):"",st==="active"?dutyLine(j,t):"",TL&&cablePill(j,t)?"":sp].filter(Boolean).join(" · ");
   const m=MGR(),btn=(l,f,pri)=>h("button",{type:"button",class:"btn "+(pri?"":"ghost ")+"small",onclick:f},l);
   return h("div",{class:"titem"+(st==="done"?" done":"")},
     h("span",{class:"st "+st},lbl),
@@ -1864,7 +1866,7 @@ function taskRow(j,t,d){
       m&&st==="wait"?btn("Start now",()=>startEarly(j,t)):null,
       m&&(st==="active"||st==="planned")?btn("Done",()=>taskDone(j,t),st==="active"):null,
       m&&st==="done"?btn("Reopen",()=>reopenTask(j,t)):null,
-      m&&st!=="done"?moreBtn(t.name,[["✏️","Rename",()=>renameTask(j.id,t.id)],st==="active"?["👷","Change crew",()=>crewForm(j,d)]:null,st==="active"?["⏸","Put on hold",()=>holdForm(j,t)]:null,st==="wait"?["✓","Mark done",()=>taskDone(j,t)]:null]):null));}
+      m&&st!=="done"?moreBtn(t.name,[["✏️","Rename",()=>renameTask(j.id,t.id)],st==="active"&&stepsOf(j).length?["🧩","Who does what",()=>dutySheet(j.id,t.id)]:null,st==="active"?["👷","Change crew",()=>crewForm(j,d)]:null,st==="active"?["⏸","Put on hold",()=>holdForm(j,t)]:null,st==="wait"?["✓","Mark done",()=>taskDone(j,t)]:null]):null));}
 function jobPanel(j){
   const d=TODAY(),pct=jobPct(j),m=MGR(),pj=projById(j.projectId),pg=jobProgress(j);
   const box=h("div",{class:"dpanel"});
@@ -2011,7 +2013,7 @@ function projectForm(p){
 function liveTargets(d){const out=[];
   jobsOn(d).forEach(j=>{if(heldOn(j,d))return;const work=workingOn(j,d);
     const tks=tasksOf(j).filter(t=>taskOpen(t,d)&&!heldOn(t,d)&&!blockedOn(j,t,d));
-    tks.forEach(t=>out.push({job:j,task:t,ids:work.filter(x=>(taskFor(j,x,d)||{}).id===t.id)}));
+    tks.forEach(t=>out.push({job:j,task:t,ids:work.filter(x=>onTaskNow(j,t,x,d))}));
     const gen=work.filter(x=>!taskFor(j,x,d));
     if(!tks.length||gen.length)out.push({job:j,task:null,ids:gen});});
   return out;}
@@ -2282,6 +2284,63 @@ function sectionStrip(j,d){const ss=sectionsOf(j),m=MGR();if(!ss.length){return 
         h("span",{class:"bar"},h("i",{style:"width:"+pct+"%"})),
         h("small",{class:"status"},(s.cabs||[]).join(", ")+(hd&&hd.reason?" · "+hd.reason:"")),
         m&&!j.doneOn&&pct<100?(held?h("button",{type:"button",class:"btn small",onclick:()=>resumeSection(j.id,s.id)},"▶ Resume "+s.name):h("button",{type:"button",class:"btn ghost small",onclick:()=>secHoldForm(j.id,s.id)},"⏸ Hold "+s.name)):null);})));}
+/* ===== ONE AREA, SEVERAL TASKS + WHO DOES WHAT =====
+   A tech can be on several open tasks at once when they're in the same area (same cabinet/rack), e.g. the pull lead at the
+   first rack dresses, scans and labels while others pull. taskFor() is still their main task; tasksForTech() adds the rest.
+   Crew add themselves with marks._also_<techId> {taskIds,at,by} (crew can only write marks); a lead's app makes it real (applyAlso).
+   Who does what: marks._duty_<taskId> {techId:[stepId]} — anyone on the task can set their own, leads set anyone's.
+   A person's check-off grid shows only their steps (they can show all). */
+function sameArea(j,a,b){if(!a||!b||a.id===b.id||!j)return false;const ra=taskRacks(j,a);if(!ra.length)return false;const rb=new Set(taskRacks(j,b));return ra.some(r=>rb.has(r));}
+const alsoOf=(j,tid,d)=>{const c=(j.marks||{})["_also_"+tid];return c&&c.at&&iso(new Date(c.at))===d?(c.taskIds||[]):[];};
+function tasksForTech(j,tid,d){const main=taskFor(j,tid,d);if(!main)return [];const al=new Set(alsoOf(j,tid,d));
+  return [main,...tasksOf(j).filter(t=>t.id!==main.id&&taskOpen(t,d)&&!t.doneOn&&!heldOn(t,d)&&!blockedOn(j,t,d)&&(crewOn(t,d).includes(tid)||al.has(t.id))&&sameArea(j,main,t))];}
+const onTaskNow=(j,t,tid,d)=>tasksForTech(j,tid,d).some(x=>x.id===t.id);
+async function addAlso(tid,j,t,off){const d=TODAY();const tasks=tasksOf(j).map(x=>x.id!==t.id?x:(()=>{const y=Object.assign({},x,logChange(x,j.start,endOf(j),d,off?crewOn(x,d).filter(y=>y!==tid):[...new Set([...crewOn(x,d),tid])],false));if(!off)y.crewAt=Object.assign({},y.crewAt||{},{[tid]:1});return y;})());
+  await db.collection("jobs").doc(j.id).update({tasks,updatedAt:Date.now()});
+  logEvent(techName(tid)+(off?" came off ":" is also on ")+targetLabel(j,t),{ev:"move",jobId:j.id});}
+/* crew: "also do this" / "stop doing this" (same area as their main task) */
+async function setAlso(j,t,on){const me=myTech();if(!me)return;const d=TODAY(),cur=alsoOf(j,me.id,d);
+  if(!on&&crewOn(t,d).includes(me.id)&&!cur.includes(t.id)){const ms=mgrUids();logEvent(me.name+" asked to come off "+targetLabel(j,t),{ev:"notice",notify:ms,title:"Off a task",jobId:j.id});toast("Asked "+TIM()+" to take you off it");return;}
+  const ids=on?[...new Set([...cur,t.id])]:cur.filter(x=>x!==t.id);
+  try{await db.collection("jobs").doc(j.id).update({["marks._also_"+me.id]:ids.length?{taskIds:ids,at:Date.now(),by:myId||""}:null,updatedAt:Date.now()});
+    logEvent(me.name+(on?" is also doing ":" stopped ")+targetLabel(j,t),{ev:"working",jobId:j.id,techId:me.id});memo={};schedule();toast(on?"You're also on "+t.name:"Off "+t.name);}catch(e){writeErr(e);}}
+/* a lead's app turns crew "also" picks into real crew on those tasks (keeps the mark until the day ends so it shows right away everywhere) */
+let alsoBusy=false;
+function applyAlso(){if(!MGR()||alsoBusy)return;const d=TODAY(),jobsUp=[];
+  S.jobs.forEach(j=>{let tasks=null;const upd={};Object.keys(j.marks||{}).forEach(k=>{if(!k.startsWith("_also_"))return;const tid=k.slice(6),c=j.marks[k];
+      upd["marks."+k]=firebase.firestore.FieldValue.delete();if(!c||!c.at||iso(new Date(c.at))!==d||!techById(tid))return;
+      (c.taskIds||[]).forEach(id=>{tasks=tasks||tasksOf(j).map(x=>Object.assign({},x));const x=tasks.find(y=>y.id===id);if(!x||x.doneOn||crewOn(x,d).includes(tid))return;Object.assign(x,logChange(x,j.start,endOf(j),d,[...crewOn(x,d),tid],false));x.crewAt=Object.assign({},x.crewAt||{},{[tid]:1});});});
+    if(Object.keys(upd).length){if(tasks)upd.tasks=tasks;upd.updatedAt=Date.now();jobsUp.push([j.id,upd]);}});
+  if(!jobsUp.length)return;alsoBusy=true;Promise.all(jobsUp.map(([id,u])=>db.collection("jobs").doc(id).update(u))).catch(writeErr).finally(()=>{setTimeout(()=>{alsoBusy=false;},3000);});}
+/* who does what */
+const dutiesOf=(j,t)=>Object.assign({},(j.marks||{})["_duty_"+t.id]||{});
+function myStepIds(j,tid,tasks){const out=new Set();let any=false;(tasks||[]).forEach(t=>{const dd=dutiesOf(j,t)[tid];if(Array.isArray(dd)&&dd.length){any=true;dd.forEach(x=>out.add(x));}});return any?out:null;}
+const dutyNames=(j,ids)=>stepsOf(j).filter(st=>ids.includes(st.id)).map(st=>st.name);
+function dutyLine(j,t){const dd=dutiesOf(j,t),ks=Object.keys(dd).filter(k=>Array.isArray(dd[k])&&dd[k].length&&techById(k));return ks.length?ks.map(k=>(techById(k)||{}).name.split(" ")[0]+": "+dutyNames(j,dd[k]).join(", ")).join(" · "):"";}
+function dutySheet(jid,tid){const j0=S.jobs.find(x=>x.id===jid),t0=j0&&tasksOf(j0).find(x=>x.id===tid);if(!t0)return;const d=TODAY(),me=myTech(),mgr=MGR();
+  const ss=stepsOf(j0);if(!ss.length){toast("This job has no steps to split up.");return;}
+  const people=[...new Set([...crewOn(t0,d),...workingOn(j0,d).filter(x=>onTaskNow(j0,t0,x,d)),...(me&&!mgr?[me.id]:[])])].filter(techById);
+  const draft=dutiesOf(j0,t0);Object.keys(draft).forEach(k=>{draft[k]=(draft[k]||[]).slice();});
+  const isPull=st=>/pull/i.test(st.name)&&!/scan/i.test(st.name);
+  const box=h("div",{class:"full stack",style:"gap:10px"});
+  const draw=()=>{box.textContent="";
+    box.append(h("p",{class:"status",style:"margin:0"},"Tap the steps each person does here. Their check-off screen shows just those (they can still show all). Leave someone blank and they see every step."));
+    if(!people.length)box.append(h("p",{class:"status"},"No one is on "+t0.name+" today."));
+    people.forEach(p=>{const mine=draft[p]||[],can=mgr||(me&&me.id===p);
+      const set=v=>{draft[p]=v;draw();};
+      box.append(h("div",{class:"panel stack",style:"gap:6px"},h("div",{style:"display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"},h("strong",{},techName(p)),
+          can?h("span",{style:"display:flex;gap:6px;flex-wrap:wrap"},
+            h("button",{type:"button",class:"btn ghost small",title:"Everything but pulling: dress, scans, labels…",onclick:()=>set(ss.filter(st=>!isPull(st)).map(st=>st.id))},"Pull lead"),
+            ss.some(isPull)?h("button",{type:"button",class:"btn ghost small",onclick:()=>set(ss.filter(isPull).map(st=>st.id))},"Puller"):null,
+            h("button",{type:"button",class:"btn ghost small",onclick:()=>set([])},"All steps")):null),
+        h("div",{style:"display:flex;flex-wrap:wrap;gap:6px"},ss.map(st=>{const on=mine.includes(st.id);
+          return h("button",{type:"button",class:"chipbtn","aria-pressed":String(on),disabled:!can,onclick:()=>set(on?mine.filter(x=>x!==st.id):[...mine,st.id])},st.name);})),
+        h("small",{class:"status"},mine.length?"Does: "+dutyNames(j0,mine).join(", "):"Every step")));});};
+  openSheet("Who does what · "+t0.name,[box],async()=>{const j=S.jobs.find(x=>x.id===jid);if(!j)return;
+    const out={};Object.keys(draft).forEach(k=>{if(draft[k]&&draft[k].length)out[k]=draft[k];});
+    const val=mgr?out:Object.assign(dutiesOf(j,t0),me?{[me.id]:out[me.id]||null}:{});Object.keys(val).forEach(k=>{if(!val[k])delete val[k];});
+    try{await db.collection("jobs").doc(jid).update({["marks._duty_"+tid]:Object.keys(val).length?val:null,updatedAt:Date.now()});toast("Saved");}catch(e){writeErr(e);return false;}});
+  draw();}
 /* ===== SWITCH TASK: anyone on a job can move to any open task on it (and to their other work) without waiting on a lead.
    Crew can only write marks, so it's a claim (marks._claim_<techId>); the lead's app turns it into the real move. ===== */
 function switchTaskSheet(){const me=myTech(),d=TODAY();if(!me)return;const cur=assignOn(me.id,d),curT=cur?taskFor(cur,me.id,d):null;
@@ -2291,10 +2350,12 @@ function switchTaskSheet(){const me=myTech(),d=TODAY();if(!me)return;const cur=a
   mine.sort((a,b)=>(b===cur)-(a===cur)||byPri(a,b)).forEach(j=>{const open=tasksOf(j).filter(t=>taskOpen(t,d)&&!t.doneOn);if(!open.length)return;
     box.append(h("div",{class:"mywjob"},j.name+(j===cur?" · your job now":"")));
     const grid=h("div",{class:"bricks"});
-    open.forEach(t=>{const held=heldOn(t,d),wait=!held&&blockedOn(j,t,d),here=curT&&j===cur&&curT.id===t.id,L=taskLink(j,t),left=L?linkLeft(j,L).length:0,on=workingOn(j,d).filter(x=>(taskFor(j,x,d)||{}).id===t.id&&x!==me.id);
+    open.forEach(t=>{const held=heldOn(t,d),wait=!held&&blockedOn(j,t,d),here=curT&&j===cur&&curT.id===t.id,L=taskLink(j,t),left=L?linkLeft(j,L).length:0,on=workingOn(j,d).filter(x=>onTaskNow(j,t,x,d)&&x!==me.id);
       const sec=secOfTask(j,t),sub=[sec?sec.name:"",held?"⏸ On hold":wait?"Waiting on another task":"",L?(left?left+" "+itemNoun(j,left)+" left":"All done ✓"):"",on.length?"👷 "+crewNames(on):""].filter(Boolean).join(" · ");
-      grid.append(h("button",{type:"button",class:"brick"+(here?" on":""),disabled:held||wait||here,onclick:async()=>{closeSheet();await switchTo(j,t);}},
-        h("span",{class:"bi"},here?"●":held?"⏸":"▶"),h("span",{class:"bl"},t.name+(here?" (you're here)":"")),sub?h("small",{},sub):null));});
+      const near=j===cur&&curT&&!here&&!held&&!wait&&sameArea(j,curT,t),also=near&&onTaskNow(j,t,me.id,d);
+      grid.append(h("div",{class:"stack",style:"gap:6px"},h("button",{type:"button",class:"brick"+(here||also?" on":""),disabled:held||wait||here,onclick:async()=>{closeSheet();await switchTo(j,t);}},
+        h("span",{class:"bi"},here?"●":also?"✓":held?"⏸":"▶"),h("span",{class:"bl"},t.name+(here?" (you're here)":also?" (also on it)":"")),sub?h("small",{},sub):null),
+        near?h("button",{type:"button",class:"btn "+(also?"ghost ":"")+"small",onclick:async()=>{closeSheet();await setAlso(j,t,!also);}},also?"✕ Stop doing this too":"＋ Also do this (same area)"):null));});
     box.append(grid);});
   openView("Switch task",[box]);}
 async function switchTo(j,t){const me=myTech();if(!me)return;const ms=mgrUids(),lbl=targetLabel(j,t),cur=assignOn(me.id,TODAY());
@@ -2430,7 +2491,8 @@ async function takeOffOthers(jobId,ids,taskId,d){d=d||TODAY();ids=(ids||[]).filt
   await waitFor(()=>{const j=S.jobs.find(x=>x.id===jobId);return !!j&&ids.every(t=>membersOn(j,d).includes(t));},30);
   const moves=ids.map(tid=>{const only=[];jobsOn(d).forEach(j=>{if(heldOn(j,d))return;
       if(j.id!==jobId&&crewOn(j,d).includes(tid))only.push(j.id+"|");
-      tasksOf(j).forEach(t=>{if(!taskOpen(t,d)||heldOn(t,d)||!crewOn(t,d).includes(tid))return;if(j.id!==jobId||(taskId&&t.id!==taskId))only.push(j.id+"|"+t.id);});});
+      const tgt=taskId?tasksOf(j).find(x=>x.id===taskId):null;
+      tasksOf(j).forEach(t=>{if(!taskOpen(t,d)||heldOn(t,d)||!crewOn(t,d).includes(tid))return;if(j.id===jobId&&tgt&&sameArea(j,tgt,t))return;if(j.id!==jobId||(taskId&&t.id!==taskId))only.push(j.id+"|"+t.id);});});
     return only.length?{tid,to:[],only}:null;}).filter(Boolean);
   if(!moves.length)return;
   await moveSet(moves,{},{d});
@@ -2477,7 +2539,7 @@ function renderLive(v,opt){opt=opt||{};
   if(qWait.length)v.append(h("div",{class:"stack",style:"margin-bottom:12px"},h("div",{class:"month"},"Quick tasks waiting ("+qWait.length+")"),qWait.map(quickCard)));
   if(picked&&MGR())v.append(h("div",{class:"hint"},h("span",{},"Moving ",h("strong",{},techName(picked)),". Tap where they're going."),h("button",{class:"btn small",type:"button",onclick:()=>{picked=null;render();}},"Cancel")));
   const fl=myAlertFlags();if(fl.length&&!opt.board)v.append(h("div",{class:"stack",style:"margin-bottom:12px"},fl.map(flagCard)));
-  const targets=liveTargets(d),info=dayInfo(d),ap=activePush();checkPushExpiry();applyClaims();
+  const targets=liveTargets(d),info=dayInfo(d),ap=activePush();checkPushExpiry();applyClaims();applyAlso();
   {const pb=pushBanner(d);if(pb)v.append(h("div",{style:"margin-bottom:10px"},pb));}
   const grid=h("div",{class:"board"});
   if(!targets.length)grid.append(h("div",{class:"empty"},h("strong",{},"Nothing active today"),MGR()?"Add a job on the Jobs tab, or resume something on hold.":"Check back once a lead sets up today's work."));
@@ -3243,6 +3305,11 @@ function pickTarget(tid){const d=TODAY(),tg=liveTargets(d),ap=activePush(),onPus
   const fast=[];
   if(ap&&onPush&&back)fast.push(h("button",{type:"button",class:"btn full",onclick:async()=>{closeSheet();try{await moveSet([{tid,to:((ap.p.snap||{})[tid]||[]).map(placeTarget).filter(Boolean)}]);toast(techName(tid)+" → back to "+back);}catch(e){writeErr(e);}}},"↩ Back to their regular work: "+back));
   if(ap&&!onPush)fast.push(h("button",{type:"button",class:"btn full",onclick:async()=>{closeSheet();try{await pushAdd(ap,[tid]);toast(techName(tid)+" → all hands on "+pushLabel(ap));}catch(e){writeErr(e);}}},"🚨 To all hands: "+pushLabel(ap)));
+  {const a=assignOn(tid,d),mt=a?taskFor(a,tid,d):null;if(a&&mt){const cur=new Set(tasksForTech(a,tid,d).map(x=>x.id));
+    const near=tasksOf(a).filter(t=>t.id!==mt.id&&taskOpen(t,d)&&!t.doneOn&&!heldOn(t,d)&&!blockedOn(a,t,d)&&sameArea(a,mt,t));
+    if(near.length)fast.push(h("div",{class:"full stack",style:"gap:6px"},h("div",{class:"flabel"},"Also on, same area as "+mt.name+" (keeps them on it)"),
+      h("div",{style:"display:flex;flex-wrap:wrap;gap:6px"},near.map(t=>{const on=cur.has(t.id);return h("button",{type:"button",class:"chipbtn","aria-pressed":String(on),onclick:async()=>{closeSheet();try{await addAlso(tid,a,t,on);toast(techName(tid)+(on?" off ":" also on ")+t.name);}catch(e){writeErr(e);}}},(on?"✓ ":"＋ ")+t.name);})),
+      h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>{closeSheet();setTimeout(()=>dutySheet(a.id,mt.id),60);}},"🧩 Who does what on "+mt.name)));}}
   openView("Put "+techName(tid)+" on…",[...fast,h("div",{class:"full moregrid"},tg.map(x=>h("button",{type:"button",class:"moreitem",onclick:async()=>{closeSheet();await moveTech(tid,{job:x.job,task:x.task});toast(techName(tid)+" → "+targetLabel(x.job,x.task));}},
     h("span",{},h("strong",{},x.task?x.task.name:x.job.name),h("small",{},(x.task?x.job.name+" · ":"")+(isPushTarget(ap,x)?"🚨 All hands · ":pausedFor(ap,x,d).length?"⏸ Paused · ":"")+(x.ids.length?x.ids.length+" on it: "+crewNames(x.ids):"No one on it"))),x.ids.length?null:h("span",{class:"badge"},"0")))),
     h("button",{type:"button",class:"btn ghost full",onclick:async()=>{closeSheet();await moveTech(tid,null);toast(techName(tid)+" taken off their task");}},"Take off any task")]);}
@@ -3279,7 +3346,7 @@ function flowCard(n,title,state,body,opts){opts=opts||{};
 function daySheet(title,build,wide){const box=h("div",{class:"full stack"});const draw=()=>{box.textContent="";const n=build();if(n)box.append(n);};draw();openView(title,[box]);liveSheet=draw;if(wide)$(".sheet").classList.add("wide");}
 function secRoll(d,all){const r=rollCall(d);return h("div",{class:"stack",style:"gap:8px"},rollBar(d),rollList(d,!all,0,true));}
 function secAssign(d){const r=rollCall(d),di=dayInfo(d),ap=activePush(),tg=liveTargets(d),outOn_=r.out.filter(t=>assignOn(t.id,d));
-  const ab=h("div",{class:"stack",style:"gap:8px"});checkPushExpiry();applyClaims();
+  const ab=h("div",{class:"stack",style:"gap:8px"});checkPushExpiry();applyClaims();applyAlso();
   {const pb=pushBanner(d);if(pb)ab.append(pb);}
   {const pc=prioCard(d);if(pc)ab.append(h("details",{class:"priobox"},h("summary",{},ap?"Today's priorities":"Today's priorities · what to push"),pc));}
   outOn_.forEach(t=>ab.append(h("div",{class:"arow warn"},h("span",{},h("strong",{},t.name+" is out"),h("small",{},"Was on "+assignLabel(t.id,d))),h("button",{type:"button",class:"btn ghost small",onclick:()=>moveTech(t.id,null).then(()=>toast(t.name+" taken off"))},"Take off"))));
@@ -3414,14 +3481,20 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
   const box=h("div",{class:"full mg"}),tableBox=h("div",{class:"mgtable"});
   const job=()=>S.jobs.find(x=>x.id===jid);
   const task=()=>{const j=job();return o.tid&&j?tasksOf(j).find(t=>t.id===o.tid):null;};
+  /* several tasks at once (one person on more than one task in the same area) */
+  const tks=j=>{if(!j)return [];const ids=o.tids&&o.tids.length?o.tids:o.tid?[o.tid]:[];return ids.map(id=>tasksOf(j).find(t=>t.id===id)).filter(Boolean);};
+  const cabsFor=(j,tl)=>{if(!tl.length)return cablesOf(j);const seen=new Set();return cablesOf(j).filter(c=>tl.some(t=>taskCabs(j,t).includes(c))&&!seen.has(c.id)&&seen.add(c.id));};
   const q=h("input",{type:"search",class:"mgq",placeholder:"Find a cable…",value:mgF.q,"aria-label":"Find a cable",oninput:()=>{mgF.q=q.value;drawTable();}});
   const head=h("div",{class:"mghead"});
-  const drawHead=()=>{const j=job();if(!j)return;head.textContent="";const t=task(),base=t?taskCabs(j,t):cablesOf(j),racks=[...new Set(base.map(c=>c.rack||""))].filter(Boolean);
+  const drawHead=()=>{const j=job();if(!j)return;head.textContent="";const tl=tks(j),t=tl[0]||null,base=cabsFor(j,tl),racks=[...new Set(base.map(c=>c.rack||""))].filter(Boolean);
     if(mgF.cab&&!racks.includes(mgF.cab))mgF.cab="";
-    {const ti=$("#sheetTitle");if(ti)ti.textContent=(t?t.name+" · ":"")+j.name;}
+    {const ti=$("#sheetTitle");if(ti)ti.textContent=(t?tl.map(x=>x.name).join(" + ")+" · ":"")+j.name;}
+    const me=myTech(),mySS=me&&tl.length?myStepIds(j,me.id,tl):null;
     head.append(...[
-      t?h("div",{class:"status",style:"margin:0"},"For ",h("strong",{style:"color:var(--ink)"},t.name),phaseName(j,t)?" · "+phaseName(j,t):""," · ",base.length+" "+(base.length===1?"cable":"cables"),
-        h("button",{type:"button",class:"linkbtn",style:"margin-left:6px",onclick:()=>{o.tid="";drawHead();drawTable();}},"Show whole job")):null,
+      t?h("div",{class:"status",style:"margin:0"},"For ",h("strong",{style:"color:var(--ink)"},tl.map(x=>x.name).join(" + ")),phaseName(j,t)?" · "+phaseName(j,t):""," · ",base.length+" "+(base.length===1?"cable":"cables"),
+        h("button",{type:"button",class:"linkbtn",style:"margin-left:6px",onclick:()=>{o.tid="";o.tids=null;drawHead();drawTable();}},"Show whole job")):null,
+      mySS?h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;align-items:center"},h("button",{type:"button",class:"chipbtn","aria-pressed":String(mgF.mine!==false),onclick:()=>{mgF.mine=mgF.mine===false;drawHead();drawTable();}},"🧩 Only my steps: "+dutyNames(j,[...mySS]).join(", ")),
+        h("button",{type:"button",class:"linkbtn",onclick:()=>dutySheet(j.id,t.id)},"Change")):null,
       h("div",{class:"mgbar"},q,
         h("button",{type:"button",class:"chipbtn","aria-pressed":String(myView(j).hideDone),onclick:()=>{const V=myView(j);V.hideDone=!V.hideDone;saveMyView(j,V);drawHead();drawTable();}},"Not done only"),
         h("button",{type:"button",class:"chipbtn",title:"Sort, group and what you see, just for you",onclick:()=>myViewPop(job(),()=>{drawHead();drawTable();})},"↕ My view"),
@@ -3434,9 +3507,9 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
         CAN_POST()&&cablesOf(j).some(c=>c.pull)?h("button",{type:"button",class:"btn ghost small",title:"One tap marks a whole pull",onclick:()=>{closeSheet();setTimeout(()=>quickCheck(jid,o.tid||""),60);}},"⚡ By pull"):null,
         h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,"",mgF.cab?{cab:mgF.cab}:undefined),60);}},"🧰 Labels, notes, report…"))].filter(Boolean));};
   const drawTable=()=>{const j=job();if(!j){closeSheet();return;}tableBox.textContent="";
-    const t=task(),ss=stepsOf(j),can=CAN_POST(),scanSet=needsScan(j)?scanIdsOf(j):new Set(),bulk=new Set(bulkSteps(j).map(x=>x.id));
+    const tl=tks(j),t=tl[0]||null,me=myTech(),mySS=me&&tl.length?myStepIds(j,me.id,tl):null,ss=mySS&&mgF.mine!==false?stepsOf(j).filter(st=>mySS.has(st.id)):stepsOf(j),can=CAN_POST(),scanSet=needsScan(j)?scanIdsOf(j):new Set(),bulk=new Set(bulkSteps(j).map(x=>x.id));
     const L=t?taskLink(j,t):null,focus=L&&L.step?L.step.id:"";
-    let cs=t?taskCabs(j,t):cablesOf(j);
+    let cs=cabsFor(j,tl);
     if(mgF.cab)cs=cs.filter(c=>(c.rack||"")===mgF.cab);
     const qq=mgF.q.trim().toLowerCase();if(qq)cs=cs.filter(c=>[c.name,c.rack,c.type,c.pull,c.from,c.to,c.label].some(v=>String(v||"").toLowerCase().includes(qq)));
     const V=myView(j),vcols=cableCols(j,true),vcol=k=>vcols.find(x=>x.k===k);
@@ -3477,7 +3550,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
     else tableBox.append(h("div",{class:"mgscroll"},tbl));
     tableBox.append(h("div",{class:"status mgkey"},"Tap a box to check it off. Tap a ✓ to undo (it asks first). ½ = one end signed off. 📷 = tap to scan that cable."));};
   box.append(head,tableBox);drawHead();drawTable();
-  openView((task()?task().name+" · ":"")+j0.name,[box]);const sh=$(".sheet");if(sh)sh.classList.add("wide");
+  openView((tks(j0).length?tks(j0).map(x=>x.name).join(" + ")+" · ":"")+j0.name,[box]);const sh=$(".sheet");if(sh)sh.classList.add("wide");
   liveSheet=()=>{if(document.activeElement!==q)drawTable();};}
 /* ===== PLAN (Gantt): jobs and their tasks on a timeline, forecast finish from crew pace, a crew-needed vs available lane,
    and an optional outside schedule (GC / MS Project / P6 export as .csv or MS Project .xml) kept in team/crew gcSched ===== */
@@ -3937,13 +4010,15 @@ function renderMyWork(v){const d=TODAY(),me=myTech(),t=today();
       h("p",{class:"status"},w?"Waiting: "+waitTxt(w).toLowerCase()+". Your lead will start you when it's ready.":"Here's what needs people right now.")));
     if(!w&&CAN_POST())v.append(h("div",{class:"stack",style:"gap:8px;margin-top:8px"},...picksView("",null)));workFooter(v);return;}
   const st=tstate(j,tk),state=heldOn(tk||j,d)?"held":st?st.state:"";
-  const crew=workingOn(j,d).filter(x=>x!==me.id&&(taskFor(j,x,d)||{}).id===(tk||{}).id);
+  const crew=workingOn(j,d).filter(x=>x!==me.id&&tk&&onTaskNow(j,tk,x,d));
   const TL=tk?taskLink(j,tk):null,step=TL?(TL.step||TL.steps[0]):null,left=linkLeft(j,TL);
   const chip=state==="working"?h("span",{class:"wchip work"},"● Working · since "+fmtTime(st.at)):state==="hold"?h("span",{class:"wchip hold"},"⏸ On hold · waiting on your lead"):state==="held"?h("span",{class:"wchip hold"},"⏸ Lead put this on hold"):h("span",{class:"wchip"},"Not started");
   const card=h("div",{class:"wcard main"},h("div",{class:"wlbl"},"Your task"),chip,
     h("div",{class:"wtitle"},tk?tk.name:j.name),h("div",{class:"wsub"},[tk?j.name:"",j.site,j.loc].filter(Boolean).join(" · ")),
     tk&&tk.due&&!tk.doneOn?h("div",{class:"duechip"+(tk.due<=TODAY()?" now":"")},"📅 Due "+(tk.due===TODAY()?"today":tk.due<TODAY()?"overdue ("+fmtS(tk.due)+")":fmtS(tk.due,{weekday:"short",month:"short",day:"numeric"}))):null,
     crew.length?h("div",{class:"status"},"With "+crewNames(crew)):null,
+    (()=>{const ts=tk?tasksForTech(j,me.id,d):[],ms=ts.length?myStepIds(j,me.id,ts):null;
+      return ts.length>1||ms?h("div",{class:"status",style:"color:var(--ink)"},ts.length>1?h("div",{},"➕ Also on: ",h("strong",{},ts.slice(1).map(x=>x.name).join(", "))):null,ms?h("div",{},"🧩 Your steps: ",h("strong",{},dutyNames(j,[...ms]).join(", "))):null):null;})(),
     toolsLine(j,tk),
     tk&&needTotal(tk)?h("div",{class:"status",style:"color:var(--ink)"},"👥 Crew: "+needText(tk)):null,
     stepBars(j,tk),
@@ -3969,9 +4044,10 @@ function renderMyWork(v){const d=TODAY(),me=myTech(),t=today();
     else finBrick=brick("🏁","Whole job complete","Tell "+TIM()+" it's all done",()=>finishJobForm(j));}
   v.append(card);
   /* everything a tech does, as big buttons */
-  if(CAN_POST()){const bx=h("div",{class:"bricks"}),nd=docsFor(j.id,tk?tk.id:undefined).length||docsFor(j.id).length,on=openNotesOf(j),sw=switchCount(me,d)-(tk?1:0),lc=step?left.length:0;
-    if(cablesOf(j).length&&stepsOf(j).length)bx.append(brick("✓","Check off work",step?(lc?lc+" "+itemNoun(j,lc)+" left on this task":"All "+itemNoun(j)+" done ✓"):cablesOf(j).length+" "+itemNoun(j),()=>markGrid(j.id,{tid:tk?tk.id:""}),"pri"));
+  if(CAN_POST()){const myTs=tk?tasksForTech(j,me.id,d):[],bx=h("div",{class:"bricks"}),nd=docsFor(j.id,tk?tk.id:undefined).length||docsFor(j.id).length,on=openNotesOf(j),sw=switchCount(me,d)-(tk?1:0),lc=myTs.length>1?myTs.reduce((a,x)=>{const L2=taskLink(j,x);return a+(L2?linkLeft(j,L2).length:0);},0):step?left.length:0;
+    if(cablesOf(j).length&&stepsOf(j).length)bx.append(brick("✓","Check off work",step?(lc?lc+" "+itemNoun(j,lc)+" left on "+(myTs.length>1?"your "+myTs.length+" tasks":"this task"):"All "+itemNoun(j)+" done ✓"):cablesOf(j).length+" "+itemNoun(j),()=>markGrid(j.id,{tid:tk?tk.id:"",tids:myTs.map(x=>x.id)}),"pri"));
     if(needsScan(j))bx.append(brick(isLaptop()?"⌨":"📷","Scan a cable","Pick the cable, then scan",()=>scanFindCable(j.id)));
+    if(tk&&stepsOf(j).length){const ms=myStepIds(j,me.id,myTs);bx.append(brick("🧩","My steps",ms?dutyNames(j,[...ms]).join(", "):"Pick what you do here (e.g. pull lead)",()=>dutySheet(j.id,tk.id)));}
     if(sw>0)bx.append(brick("⇄","Switch task",sw+" other open task"+(sw>1?"s":"")+" you can move to",switchTaskSheet));
     if(cablesOf(j).some(c=>c.pull))bx.append(brick("🧵","Work a row","Pick the system and row you're on",()=>pullView(j.id)));
     bx.append(brick("📎","Prints & docs",nd?nd+" file"+(nd>1?"s":""):"Photos, prints, PDFs",()=>docsGallery(j.id,tk?tk.id:undefined)));
@@ -4669,7 +4745,7 @@ function jobForm(j,sec){
   // crews + tasks
   const genWrap=h("div",{});const taskWrap=h("div",{class:"tasked"});const crewTaskWrap=h("div",{class:"stack"});
   // adding someone to one task moves them off this job's other open tasks (no pausing or ✕-ing by hand)
-  function moveInDraft(t,tid){const was=tasks.filter(x=>x!==t&&!x.doneOn&&x.set.has(tid));if(!was.length)return false;was.forEach(x=>x.set.delete(tid));
+  function moveInDraft(t,tid){const was=tasks.filter(x=>x!==t&&!x.doneOn&&x.set.has(tid)&&!(j&&sameArea(j,x,t)));if(!was.length)return false;was.forEach(x=>x.set.delete(tid));
     toast(techName(tid)+" moved off "+was.map(x=>x.name).join(", "));drawCrews();return true;}
   function drawCrews(){const days=spanDays();
     genWrap.textContent="";genWrap.append(techChips(crewSet,days,j?.id,ro));
