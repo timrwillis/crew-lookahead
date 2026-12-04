@@ -5579,7 +5579,10 @@ async function applyCodesToCk(jid,cid,codes,photo,hint,opts){const j=S.jobs.find
     const d=dupOther(f,v);if(d){const msg="This "+L+" is already saved on cable "+d.o.name+" by "+when(d.ck,f)+".";
       if(opts.batch){warn.push(msg+" Not saved on "+c.name+".");return false;}return confirm("⚠ ALREADY USED\n\n"+msg+"\n\nSave it on "+c.name+" too?\n(Cancel changes nothing.)");}
     return true;};
+  /* Dec 4: the label QR carries the serial (sn=…) and has error correction; a plain barcode in the same photo that disagrees is a misread (seen: ITF read 7110585236 off a 711058561129 label) → ignored */
+  const qrSn=codes.map(x=>snFromUrl(String(x).trim())).find(Boolean)||"";
   for(const raw of codes){const v=String(raw).trim(),k=scanKind(v);
+    if(k==="serial"&&qrSn&&v!==qrSn){warn.push("Skipped barcode "+v+": it doesn't match the serial in the QR code ("+qrSn+"), so it was likely misread.");continue;}
     if(k==="qr"){if(okPut("qr",v)){set("qr",v);filled.push("qr");}const sn=snFromUrl(v);if(sn&&(!cur.serial||hint==="serial")&&okPut("serial",sn)){set("serial",sn);filled.push("serial");}}
     else if(k==="pp"){/* no row picked: MPO panels are the destination end, LC panels the source end; otherwise first scan = source */
       const guess=/MPO/i.test(v)?"dst":/LC/i.test(v)?"src":"";
@@ -5681,7 +5684,8 @@ function ckSheet(jid,cid,back,focus){if(back)ckBack={cid,fn:back};else if(!ckBac
         can?h("div",{class:"ckb"},h("button",{type:"button",class:"btn small"+(v?" ghost":""),onclick:async()=>{const pr=k==="serial"||k==="qr",r=await scanCode(l,hint,{pair:pr});if(!r.codes.length)return;await applyCodesToCk(jid,cid,r.codes,r.photo,k);if(r.photos.length>1)await saveExtraPhotos(jid,cid,r.photos.slice(1));draw();}},v?"Rescan":(isLaptop()?"Scan":"📷 Scan")),
           v?h("button",{type:"button",class:"linkbtn",onclick:async()=>{const j2=S.jobs.find(x=>x.id===jid),cur=Object.assign({},ckOf(j2,cid));delete cur[k];await saveCk(j2,cid,cur);draw();}},"Clear"):null,
           v&&(MGR()||ck[k+"By"]===myId)?h("button",{type:"button",class:"linkbtn",onclick:async()=>{const id=await moveScanPhoto(jid,cid,...(ck[k+"Photo"]&&S.files.some(f=>f.id===ck[k+"Photo"])?[ck[k+"Photo"]]:[null,[k]]));if(id)draw();}},"Wrong cable?"):null):null));});
-    if(probs.length)box.append(h("div",{class:"ckwarn"},probs.map(p=>h("div",{},"⚠ "+p))));
+    const qsn=snFromUrl(ck.qr);
+    if(probs.length)box.append(h("div",{class:"ckwarn"},probs.map(p=>h("div",{},"⚠ "+p)),can&&qsn&&ck.serial&&qsn!==String(ck.serial).trim()?h("div",{style:"margin-top:8px"},h("div",{class:"status",style:"margin-bottom:6px"},"The QR code is usually right. The plain barcode is easier to misread."),h("button",{type:"button",class:"btn small",onclick:async()=>{if(!confirm("Use "+qsn+" (from the QR code) as the cable serial?\n\nReplaces "+ck.serial+"."))return;const j2=S.jobs.find(x=>x.id===jid),nk=Object.assign({},ckOf(j2,cid),{serial:qsn,serialBy:myId||"",serialAt:Date.now(),serialFix:{was:ck.serial,at:Date.now(),by:myId||""}});try{await saveCk(j2,cid,nk);toast("Serial set from the QR code");}catch(e){writeErr(e);}}},"✓ Use the QR code's serial ("+qsn+")")):null));
     const photos=(ck.photos||[]).map(p=>Object.assign({},p,{f:S.files.find(f=>f.id===p.id)})).filter(p=>p.f);
     const canMove=p=>can&&(MGR()||(p.f&&p.f.by===myId));
     {const nAll=docsFor(jid).filter(f=>f.cableId===cid&&isImg(f)).length;if(nAll)box.append(h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>openCableFolder(jid,cid)},"📁 All "+nAll+" photo"+(nAll>1?"s":"")+" for this cable (Documents › "+cableFolder(jid,cid).split("/").join(" › ")+")"));}
