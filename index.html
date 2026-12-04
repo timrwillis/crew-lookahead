@@ -7050,12 +7050,9 @@ function loadXlsx(){if(window.XLSX)return Promise.resolve(window.XLSX);if(xlsxLi
 /* every row is a label: no header row, no blank rows; one column when line 2 is empty on every label */
 function labelRows(ls){ls=ls.filter(l=>l[0]||l[1]);if(ls.every(l=>!l[1]))return ls.map(l=>[l[0]]);if(ls.every(l=>!l[0]))return ls.map(l=>[l[1]]);return ls.map(l=>[l[0],l[1]]);}
 async function labelsExcel(j,cabs){try{const X=await loadXlsx();
-  const ls=cabs.map(c=>labelLines(j,c)),rows=labelRows(ls);if(!rows.length){toast("No labels to put on the sheet");return;}
-  const wb=X.utils.book_new(),add=(n,r)=>{const ws=X.utils.aoa_to_sheet(r);ws["!cols"]=r[0].length>1?[{wch:34},{wch:34}]:[{wch:34}];X.utils.book_append_sheet(wb,ws,n);};
-  /* two-line labels: one tab per end, like the run-sheet label tool (destination tab = lines flipped) */
-  const two=rows[0].length>1,rs=!!rsMapOf(j);
-  if(two){add(rs?"Source (rack end)":"Source end",rows);add(rs?"Destination (2-post end)":"Destination end",labelRows(ls.map(l=>[l[1],l[0]])));}else add("Labels",rows);
-  X.writeFile(wb,(j.name||"cables").replace(/[^\w\- ]+/g,"").trim()+" labels.xlsx");toast(two?rows.length+" labels × 2 ends downloaded":"Label sheet downloaded");}
+  const rows=labelRows(cabs.map(c=>labelLines(j,c)));if(!rows.length){toast("No labels to put on the sheet");return;}
+  const ws=X.utils.aoa_to_sheet(rows);ws["!cols"]=rows[0].length>1?[{wch:34},{wch:34}]:[{wch:34}];const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,"Labels");
+  X.writeFile(wb,(j.name||"cables").replace(/[^\w\- ]+/g,"").trim()+" labels.xlsx");toast("Label sheet downloaded");}
   catch(e){toast("Couldn't make the Excel file. Check your signal and try again.");}}
 /* print-ready label workbook for the EZ-Mark, laid out like the label workbook that came in:
    one sheet per cabinet + system ("1.14 BMS"), labels in pull order (row 39, row 41…, number order inside a pull), no header, no extra columns.
@@ -7610,7 +7607,7 @@ function cableLabels(jid){const m=MGR();let q="",edits={},fmt=null,fCab="",fSys=
     foot.append(h("button",{type:"button",class:"btn"+(m&&(nEd||fmtCh)?" ghost":""),onclick:()=>{if(Object.keys(edits).length||fmt){toast("Save first so the sheet matches");return;}const jj=job();if(jj)labelsExcel(jj,cablesOf(jj));}},"⬇ Excel for EZ-Mark"),
       h("button",{type:"button",class:"btn ghost",onclick:()=>{if(Object.keys(edits).length||fmt){toast("Save first so the sheet matches");return;}closeSheet();setTimeout(()=>pullLabelSheet(jid),60);}},"⬇ Sheets by pull"),
       h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(shotLabels,60);}},"📷 From screenshots"));}
-  box.append(h("p",{class:"status",style:"margin:0"},(cablesOf(job()||{}).every(isPortCable)?"Two lines per cable. ":"Two lines per cable, built from each cable's From and To. ")+(m?"Type over a line to change it; tap Save labels to keep it. ":"")+"Pick which column prints on each line. The Excel file has two tabs, one for the source end and one for the destination end (lines flipped). No column names: every row is one label (column A = line 1, column B = line 2), so nothing extra prints. In Easy-Mark, pick the tab when you import and match column A / B to the label's text lines."),
+  box.append(h("p",{class:"status",style:"margin:0"},(cablesOf(job()||{}).every(isPortCable)?"Two lines per cable. ":"Two lines per cable, built from each cable's From and To. ")+(m?"Type over a line to change it; tap Save labels to keep it. ":"")+"Pick which column prints on each line. The Excel file has no column names: every row is one label (column A = line 1, column B = line 2), so nothing extra prints. In Easy-Mark, import it and match column A / B to the label's text lines."),
     opts,qIn,list,foot);
   drawOpts();drawList();drawFoot();
   openView("Labels · "+(job()||{}).name,[box]);$(".sheet").classList.add("wide");liveSheet=()=>{if(!Object.keys(edits).length&&!fmt)drawList();};}
