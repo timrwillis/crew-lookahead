@@ -1253,6 +1253,7 @@ async function mergeTech(from,to){
   await softDelete("techs",from.id,from.name+" (merged into "+to.name+")");
   logEvent("Merged "+from.name+" into "+to.name,{ev:"merge"});toast("Merged into "+to.name);}
 let tab="home",mode="live",cursor=today(),jobFilter="upcoming",matSearch="";
+let SPOOLS=[],matSeg=(()=>{try{return localStorage.getItem("cl_matseg")||"stock";}catch(e){return "stock";}})(),spJob="",spSearch="";
 try{const m=localStorage.getItem("cl_mode");if(m)mode=m;}catch(e){}
 
 /* ---------- derived ---------- */
@@ -3556,7 +3557,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
         cablesOf(j).some(c=>c.pull)?h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>pullView(jid,{cab:mgF.cab||undefined}),60);}},"🧵 Work a row"):null,
         !isRackJob(j)?h("button",{type:"button",class:"btn ghost small",title:"Every cable and column as a table you can sort and filter",onclick:()=>{closeSheet();setTimeout(()=>cableTable(jid),60);}},"▦ Table"):null,
         MGR()&&!isRackJob(j)?h("button",{type:"button",class:"btn ghost small",title:"Add info from another document (Excel, PDF or a photo) to these cables",onclick:()=>{closeSheet();setTimeout(()=>cableInfoImport(jid),60);}},"＋ Add info"):null,
-        MGR()&&!isRackJob(j)&&!isCat6Job(j)?h("button",{type:"button",class:"btn ghost small",title:"Count spools in the warehouse, match them to cables, and see what to write on each pallet",onclick:()=>{closeSheet();setTimeout(()=>spoolSheet(jid),60);}},"🧵 Spools"):null,
+        MGR()&&!isRackJob(j)&&!isCat6Job(j)?h("button",{type:"button",class:"btn ghost small",title:"Count spools in the warehouse, match them to cables, and see what to write on each pallet",onclick:()=>{closeSheet();setTimeout(()=>openSpools(jid),60);}},"🧵 Spools"):null,
         CAN_POST()&&needsScan(j)?h("button",{type:"button",class:"btn ghost small",onclick:()=>scanFindCable(jid)},isLaptop()?"⌨ Scan":"📷 Scan"):null,
         CAN_POST()&&cablesOf(j).some(c=>c.pull)?h("button",{type:"button",class:"btn ghost small",title:"One tap marks a whole pull",onclick:()=>{closeSheet();setTimeout(()=>quickCheck(jid,o.tid||""),60);}},"⚡ By pull"):null,
         h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,"",mgF.cab?{cab:mgF.cab}:undefined),60);}},"🧰 Labels, notes, report…"))].filter(Boolean));};
@@ -4499,8 +4500,11 @@ const qtyTimers={},qtyPending={};
 function bumpQty(m,delta,qEl){const cur=(qtyPending[m.id]!=null?qtyPending[m.id]:(+m.qty||0));const n=Math.max(0,cur+delta);qtyPending[m.id]=n;qEl.textContent=n;
   clearTimeout(qtyTimers[m.id]);qtyTimers[m.id]=setTimeout(async()=>{const val=qtyPending[m.id];try{await db.collection("material").doc(m.id).update({qty:val,updatedAt:Date.now(),updatedBy:myId||""});}catch(err){writeErr(err);}delete qtyPending[m.id];},700);}
 function renderMaterial(v){
+  const segBtn=(k,l)=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(matSeg===k),onclick:()=>{matSeg=k;try{localStorage.setItem("cl_matseg",k);}catch(e){}render();}},l);
+  v.append(h("div",{class:"chips",style:"gap:6px;margin-bottom:10px"},segBtn("stock","📦 Stock"),segBtn("spools","🧵 Spools"+(SPOOLS.length?" ("+SPOOLS.filter(x=>!x.used).length+")":""))));
+  if(matSeg==="spools"){renderSpools(v);return;}
   const low=lowStock();
-  v.append(h("div",{class:"sechead"},h("h2",{},"Material"),MGR()?h("div",{class:"tools"},h("button",{class:"btn ghost",type:"button",onclick:toolLibSheet},"🧰 Tool list"),h("button",{class:"btn ghost",type:"button",onclick:materialImport},"Import"),h("button",{class:"btn",type:"button",onclick:()=>matForm(null)},"+ Add item")):null));
+  v.append(h("div",{class:"sechead"},h("h2",{},"Material"),MGR()?h("div",{class:"tools"},h("button",{class:"btn ghost",type:"button",onclick:toolLibSheet},"🧰 Tool list"),h("button",{class:"btn ghost",type:"button",title:"Save this material list to a job as an Excel file in its Documents",onclick:()=>matToJob("stock")},"📎 Save to a job"),h("button",{class:"btn ghost",type:"button",onclick:materialImport},"Import"),h("button",{class:"btn",type:"button",onclick:()=>matForm(null)},"+ Add item")):null));
   const si=h("input",{type:"search",id:"matSearch",placeholder:"Search item, part #, location, job",value:matSearch});
   si.addEventListener("input",()=>{matSearch=si.value;drawList();});
   v.append(h("div",{class:"crow",style:"margin-bottom:10px"},h("div",{class:"search"},si)));
@@ -4518,6 +4522,97 @@ function renderMaterial(v){
         h("div",{class:"qty"},CAN_POST()?h("button",{class:"iconbtn",type:"button","aria-label":"Remove one",onclick:()=>bumpQty(m,-1,qEl)},"−"):null,qEl,h("span",{class:"u"},m.unit||""),CAN_POST()?h("button",{class:"iconbtn",type:"button","aria-label":"Add one",onclick:()=>bumpQty(m,1,qEl)},"+"):null)));});}
   drawList();
 }
+
+/* ===== SPOOLS LIST (Dec 4) =====
+   Its own list under Material → Spools. Not matched to cables. Saved in the material collection with kind:"spool"
+   {kind,conn,len,unit,location,cond:"ok"|"damaged",jobId,used,note,item,qty:1,at,by}; the listener splits them into SPOOLS. */
+const SPOOL_CONNS=["MPO-12","MPO-24","LC","SC"];
+const spLen=s=>(s.len!=null&&s.len!==""?s.len:"?")+" "+(s.unit||"ft");
+const spItem=s=>"Spool "+spLen(s)+" · "+(s.conn||"?");
+function openSpools(jid){matSeg="spools";spJob=jid||"";try{localStorage.setItem("cl_matseg","spools");}catch(e){}closeSheet();setTab("material",true);render();}
+let spForm=null;
+function renderSpools(v){const m=MGR();
+  if(!spForm){let u="ft";try{u=localStorage.getItem("cl_sp_unit")||"ft";}catch(e){}let l="Warehouse";try{l=localStorage.getItem("cl_spool_loc")||"Warehouse";}catch(e){}
+    spForm={conn:"",len:"",unit:u,loc:l,cond:"ok",n:1,job:"",note:""};}
+  const F=spForm;if(spJob&&!F.job)F.job=spJob;
+  v.append(h("div",{class:"sechead"},h("h2",{},"Spools"),m?h("div",{class:"tools"},h("button",{class:"btn ghost",type:"button",onclick:spoolsExcel},"⬇ Excel"),h("button",{class:"btn ghost",type:"button",title:"Save the spool list to a job as an Excel file in its Documents",onclick:()=>matToJob("spools")},"📎 Save to a job")):null));
+  /* old job counts (Dec 2 version, matched to cables) can be copied into this list once */
+  if(m){S.jobs.filter(j=>(j.spools||[]).length&&!j.spoolsMoved).forEach(j=>v.append(h("div",{class:"note",style:"margin-bottom:10px"},(j.spools||[]).length+" spools were counted on "+j.name+" the old way. ",
+    h("button",{type:"button",class:"linkbtn",onclick:async()=>{try{const b=db.batch();(j.spools||[]).forEach(o=>{b.set(db.collection("material").doc(),{kind:"spool",conn:o.conn||"",len:o.len!=null?o.len:"",unit:"ft",location:o.loc||"",cond:o.cond==="damaged"?"damaged":"ok",jobId:j.id,used:false,note:"",item:"Spool "+(o.len||"?")+" · "+(o.conn||"?"),qty:1,at:o.at||Date.now(),by:o.by||myId||"",updatedAt:Date.now(),updatedBy:myId||""});});
+      b.update(db.collection("jobs").doc(j.id),{spoolsMoved:true,updatedAt:Date.now()});await b.commit();toast("Copied to the spool list");}catch(e){writeErr(e);}}},"Copy them to this list"))));}
+  const chip=(label,on,fn)=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(!!on),onclick:fn},label);
+  if(m){const conns=[...new Set(SPOOL_CONNS.concat(SPOOLS.map(x=>x.conn).filter(Boolean),F.conn?[F.conn]:[]))].sort(natCmp);
+    const locs=[...new Set(SPOOL_LOCS.concat(SPOOLS.map(x=>x.location).filter(Boolean),[F.loc]))];
+    const lenIn=h("input",{type:"text",inputmode:"decimal",value:F.len,placeholder:"e.g. 150","aria-label":"Length",style:"max-width:110px"});lenIn.addEventListener("input",()=>{F.len=lenIn.value.trim();});
+    const noteIn=h("input",{type:"text",value:F.note,placeholder:"Note (optional)","aria-label":"Note"});noteIn.addEventListener("input",()=>{F.note=noteIn.value;});
+    const jobIn=jobSelect("spJobIn",F.job);jobIn.addEventListener("change",()=>{F.job=jobIn.value;});
+    const add=async()=>{const len=F.len.replace(/,/g,"");if(!F.conn){toast("Pick the connector");return;}if(!len){toast("Type the length on the tag");lenIn.focus();return;}
+      const n=Math.max(1,Math.min(50,+F.n||1)),now=Date.now(),lv=/^\d+(\.\d+)?$/.test(len)?+len:len;
+      try{const b=db.batch();for(let i=0;i<n;i++){const d={kind:"spool",conn:F.conn,len:lv,unit:F.unit,location:F.loc,cond:F.cond,jobId:F.job||"",used:false,note:F.note.trim(),qty:1,at:now,by:myId||"",updatedAt:now,updatedBy:myId||""};d.item=spItem(d);b.set(db.collection("material").doc(),d);}
+        await b.commit();toast("Added "+n+" spool"+(n===1?"":"s"));
+        if(F.cond==="damaged"){const msg="Damaged spool: "+spLen(F)+" · "+F.conn+" ("+F.loc+")"+(F.job?" · "+jobName(F.job):"");logEvent(msg,{ev:"notice",notify:mgrUids(),title:"Damaged spool",jobId:F.job||""});F.cond="ok";}
+        F.len="";F.n=1;F.note="";render();}catch(e){writeErr(e);}};
+    v.append(h("div",{class:"panel stack",style:"gap:10px;margin-bottom:12px"},h("strong",{},"Add spools you find"),
+      h("div",{class:"flabel"},"Connector on the tag"),
+      h("div",{class:"chips",style:"gap:6px"},conns.map(c=>chip(c,F.conn===c,()=>{F.conn=c;render();})),chip("＋ Other",false,()=>{const x=(prompt("Connector (as it reads on the tag)")||"").trim();if(x){F.conn=x;render();}})),
+      h("div",{class:"flabel"},"Length on the tag"),
+      h("div",{class:"chips",style:"gap:6px;align-items:center"},lenIn,chip("ft",F.unit==="ft",()=>{F.unit="ft";try{localStorage.setItem("cl_sp_unit","ft");}catch(e){}render();}),chip("m",F.unit==="m",()=>{F.unit="m";try{localStorage.setItem("cl_sp_unit","m");}catch(e){}render();})),
+      h("div",{class:"flabel"},"Stored at"),
+      h("div",{class:"chips",style:"gap:6px"},locs.map(l=>chip(l,F.loc===l,()=>{F.loc=l;try{localStorage.setItem("cl_spool_loc",l);}catch(e){}render();})),chip("＋ Other",false,()=>{const x=(prompt("Where is it stored?")||"").trim();if(x){F.loc=x;try{localStorage.setItem("cl_spool_loc",x);}catch(e){}render();}})),
+      h("div",{class:"chips",style:"gap:6px;align-items:center"},chip("✓ Good",F.cond==="ok",()=>{F.cond="ok";render();}),chip("⚠ Damaged",F.cond==="damaged",()=>{F.cond="damaged";render();}),
+        h("span",{class:"status",style:"margin-left:8px"},"How many"),h("button",{type:"button",class:"iconbtn","aria-label":"One less",onclick:()=>{F.n=Math.max(1,(+F.n||1)-1);render();}},"−"),h("strong",{},String(F.n)),h("button",{type:"button",class:"iconbtn","aria-label":"One more",onclick:()=>{F.n=Math.min(50,(+F.n||1)+1);render();}},"+")),
+      h("div",{class:"crow"},h("div",{class:"field"},h("label",{for:"spJobIn"},"For job (optional)"),jobIn),h("div",{class:"field"},h("label",{},"Note"),noteIn)),
+      h("button",{type:"button",class:"btn",onclick:add},F.cond==="damaged"?"Log damaged spool":"＋ Add "+(F.n>1?F.n+" spools":"spool"))));}
+  /* filters */
+  const si=h("input",{type:"search",placeholder:"Search connector, length, where, job",value:spSearch});
+  const jf=h("select",{"aria-label":"Job"},h("option",{value:""},"All jobs"),h("option",{value:"-",selected:spJob==="-"},"Not for a job"),S.jobs.filter(j=>SPOOLS.some(x=>x.jobId===j.id)||j.id===spJob).sort(byPri).map(j=>h("option",{value:j.id,selected:j.id===spJob},j.name)));
+  let showUsed=false;const usedCb=h("input",{type:"checkbox"});
+  v.append(h("div",{class:"crow",style:"margin-bottom:10px;align-items:center"},h("div",{class:"search"},si),jf,h("label",{class:"check"},usedCb,"Show used")));
+  const box=h("div",{class:"stack"});v.append(box);
+  si.addEventListener("input",()=>{spSearch=si.value;draw();});jf.addEventListener("change",()=>{spJob=jf.value;if(spForm)spForm.job=spJob==="-"?"":spJob;draw();});usedCb.addEventListener("change",()=>{showUsed=usedCb.checked;draw();});
+  function draw(){box.textContent="";const q=spSearch.trim().toLowerCase();
+    let L=SPOOLS.filter(x=>showUsed||!x.used);if(spJob==="-")L=L.filter(x=>!x.jobId);else if(spJob)L=L.filter(x=>x.jobId===spJob);
+    if(q)L=L.filter(x=>[x.conn,spLen(x),x.location,jobName(x.jobId),x.note,x.cond==="damaged"?"damaged":""].join(" ").toLowerCase().includes(q));
+    if(!SPOOLS.length){box.append(h("div",{class:"empty"},h("strong",{},"No spools yet"),"Tap the connector and length on each spool's tag and add it. The list stays here, separate from the cables."));return;}
+    if(!L.length){box.append(h("div",{class:"empty"},"Nothing matches."));return;}
+    const good=L.filter(x=>x.cond!=="damaged"&&!x.used).length,bad=L.filter(x=>x.cond==="damaged"&&!x.used).length;
+    box.append(h("div",{class:"status"},L.length+" spool"+(L.length===1?"":"s")+" · "+good+" good"+(bad?" · "+bad+" damaged":"")));
+    const groups=new Map();L.forEach(x=>{const k=(x.conn||"?")+"|"+spLen(x);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(x);});
+    [...groups.entries()].sort((a,b)=>natCmp(a[0],b[0])).forEach(([k,xs])=>{const [cn,ln]=k.split("|"),g=xs.filter(x=>x.cond!=="damaged"&&!x.used).length,dm=xs.filter(x=>x.cond==="damaged").length;
+      box.append(h("details",{class:"panel"},h("summary",{},h("strong",{},cn+" · "+ln),h("span",{class:"status"}," — "+g+" good"+(dm?", "+dm+" damaged":"")+(xs.length-g-dm>0?", "+(xs.length-g-dm)+" used":""))),
+        h("div",{class:"stack",style:"gap:6px;margin-top:8px"},xs.sort((a,b)=>(a.at||0)-(b.at||0)).map(x=>h("div",{class:"mrow"+(x.cond==="damaged"?" low":"")},
+          h("div",{},h("span",{},x.location||"No location"),x.cond==="damaged"?h("span",{class:"pill bad",style:"margin-left:6px"},"Damaged"):null,x.used?h("span",{class:"pill plain",style:"margin-left:6px"},"Used"):null,
+            h("div",{class:"sub2"},[x.jobId&&jobName(x.jobId)?"for "+jobName(x.jobId):"",x.note,"added "+fmt(new Date(x.at||Date.now()),{month:"short",day:"numeric"})+(x.by&&names[x.by]?" by "+names[x.by]:"")].filter(Boolean).join(" · "))),
+          m?h("div",{class:"qty"},
+            h("button",{type:"button",class:"btn ghost small",onclick:async()=>{try{await db.collection("material").doc(x.id).update({used:!x.used,updatedAt:Date.now(),updatedBy:myId||""});}catch(e){writeErr(e);}}},x.used?"Not used":"Used"),
+            h("button",{type:"button",class:"btn ghost small",onclick:async()=>{try{await db.collection("material").doc(x.id).update({cond:x.cond==="damaged"?"ok":"damaged",updatedAt:Date.now(),updatedBy:myId||""});}catch(e){writeErr(e);}}},x.cond==="damaged"?"Good":"Damaged"),
+            h("button",{type:"button",class:"iconbtn","aria-label":"Remove",onclick:async()=>{if(!confirm("Remove this spool from the list?"))return;try{await db.collection("material").doc(x.id).delete();}catch(e){writeErr(e);}}},"✕")):null)))));});}
+  draw();}
+function spoolRows(jobId){let L=SPOOLS.filter(x=>!x.used);if(jobId)L=L.filter(x=>x.jobId===jobId||!x.jobId);
+  return [["Connector","Length","Unit","Stored at","Condition","Job","Note","Added"],...L.sort((a,b)=>natCmp((a.conn||"")+"|"+a.len,(b.conn||"")+"|"+b.len)).map(x=>[x.conn||"",x.len,x.unit||"ft",x.location||"",x.cond==="damaged"?"Damaged":"Good",jobName(x.jobId)||"",x.note||"",x.at?new Date(x.at).toISOString().slice(0,10):""])];}
+function stockRows(jobId){let L=[...S.material];if(jobId)L=L.filter(x=>!x.jobId||x.jobId===jobId);
+  return [["Item","Part #","Qty","Unit","Location","Reorder at","Job"],...L.sort((a,b)=>(a.item||"").localeCompare(b.item||"")).map(x=>[x.item||"",x.part||"",+x.qty||0,x.unit||"",x.location||"",x.min!=null?x.min:"",jobName(x.jobId)||""])];}
+async function spoolsExcel(){try{const X=await loadXlsx(),wb=X.utils.book_new(),ws=X.utils.aoa_to_sheet(spoolRows(spJob&&spJob!=="-"?spJob:""));X.utils.book_append_sheet(wb,ws,"Spools");X.writeFile(wb,"Spools "+TODAY()+".xlsx");}catch(e){toast("Couldn't make the Excel file");}}
+/* save the stock list and/or spool list to a job as an Excel file in its Documents › Material folder */
+function matToJob(which){let jid=spJob&&spJob!=="-"?spJob:"",inc={stock:which==="stock",spools:which==="spools"},only=true,busy=false;
+  const box=h("div",{class:"full stack",style:"gap:10px"});
+  function draw(){box.textContent="";const js=jobSelect("mtjJob",jid);js.addEventListener("change",()=>{jid=js.value;draw();});
+    const cb=(k,l)=>{const i=h("input",{type:"checkbox",checked:!!inc[k]});i.addEventListener("change",()=>{inc[k]=i.checked;});return h("label",{class:"check"},i,l);};
+    const oi=h("input",{type:"checkbox",checked:only});oi.addEventListener("change",()=>{only=oi.checked;});
+    box.append(h("p",{class:"status",style:"margin:0"},"Makes an Excel file and puts it in the job's Documents, folder “Material”. The crew can open it there. Nothing on the cables changes."),
+      h("div",{class:"field"},h("label",{for:"mtjJob"},"Job"),js),
+      h("div",{class:"flabel"},"What goes in the file"),cb("stock","📦 Stock list ("+S.material.length+" item"+(S.material.length===1?"":"s")+")"),cb("spools","🧵 Spool list ("+SPOOLS.filter(x=>!x.used).length+" spools)"),
+      h("label",{class:"check"},oi,"Only things for this job (and ones not set to a job)"),
+      h("button",{type:"button",class:"btn",disabled:!jid,onclick:async e=>{if(busy)return;if(!inc.stock&&!inc.spools){toast("Pick a list");return;}busy=true;e.target.disabled=true;
+        try{const X=await loadXlsx(),wb=X.utils.book_new(),f=only?jid:"";
+          if(inc.stock)X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet(stockRows(f)),"Stock");
+          if(inc.spools)X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet(spoolRows(f)),"Spools");
+          const nm=(inc.stock&&inc.spools?"Material + spools":inc.spools?"Spool list":"Material list")+" "+TODAY()+".xlsx";
+          const out=X.write(wb,{bookType:"xlsx",type:"array"}),file=new File([out],nm,{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+          const ids=await uploadFiles([file],jid,"",{folder:"Material",quiet:true});
+          if(ids.length){logEvent("Material list added: "+nm+" · "+jobName(jid),{ev:"doc",jobId:jid});toast("Saved to "+jobName(jid)+" › Documents › Material");closeSheet();}}
+        catch(err){toast("Couldn't save the file");}finally{busy=false;}}},jid?"📎 Save to "+jobName(jid):"Pick a job"));}
+  draw();openView("Save a material list to a job",[box]);}
 
 /* ===== ASKS ===== */
 function renderAsks(v){
@@ -6623,9 +6718,10 @@ function spoolState(j){const K=spoolKeys(j),get=k=>{const c=K.cols.find(x=>x.k==
 const spTagOf=(j,c)=>{const ex=c.extra||{},k=Object.keys(ex).find(n=>/rack ?tag|\bblk\b/i.test(n)&&String(ex[n]).trim());return k?String(ex[k]).trim():c.name;};
 const spPallet=(j,c,st)=>({tag:spTagOf(j,c),src:String(c.from||c.rack||"").trim(),n:(st.pos.get(c.id)||0)+1,of:st.cs.length});
 /* the "Spool" column in the cable table / filters */
-function spoolCol(j){if(!(j.spools||[]).length)return null;const st=spoolState(j);
+function spoolCol(j){return null;/* Dec 4: spools are their own list (Material → Spools), not matched to cables */
+  if(!(j.spools||[]).length)return null;const st=spoolState(j);
   return {k:"_spool",l:"Spool",get:c=>{const s=st.byCable.get(c.id);if(s)return "✓ "+(s.loc||"Have");if(st.done&&st.noSpool.some(x=>x.id===c.id))return "No spool";return st.typeOf.has(c.id)?"Not found yet":"";}};}
-function spoolNo(j,cid){if(!(j.spoolCount&&j.spoolCount.done))return false;const st=spoolState(j);return st.typeOf.has(cid)&&!st.byCable.has(cid);}
+function spoolNo(j,cid){return false;if(!(j.spoolCount&&j.spoolCount.done))return false;const st=spoolState(j);return st.typeOf.has(cid)&&!st.byCable.has(cid);}
 function spoolSheet(jid){
   const box=h("div",{class:"full stack",style:"gap:12px"});
   let selConn=null,selLen=null,cond="ok",busy=false,last=null,showAll=false;
@@ -6778,7 +6874,7 @@ function cableTracker(jid,q0,f0){
     const findBar=h("div",{class:"nfind"},h("div",{class:"nsearch"},h("span",{"aria-hidden":"true"},"🔍"),qIn));
     const viewBar=h("div",{class:"nview",style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},
         h("div",{class:"seg",role:"group","aria-label":"Show"},h("button",{type:"button","aria-pressed":String(!remainingOnly),onclick:()=>{remainingOnly=false;draw();}},"All"),h("button",{type:"button","aria-pressed":String(remainingOnly),onclick:()=>{remainingOnly=true;draw();}},"Not done")),
-        have.length?gs:null,sortSel,isRackJob(j)?null:h("button",{type:"button",class:"btn ghost small",title:"See every column as a table you can sort and filter",onclick:()=>{closeSheet();setTimeout(()=>cableTable(jid),60);}},"▦ Table"),MGR()&&!isRackJob(j)&&!isCat6Job(j)?h("button",{type:"button",class:"btn ghost small",title:"Spools & receiving",onclick:()=>{closeSheet();setTimeout(()=>spoolSheet(jid),60);}},"🧵 Spools"):null,MGR()&&!isRackJob(j)?h("button",{type:"button",class:"btn ghost small",title:"Add info from another document (Excel, PDF or a photo) to these cables",onclick:()=>{closeSheet();setTimeout(()=>cableInfoImport(jid),60);}},"＋ Add info"):null,h("span",{id:"ctPending",class:"status"}));
+        have.length?gs:null,sortSel,isRackJob(j)?null:h("button",{type:"button",class:"btn ghost small",title:"See every column as a table you can sort and filter",onclick:()=>{closeSheet();setTimeout(()=>cableTable(jid),60);}},"▦ Table"),MGR()&&!isRackJob(j)&&!isCat6Job(j)?h("button",{type:"button",class:"btn ghost small",title:"Spools & receiving",onclick:()=>{closeSheet();setTimeout(()=>openSpools(jid),60);}},"🧵 Spools"):null,MGR()&&!isRackJob(j)?h("button",{type:"button",class:"btn ghost small",title:"Add info from another document (Excel, PDF or a photo) to these cables",onclick:()=>{closeSheet();setTimeout(()=>cableInfoImport(jid),60);}},"＋ Add info"):null,h("span",{id:"ctPending",class:"status"}));
     box.append(findBar,viewBar);
     requestAnimationFrame(()=>{const hd=$(".sheethd");if(hd)findBar.style.top=Math.max(0,hd.offsetHeight-18)+"px";});
 
@@ -7023,24 +7119,8 @@ function labelSide(txt,f){let t=String(txt||"").replace(/\([^)]*\)/g," ");if(!f.
 const isPortCable=c=>!!(c&&c.rack&&c.type&&!c.to);
 /* job.labelFmt.l1 / l2: which column fills each line ("" = automatic, "none" = blank, "x:<name>" = an imported column) */
 const colVal=(c,k)=>!k||k==="none"?"":k.indexOf("x:")===0?String((c.extra||{})[k.slice(2)]||"").trim():cabVal(c,k);
-/* run-sheet labels from the columns a run sheet / Add info put on the cables: line 1 = Rack + PP (as SPP), line 2 = 2-post location + SPP */
-const rsMapCache=new WeakMap();
-function rsMapOf(j){const cs=cablesOf(j||{});if(!cs.length)return null;if(rsMapCache.has(cs))return rsMapCache.get(cs);
-  const keys=[];cs.forEach(c=>Object.keys(c.extra||{}).forEach(k=>{if(!keys.includes(k))keys.push(k);}));
-  const withEx=cs.filter(c=>c.extra&&Object.keys(c.extra).length);
-  ["rack","from","to","tag"].forEach(k=>{if(withEx.some(c=>c[k]))keys.push("@"+k);});
-  let r=null;if(withEx.length){const m=slMap([keys.map(k=>k[0]==="@"?"":k),...withEx.map(c=>keys.map(k=>rsGet(c,k)))]),o={};["rack","pp","loc2","spp"].forEach(k=>{if(m[k]!=null)o[k]=keys[m[k]];});
-    if(o.rack&&o.loc2)r=o;}
-  rsMapCache.set(cs,r);return r;}
-const rsGet=(c,k)=>String((k[0]==="@"?c[k.slice(1)]:(c.extra||{})[k])||"");
-const rsName=k=>({"@rack":"Cabinet","@from":"From","@to":"To","@tag":"Tag"})[k]||k;
-function rsLine(j,c,n){const m=rsMapOf(j);if(!m)return "";const v=k=>m[k]?slFirst(rsGet(c,m[k])):"",o=slOpts();
-  return (n===1?[v("rack"),slPort(v("pp"),o.pp2spp)]:[v("loc2"),slPort(v("spp"),true)]).filter(Boolean).join(o.sep);}
-const lblVal=(j,c,k)=>k==="rs1"?rsLine(j,c,1):k==="rs2"?rsLine(j,c,2):colVal(c,k);
-function labelAuto(j,c,fm){const f=fm||labelFmt(j);if(f.l1||f.l2){const b=labelAuto0(j,c,f);return [f.l1?lblVal(j,c,f.l1):b[0],f.l2?lblVal(j,c,f.l2):b[1]];}return labelAuto0(j,c,f);}
-function labelAuto0(j,c,fm){if(isPortCable(c))return [c.name,c.from||""];
-  /* a job whose cables carry run-sheet columns gets run-sheet labels by default */
-  if(rsMapOf(j)){const a=rsLine(j,c,1),b=rsLine(j,c,2);if(a||b)return [a,b];}const f=fm||labelFmt(j),a=labelSide(c.from,f),b=labelSide(c.to,f);return f.top==="to"?[b,a]:[a,b];}
+function labelAuto(j,c,fm){let f=fm||labelFmt(j);if(/^rs[12]$/.test(f.l1||"")||/^rs[12]$/.test(f.l2||""))f=Object.assign({},f,{l1:/^rs[12]$/.test(f.l1||"")?"":f.l1,l2:/^rs[12]$/.test(f.l2||"")?"":f.l2});if(f.l1||f.l2){const b=labelAuto0(j,c,f);return [f.l1?colVal(c,f.l1):b[0],f.l2?colVal(c,f.l2):b[1]];}return labelAuto0(j,c,f);}
+function labelAuto0(j,c,fm){if(isPortCable(c))return [c.name,c.from||""];const f=fm||labelFmt(j),a=labelSide(c.from,f),b=labelSide(c.to,f);return f.top==="to"?[b,a]:[a,b];}
 const swapOf=(f,c)=>!!(f&&(f.swapSys?f.swapSys[(c&&c.type)||"_"]:f.swap));
 function labelLines(j,c,fm){const auto=labelAuto(j,c,fm),own=Array.isArray(c.label)?c.label:[],l=[own[0]||auto[0]||"",own[1]||auto[1]||""];return swapOf(fm||labelFmt(j),c)?[l[1],l[0]]:l;}
 let xlsxLib=null;
@@ -7585,12 +7665,10 @@ function cableLabels(jid){const m=MGR();let q="",edits={},fmt=null,fCab="",fSys=
     opts.append(h("div",{class:"chips",style:"gap:6px;align-items:center;flex-basis:100%"},h("span",{class:"status"},"Swap line 1 and 2:"),shownSys.map(sy=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(cur(sy)),disabled:!m,
       title:"Flip line 1 and line 2 on every "+(sy==="_"?"":sy+" ")+"label",onclick:()=>{const base=fmt||labelFmt(job());const ss_={};allSys.forEach(x=>ss_[x]=base.swapSys?!!base.swapSys[x]:!!base.swap);ss_[sy]=!ss_[sy];
         fmt=Object.assign({},base,{swapSys:ss_});delete fmt.swap;drawOpts();drawList();drawFoot();}},"⇅ "+(sy==="_"?"All labels":sy)+(cur(sy)?" · flipped":"")))));
-    if(j&&cs.length){const cols=cableCols(j).filter(x=>x.k!=="_done").map(x=>[x.k,x.l]),rm=rsMapOf(j);
-      const rs1=rm?[["rs1","Rack + SPP (run sheet)"]]:[],rs2=rm?[["rs2","2-post location + SPP (run sheet)"]]:[];
-      opts.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex-basis:100%"},h("span",{class:"status"},"Line 1 prints:"),sel("Line 1 column","l1",[["",rm?"Automatic (rack + SPP)":"Automatic"],...rs1,...cols]),
-        h("span",{class:"status"},"Line 2 prints:"),sel("Line 2 column","l2",[["",rm?"Automatic (2-post + SPP)":"Automatic"],...rs2,["none","Nothing (one-line labels)"],...cols])));
-      if(rm&&!f0.l1&&!f0.l2)opts.append(h("span",{class:"status",style:"flex-basis:100%"},"Built from the run-sheet columns on these cables: "+[rm.rack,rm.pp,rm.loc2,rm.spp].filter(Boolean).map(rsName).join(", ")+". Line 1 = rack + PP (as SPP), line 2 = 2-post location + SPP."));
-      if(f0.l1||f0.l2||rm)return;}
+    if(j&&cs.length){const cols=cableCols(j).filter(x=>x.k!=="_done").map(x=>[x.k,x.l]);
+      opts.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex-basis:100%"},h("span",{class:"status"},"Line 1 prints:"),sel("Line 1 column","l1",[["","Automatic"],...cols]),
+        h("span",{class:"status"},"Line 2 prints:"),sel("Line 2 column","l2",[["","Automatic"],["none","Nothing (one-line labels)"],...cols])));
+      if(f0.l1||f0.l2)return;}
     if(cs.length&&cs.every(isPortCable)){opts.append(h("span",{class:"status",style:"flex-basis:100%"},"Normally line 1 is the cabinet and port (1.14-1.801) and cameras add the camera name on line 2. Tap a system above to flip its two lines, then Save labels."));return;}
     opts.append(h("span",{class:"status"},"Top line:"),sel("Top line","top",[["to","To (destination)"],["from","From (source)"]]),
     sel("RU numbers","ru",[["false","Leave out RU"],["true","Keep RU"]]),sel("Separator","sep",[[",","comma ( , )"],[";","semicolon ( ; )"],[" ","space"]]));}
@@ -9481,7 +9559,7 @@ function startData(){if(dataOn||!teamLoaded)return;if(!isOwner&&myRole()==="pend
   const timer=setTimeout(()=>{$("#status").textContent="Can't reach the board yet. It may be out of date.";},10000);
   /* crew only get their own time off and requests; the database refuses anyone else's */
   const src=col=>!MGR()&&col==="timeoff"?db.collection("timeoff").where("uid","==",myId):!MGR()&&col==="offreq"?db.collection("offreq").where("by","==",myId):db.collection(col);
-  Object.keys(S).forEach(col=>{unsubs.push(src(col).onSnapshot(snap=>{if(col==="jobs"){jobAlerts(snap);setTimeout(healFeeds,0);}S[col]=snap.docs.map(d=>Object.assign({id:d.id},d.data()));if(col==="jobs")S.jobs.forEach(applyCrewDone);if((col==="timeoff"||col==="techs")&&MGR())syncOffUids();
+  Object.keys(S).forEach(col=>{unsubs.push(src(col).onSnapshot(snap=>{if(col==="jobs"){jobAlerts(snap);setTimeout(healFeeds,0);}S[col]=snap.docs.map(d=>Object.assign({id:d.id},d.data()));if(col==="material"){SPOOLS=S.material.filter(m=>m.kind==="spool");S.material=S.material.filter(m=>m.kind!=="spool");}if(col==="jobs")S.jobs.forEach(applyCrewDone);if((col==="timeoff"||col==="techs")&&MGR())syncOffUids();
       if(!snap.metadata.fromCache){clearTimeout(timer);$("#status").textContent="Live";}
       if(col==="people")resolveNames();if(col==="asks")asksLoaded=true;if(col==="messages")msgsLoaded=true;if(col==="asks"||col==="jobs"||col==="people"||col==="messages")checkAlerts();schedule();},
     err=>{clearTimeout(timer);if(err&&err.code==="permission-denied"){dataOn=false;schedule();return;}$("#status").textContent="Lost connection. Reload to try again.";}));});
