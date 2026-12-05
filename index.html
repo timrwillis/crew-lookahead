@@ -5248,6 +5248,7 @@ async function flushMarks(){const q=markQ;if(!q)return;clearTimeout(q.t);markQ=n
 let trackGroup="",trackSort="";
 try{trackSort=localStorage.getItem("ctSort")||"";trackGroup=localStorage.getItem("ctGroup")||"";}catch(e){}
 const partWho=p=>p.techId&&techById(p.techId)?techName(p.techId):(names[p.by]||"Someone");
+const endNamesOf=j=>{const e=(j&&j.endNames)||{};return {src:String(e.src||"").trim()||"Source",dst:String(e.dst||"").trim()||"Destination"};};
 const partTxt=p=>[p.what,p.from||p.to?"#"+(p.from||"?")+(p.to&&p.to!==p.from?"–"+p.to:""):"",p.note].filter(Boolean).join(" · ");
 async function writeMark(j,cid,sid,val){j.marks=Object.assign({},j.marks||{});j.marks[cid]=Object.assign({},j.marks[cid]||{},{[sid]:val});
   try{await db.collection("jobs").doc(j.id).update({["marks."+cid+"."+sid]:val,updatedAt:Date.now()});}catch(err){writeErr(err);}if(liveSheet)liveSheet();}
@@ -5268,7 +5269,8 @@ function signOff(jid,cid,sid){
         can&&(p.by===myId||MGR())?h("button",{type:"button",class:"btn ghost small",onclick:()=>{const raw=rawMark(j,cid,sid)||{};const np=(raw.parts||[]).filter((_,k)=>k!==i);
           writeMark(j,cid,sid,np.length||raw.done!==false?Object.assign({},raw,{parts:np}):null).then(draw);}},"Remove"):null))):h("div",{class:"status"},"No one has signed off on this yet."));
     if(!can){pop.append(h("p",{class:"status"},"Sign in as an approved crew member to sign off."));return;}
-    const chips=["Whole cable","ODF side","FBR side"];
+    /* Dec 5: end names per job (default Source / Destination); managers can rename them, e.g. ODF / FBR */
+    const en=endNamesOf(j),chips=["Whole cable",en.src,en.dst];
     const techSel=MGR()?h("select",{class:"full-in","aria-label":"Who did it"},S.techs.filter(t=>t.active!==false).sort((a,b)=>natCmp(a.name,b.name)).map(t=>h("option",{value:t.id,selected:t.id===who},t.name))):null;
     if(techSel)techSel.addEventListener("change",()=>who=techSel.value);
     const fIn=h("input",{type:"text",inputmode:"numeric",placeholder:"from","aria-label":"Ports from",value:rf}),tIn=h("input",{type:"text",inputmode:"numeric",placeholder:"to","aria-label":"Ports to",value:rt});
@@ -5277,7 +5279,9 @@ function signOff(jid,cid,sid){
     const fc=h("input",{type:"checkbox",id:"soFin",checked:fin||pick.has("Whole cable")});fc.addEventListener("change",()=>fin=fc.checked);
     pop.append(...[h("div",{class:"flabel",style:"margin-top:14px"},MGR()?"Sign off for":"Sign off your part"),
       techSel?techSel:h("div",{class:"status"},(myTech()||{}).name||names[myId]||"You"),
-      h("div",{class:"skillpick",style:"margin-top:8px"},chips.map(x=>h("button",{type:"button",class:"skill","aria-pressed":String(pick.has(x)),onclick:()=>{pick.has(x)?pick.delete(x):pick.add(x);if(x==="Whole cable"&&pick.has(x))fin=true;draw();}},x))),
+      h("div",{class:"skillpick",style:"margin-top:8px;align-items:center"},chips.map(x=>h("button",{type:"button",class:"skill","aria-pressed":String(pick.has(x)),onclick:()=>{pick.has(x)?pick.delete(x):pick.add(x);if(x==="Whole cable"&&pick.has(x))fin=true;draw();}},x)),
+        MGR()?h("button",{type:"button",class:"linkbtn",title:"Rename the two ends for this job",onclick:async()=>{const a=prompt("Name for the source end on this job (e.g. ODF, Rack, MDF):",en.src);if(a==null)return;const b=prompt("Name for the destination end (e.g. FBR, 2-post, IDF):",en.dst);if(b==null)return;
+          const ns={src:a.trim()||"Source",dst:b.trim()||"Destination"};try{await db.collection("jobs").doc(j.id).update({endNames:ns,updatedAt:Date.now()});j.endNames=ns;[...pick].forEach(x=>{if(x!=="Whole cable")pick.delete(x);});toast("Ends renamed for "+j.name);draw();}catch(e){writeErr(e);}}},"✏️ Rename ends"):null),
       h("div",{class:"rng",style:"margin-top:8px"},h("span",{class:"status"},"Ports / MPOs"),fIn,h("span",{class:"status"},"to"),tIn),
       h("div",{style:"margin-top:8px"},nIn),
       m?null:h("label",{class:"check",for:"soFin",style:"text-transform:none;letter-spacing:0;margin-top:8px"},fc,"This finishes "+st.name.toLowerCase()+" on "+c.name),
@@ -6963,7 +6967,7 @@ function cableTracker(jid,q0,f0){
       body.length?body:h("div",{class:"status",style:"padding:12px"},trackQ.trim()?"No cable matches \""+trackQ.trim()+"\".":"Every cable is finished."));
     box.append(wrap);
     const mc=materialCheck(j);if(mc.some(b=>b.ft>0)){box.append(h("details",{},h("summary",{},"Material check"+(mc.some(b=>b.short)?" · short":"")),h("div",{style:"margin-top:6px"},materialTable(mc,false))));}
-    box.append(h("p",{class:"status",style:"margin:0"},"Tap as many boxes as you like; they save together right after. Steps with ✎ open a sign-off: each person records the part they did (ODF side, FBR side, ports) and who finished it. “all” marks a whole group. Saves right away for everyone."));
+    box.append(h("p",{class:"status",style:"margin:0"},"Tap as many boxes as you like; they save together right after. Steps with ✎ open a sign-off: each person records the part they did (source end, destination end, ports) and who finished it. “all” marks a whole group. Saves right away for everyone."));
     box.style.minHeight="";if(sh)sh.scrollTop=shTop;if(qIn.value!==trackQ)qIn.value=trackQ;};
   openView("Cables",[box]);$(".sheet").classList.add("wide");liveSheet=draw;draw();
   {const j0=S.jobs.find(x=>x.id===jid);if(j0&&!missingScanSteps(j0))setTimeout(()=>healScanSteps(S.jobs.find(x=>x.id===jid)),0);}
