@@ -1926,12 +1926,23 @@ function jobPanel(j){
       if(m&&ph.length>1&&!j.doneOn)box.append(h("div",{class:"phasehd",style:"display:flex;justify-content:space-between;align-items:center;gap:8px"},h("span",{},"Cabinets · in work order"),h("button",{type:"button",class:"linkbtn",onclick:()=>phaseOrder(j.id)},"⇅ Reorder / hold")));
       if(!(m&&ph.length>1&&!j.doneOn))box.append(h("div",{class:"phasehd"},"Cabinets · tap one to open"));box.append(grid);}
     /* phases: one short line each, in work order; tap to open its tasks */
-    const genPh=ph.filter(p=>!cabPh.includes(p)&&tk.some(t=>t.phase===p.id));
+    const genPh=ph.filter(p=>!cabPh.includes(p)&&!(p.cab&&!tk.some(t=>t.phase===p.id)&&cabPh.some(q=>q.cab===p.cab)));
+    {const lost=lostPhaseTasks(j);if(m&&lost.length&&!j.doneOn){const pn=[...new Set(lost.map(t=>(ph.find(p=>p.id===t.phase)||{}).name).filter(Boolean))];
+      box.append(h("div",{class:"note",style:"border-color:var(--over)"},h("strong",{},"⚠ "+lost.length+" task"+(lost.length===1?"":"s")+" went missing from "+(pn.length===1?"phase ":"phases ")+pn.join(", ")+". "),
+        "The app turned tasks named like Pull / Dress / Label into cable steps and took them off the phases. ",
+        h("button",{type:"button",class:"btn small",style:"margin-top:6px",onclick:()=>putBackPhaseTasks(j.id)},"↩ Put them back")));}}
     if(genPh.length){const cur=genPh.find(p=>tk.some(t=>t.phase===p.id&&!isDone(t)&&!heldOn(t,d)));
       box.append(h("div",{class:"phasehd",style:"display:flex;justify-content:space-between;align-items:center;gap:8px"},h("span",{},"Phases · in work order"),
         m&&ph.length>1&&!j.doneOn?h("button",{type:"button",class:"linkbtn",onclick:()=>phaseOrder(j.id)},"⇅ Reorder / hold"):null));
       const pl=h("div",{class:"phlist"});
-      genPh.forEach(p=>{const list=tk.filter(t=>t.phase===p.id),nd=list.filter(isDone).length,open=list.filter(t=>!isDone(t)),held=open.length>0&&open.every(t=>heldOn(t,d)),all=!open.length,
+      genPh.forEach(p=>{const list=tk.filter(t=>t.phase===p.id);
+        if(!list.length){const key=j.id+"|"+p.id,isOpen=openCabs.has(key),row=h("div",{class:"phrow"+(isOpen?" open":"")});
+          row.append(h("button",{type:"button",class:"phhd","aria-expanded":String(isOpen),onclick:()=>{isOpen?openCabs.delete(key):openCabs.add(key);render();}},
+            h("span",{class:"phn","aria-hidden":"true"},ph.indexOf(p)+1),h("span",{class:"phnm"},h("strong",{},p.name||"Phase "+(ph.indexOf(p)+1)),h("small",{},"No tasks yet")),
+            h("span",{class:"bar phbar"},h("i",{style:"width:0%"})),h("span",{class:"phtag"},"No tasks"),h("span",{class:"chev","aria-hidden":"true"},isOpen?"▾":"▸")));
+          if(isOpen)row.append(h("div",{class:"status"},"This phase has no tasks."),m&&!j.doneOn?h("button",{type:"button",class:"btn ghost small",style:"justify-self:start",onclick:()=>jobForm(j,"tasks")},"＋ Add a task"):null);
+          pl.append(row);return;}
+        const nd=list.filter(isDone).length,open=list.filter(t=>!isDone(t)),held=open.length>0&&open.every(t=>heldOn(t,d)),all=!open.length,
           key=j.id+"|"+p.id,isOpen=openCabs.has(key),pc=phaseCables(j,p),pct=pc&&pc.of?Math.round(pc.n*100/pc.of):Math.round(nd*100/list.length);
         const gap=all&&pc&&pc.n<pc.of;
         const tag=gap?["hold","⚠ Cables not all checked"]:all?["ok","✓ Done"]:held?["hold","On hold"]:p===cur?["now","Now"]:["","Next"];
@@ -4781,12 +4792,21 @@ const stepKit=n=>splitTools((crewDoc.stepTools||{})[stepKey(n)]);
 const KIT_STEPS=()=>{const m=new Map();[...CAB_STEPS_DEFAULT,"VFL","Port","Certify"].forEach(n=>m.set(stepKey(n),n));S.jobs.forEach(j=>stepsOf(j).forEach(st=>{const k=stepKey(st.name);if(k&&!/^scan/.test(st.id)&&!m.has(k))m.set(k,st.name);}));return [...m.entries()];};
 /* Pull/Dress/Terminate/Label/Test are steps every cable goes through, not tasks: convert old step-tasks into cable steps (managers' apps, once per job) */
 const STEP_TASK_RE=/^(pull|pulls|pulling|dress|dressing|terminate|terminations?|terms?|label|labels|labeling|vfl|test|tests|testing|port|certify)( \d+)?$/i;
-const stepTasksOf=j=>tasksOf(j).filter(t=>STEP_TASK_RE.test((t.name||"").trim()));
+const stepTasksOf=j=>j.keepStepTasks?[]:tasksOf(j).filter(t=>STEP_TASK_RE.test((t.name||"").trim())&&!phasesOf(j).some(p=>p.id===t.phase)); /* Dec 5: tasks inside a phase are never auto-removed (it emptied phases, which then hid) */
 const stepFixBusy=new Set();
 const stdKeyOf=n=>{const k=stepKey(n);return k==="vfl"||k==="certify"?"test":k;};
 function maybeFixStepTasks(j){if(!MGR()||!j||isQuick(j)||isRackJob(j)||j.doneOn||stepFixBusy.has(j.id))return;
   const st=stepTasksOf(j);if(!st.length||st.length===tasksOf(j).length||!(cablesOf(j).length||isCat6Job(j)))return;
   stepFixBusy.add(j.id);setTimeout(()=>fixStepTasks(j.id),0);}
+/* Dec 5: tasks that used to be on a phase that's now empty, found in the job's saved copies (newest first) */
+function lostPhaseTasks(j){const tk=tasksOf(j),ids=new Set(tk.map(t=>t.id)),empty=new Set(phasesOf(j).filter(p=>!tk.some(t=>t.phase===p.id)).map(p=>p.id));if(!empty.size)return [];
+  const out=new Map();S.trash.filter(t=>t.kind==="version"&&t.docId===j.id&&t.data).sort((a,b)=>b.at-a.at).forEach(v=>{(Array.isArray(v.data.tasks)?v.data.tasks:[]).forEach(t=>{if(t&&empty.has(t.phase)&&!ids.has(t.id)&&!out.has(t.id))out.set(t.id,t);});});
+  return [...out.values()];}
+async function putBackPhaseTasks(jid){const j=S.jobs.find(x=>x.id===jid);if(!j)return;const lost=lostPhaseTasks(j);if(!lost.length){toast("Nothing to put back");return;}
+  if(!confirm("Put "+lost.length+" task"+(lost.length===1?"":"s")+" back on their phases?\n\n"+lost.map(t=>"• "+t.name).join("\n")+"\n\nThe app won't take them off again."))return;
+  const all=[...tasksOf(j),...lost],ids=new Set(all.map(t=>t.id));
+  try{await saveVersion(j,"Before putting phase tasks back");await db.collection("jobs").doc(j.id).update({tasks:all.map(t=>Object.assign({},t,{after:(t.after||[]).filter(id=>ids.has(id))})),keepStepTasks:true,updatedAt:Date.now()});
+    toast("Put back "+lost.length+" task"+(lost.length===1?"":"s"));logEvent("Phase tasks put back: "+j.name,{ev:"cables",jobId:j.id});}catch(e){writeErr(e);}}
 async function fixStepTasks(jid){const j=S.jobs.find(x=>x.id===jid);if(!j)return;
   const rm=new Set(stepTasksOf(j).map(t=>t.id));
   const upd={tasks:tasksOf(j).filter(t=>!rm.has(t.id)).map(t=>Object.assign({},t,{after:(t.after||[]).filter(id=>!rm.has(id))})),updatedAt:Date.now()};
