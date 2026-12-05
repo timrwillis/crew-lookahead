@@ -1382,8 +1382,37 @@ function linkLeft(j,L){return L?L.cables.filter(c=>!L.steps.every(st=>markOf(j,c
 /* Done on a task = its cables' steps get marked too (asks first). Returns false if they cancel. */
 async function linkFinish(j,t){const L=taskLink(j,t);if(!L)return true;const pairs=[];L.cables.forEach(c=>L.steps.forEach(st=>{if(!markOf(j,c.id,st.id))pairs.push([c.id,st.id]);}));
   if(!pairs.length)return true;const n=new Set(pairs.map(p=>p[0])).size,what=L.steps.map(x=>x.name).join(" + ");
-  if(!confirm("Mark "+(n===1?"cable "+(L.cables.find(c=>c.id===pairs[0][0])||{}).name:n+" cables")+" "+what+" too?\n\n"+t.name+" is done when its cables are. OK marks them and finishes the task."))return false;
-  await setMarks(j,pairs,true);return true;}
+  /* Dec 5: choose: mark the rest done, or finish with some left open (reason -> left-open alert note that blocks closing the job) */
+  const left=[...new Set(pairs.map(p=>p[0]))].map(id=>L.cables.find(c=>c.id===id)).filter(Boolean);
+  const pick=await new Promise(res=>{const done=v=>{sheetCloseCb=null;res(v);};
+    openView("Finish "+t.name+"?",[h("div",{class:"full stack"},
+      h("p",{style:"margin:0"},(n===1?"Cable "+left[0].name+" isn't":n+" cables aren't")+" checked off for "+what+" yet."),
+      h("button",{type:"button",class:"btn",onclick:()=>{done("all");closeSheet();}},"✓ Mark "+(n===1?"it":"all "+n)+" done too"),
+      h("button",{type:"button",class:"btn ghost",onclick:()=>{done("open");}},"⚠ Finish, but leave "+(n===1?"it":"them")+" open (add a reason)"),
+      h("button",{type:"button",class:"linkbtn",onclick:()=>{done(false);closeSheet();}},"Cancel"))]);
+    sheetCloseCb=()=>res(false);});
+  if(pick==="all"){await setMarks(j,pairs,true);return true;}
+  if(pick==="open")return await leftOpenSheet(j,t,left);
+  return false;}
+/* reason sheet: what's left + why. Saves an urgent note (kind "leftopen") the job can't close over. Resolves true when saved. */
+function leftOpenSheet(j,t,left){left=left||[];return new Promise(res=>{let busy=false;const sel=new Set(left.map(c=>c.id));
+  const box=h("div",{class:"full stack"}),why=h("textarea",{rows:3,placeholder:"Why it isn't done, e.g. Rack 12 not delivered yet",style:"width:100%"}),whatIn=h("input",{type:"text",placeholder:left.length?"(optional) anything else left":"What's left, e.g. Rack 12",style:"width:100%"});
+  box.append(h("p",{class:"status",style:"margin:0"},"The task is marked done so the crew can move on. A ⚠ alert note stays on the job, and the job can't be closed until someone marks it fixed."),
+    left.length?h("div",{class:"stack",style:"gap:4px"},h("strong",{},"Left open"),left.map(c=>{const cb=h("input",{type:"checkbox",checked:true});cb.addEventListener("change",()=>{cb.checked?sel.add(c.id):sel.delete(c.id);});return h("label",{class:"check"},cb,c.name);})):null,
+    h("div",{class:"field"},h("label",{},left.length?"Anything else left":"What's left"),whatIn),h("div",{class:"field"},h("label",{},"Reason (required)"),why),
+    h("button",{type:"button",class:"btn",onclick:async()=>{const r=why.value.trim(),w=whatIn.value.trim();if(!r){toast("Add the reason");why.focus();return;}
+      const picked=left.filter(c=>sel.has(c.id)),names=picked.map(c=>c.name);if(!names.length&&!w){toast("Say what's left");whatIn.focus();return;}if(busy)return;busy=true;
+      const jj=S.jobs.find(x=>x.id===j.id)||j,id=Date.now().toString(36)+Math.random().toString(36).slice(2,5),whatTxt=[names.join(", "),w].filter(Boolean).join(" · ");
+      const nt={text:"Left open on "+t.name+": "+whatTxt+". Reason: "+r,sev:"urgent",kind:"leftopen",taskId:t.id,taskName:t.name,left:whatTxt,reason:r,cables:picked.map(c=>c.id),cab:"",sys:"",pull:"",cable:picked.length===1?picked[0].id:"",cableName:picked.length===1?names[0]:"",at:Date.now(),by:myId||""};
+      if(!await saveNote(jj,id,nt)){busy=false;return;}
+      logEvent(meName()+" finished "+t.name+" with something left open: "+whatTxt+" ("+r+")",{ev:"notice",notify:mgrUids(),title:"⚠ Left open",jobId:j.id});
+      sheetCloseCb=null;closeSheet();res(true);}},"⚠ Save the alert and finish the task"));
+  openView("Leave something open",[box]);sheetCloseCb=()=>res(false);});}
+const leftOpenNotes=j=>openNotesOf(j).filter(n=>n.kind==="leftopen");
+/* Done with something left open, for any task with or without cables (task ⋯ menu / crew task sheet) */
+async function doneLeftOpen(j,t){const L=taskLink(j,t),left=L?L.cables.filter(c=>L.steps.some(st=>!markOf(j,c.id,st.id))):[];
+  if(!await leftOpenSheet(j,t,left))return;const jj=S.jobs.find(x=>x.id===j.id)||j;
+  if(MGR())await taskDone(jj,t,{skipLink:true});else{try{await setTaskState(jj,t,{state:"done",on:TODAY(),at:Date.now(),by:myId||"",leftOpen:true});toast(t.name+" done · alert left on the job");}catch(e){writeErr(e);}}}
 const locLabel=l=>l?[l.customer,l.site,l.zone].filter(Boolean).join(" · "):"";
 function crewOn(j,d){const log=j.crewLog||{};let best=null;for(const k in log)if(k<=d&&(!best||k>best))best=k;return (best?log[best]:(j.crew||[])).filter(techById);}
 function refDay(j){const t=TODAY();if(j.start>t)return j.start;const e=endOf(j);return e<t?e:t;}
@@ -1757,7 +1786,7 @@ function priControl(j){const p=priOf(j);
   const sel=h("select",{class:"prisel pri"+p,id:"pri-"+j.id,"aria-label":"Priority",onclick:e=>e.stopPropagation(),onkeydown:e=>e.stopPropagation()},PRI_SEL().map(([k,l])=>h("option",{value:k,selected:+k===p},l+" priority")));
   sel.addEventListener("change",async()=>{try{await db.collection("jobs").doc(j.id).update({pri:+sel.value,updatedAt:Date.now()});toast("Priority set to "+PRI[sel.value]);}catch(err){writeErr(err);}});
   return sel;}
-async function setDone(j,on){try{await db.collection("jobs").doc(j.id).update(on?{doneOn:TODAY(),doneBy:myId||"",updatedAt:Date.now()}:{doneOn:"","marks._job":null,updatedAt:Date.now()});toast(on?j.name+" marked done":j.name+" reopened");}catch(err){writeErr(err);}}
+async function setDone(j,on){if(on){const lo=leftOpenNotes(j);if(lo.length){alert("Can't close "+j.name+" yet.\n\n"+lo.length+" thing"+(lo.length===1?" was":"s were")+" left open:\n"+lo.map(n=>"• "+(n.left||n.text)+(n.reason?" ("+n.reason+")":"")).join("\n")+"\n\nOpen the job notes and mark "+(lo.length===1?"it":"them")+" fixed first.");notesSheet(j.id);return;}}try{await db.collection("jobs").doc(j.id).update(on?{doneOn:TODAY(),doneBy:myId||"",updatedAt:Date.now()}:{doneOn:"","marks._job":null,updatedAt:Date.now()});toast(on?j.name+" marked done":j.name+" reopened");}catch(err){writeErr(err);}}
 /* every task finished (or every cable step, if there are no tasks) but nobody closed the job yet */
 /* crew can say a whole job is finished; it waits for a lead or the super to close it */
 const jobFin=j=>{const m=(j&&j.marks||{})._job;return m&&m.state==="done"&&!j.doneOn?m:null;};
@@ -1869,7 +1898,7 @@ function taskRow(j,t,d){
       m&&st==="wait"?btn("Start now",()=>startEarly(j,t)):null,
       m&&(st==="active"||st==="planned")?btn("Done",()=>taskDone(j,t),st==="active"):null,
       m&&st==="done"?btn("Reopen",()=>reopenTask(j,t)):null,
-      m&&st!=="done"?moreBtn(t.name,[["✏️","Rename",()=>renameTask(j.id,t.id)],st==="active"&&stepsOf(j).length?["🧩","Who does what",()=>dutySheet(j.id,t.id)]:null,st==="active"?["👷","Change crew",()=>crewForm(j,d)]:null,st==="active"?["⏸","Put on hold",()=>holdForm(j,t)]:null,st==="wait"?["✓","Mark done",()=>taskDone(j,t)]:null]):null));}
+      m&&st!=="done"?moreBtn(t.name,[st==="active"||st==="planned"?["⚠","Done, leave something open…",()=>doneLeftOpen(j,t)]:null,["✏️","Rename",()=>renameTask(j.id,t.id)],st==="active"&&stepsOf(j).length?["🧩","Who does what",()=>dutySheet(j.id,t.id)]:null,st==="active"?["👷","Change crew",()=>crewForm(j,d)]:null,st==="active"?["⏸","Put on hold",()=>holdForm(j,t)]:null,st==="wait"?["✓","Mark done",()=>taskDone(j,t)]:null]):null));}
 function jobPanel(j){
   const d=TODAY(),pct=jobPct(j),m=MGR(),pj=projById(j.projectId),pg=jobProgress(j);
   const box=h("div",{class:"dpanel"});
@@ -1946,7 +1975,8 @@ function jobPanel(j){
         const nd=list.filter(isDone).length,open=list.filter(t=>!isDone(t)),held=open.length>0&&open.every(t=>heldOn(t,d)),all=!open.length,
           key=j.id+"|"+p.id,isOpen=openCabs.has(key),pc=phaseCables(j,p),pct=pc&&pc.of?Math.round(pc.n*100/pc.of):Math.round(nd*100/list.length);
         const gap=all&&pc&&pc.n<pc.of;
-        const tag=gap?["hold","⚠ Cables not all checked"]:all?["ok","✓ Done"]:held?["hold","On hold"]:p===cur?["now","Now"]:["","Next"];
+        const lo=gap&&leftOpenNotes(j).some(n=>list.some(t=>t.id===n.taskId));
+        const tag=lo?["hold","⚠ Left open"]:gap?["hold","⚠ Cables not all checked"]:all?["ok","✓ Done"]:held?["hold","On hold"]:p===cur?["now","Now"]:["","Next"];
         const onIt=all||held?[]:workingOn(j,d).filter(x=>open.some(t=>(taskFor(j,x,d)||{}).id===t.id));
         const sub=all?nd+" task"+(nd>1?"s":"")+" done":held?((open[0].hold||{}).reason||"On hold"):open.map(t=>t.name).join(", ")+(list.length>1?" · "+nd+"/"+list.length+" done":"")+(onIt.length?" · 👷 "+crewNames(onIt):"");
         const row=h("div",{class:"phrow"+(isOpen?" open":"")+(all?" fin":"")+(held?" held":"")});
@@ -3192,7 +3222,7 @@ async function resumeHold(j,task){const x=task||j;if(!x.hold)return;
     notifyTechs(withJob(sim,()=>lined.filter(tid=>!offRec(tid,d)).map(tid=>{const now=assignLabel(tid,d);return [tid,targetLabel(j,task)+" is back on. "+(now?"You're on "+now+".":"Check with your lead.")];})),"Resumed");
     logEvent("Resumed: "+targetLabel(j,task)+" after "+durTxt(Date.now()-x.hold.at)+" on hold",{ev:"resume",jobId:j.id});toast("Resumed "+targetLabel(j,task));}
   catch(err){writeErr(err);}}
-async function taskDone(j,task){try{if(!await linkFinish(j,task))return;j=S.jobs.find(x=>x.id===j.id)||j;{const ap=activePush();if(ap&&ap.job.id===j.id&&ap.p.taskId===task.id){await endPush(ap,{quiet:true});await waitFor(pushGone(j.id));toast("All hands done · everyone's back on their regular work");j=S.jobs.find(x=>x.id===j.id)||j;}}
+async function taskDone(j,task,o){try{if(!(o&&o.skipLink)&&!await linkFinish(j,task))return;j=S.jobs.find(x=>x.id===j.id)||j;{const ap=activePush();if(ap&&ap.job.id===j.id&&ap.p.taskId===task.id){await endPush(ap,{quiet:true});await waitFor(pushGone(j.id));toast("All hands done · everyone's back on their regular work");j=S.jobs.find(x=>x.id===j.id)||j;}}
   const tasks=tasksOf(j).map(t=>t.id===task.id?Object.assign({},t,{doneOn:TODAY(),doneBy:myId||"",doneAt:Date.now()}):t);
   await db.collection("jobs").doc(j.id).update({tasks,updatedAt:Date.now()});logEvent("Done: "+targetLabel(j,task),{ev:"done",jobId:j.id});
   const ms=mgrUids();if(ms.length)logEvent(meName()+" finished "+targetLabel(j,task),{ev:"notice",notify:ms,title:"Task finished",jobId:j.id});
@@ -4185,7 +4215,7 @@ function myTaskSheet(jid,tid){const j=S.jobs.find(x=>x.id===jid);if(!j)return;co
         b.disabled=true;try{if(!await linkFinish(j,t)){b.disabled=false;return;}await setTaskState(j,t,{state:"done",on:d,at:Date.now(),by:myId||""});
           const nm=(me&&me.name)||meName(),msg=nm+" finished "+targetLabel(j,t);logEvent(msg,{ev:"done",jobId:j.id});const ms=mgrUids();if(ms.length)logEvent(msg,{ev:"notice",notify:ms,title:"Task finished",jobId:j.id});
           if(ms.length&&tasksOf(j).every(x=>x.id===t.id||x.doneOn))logEvent("Every task on "+j.name+" is done. Close the job when it's ready.",{ev:"notice",notify:ms,title:"Job ready to close",jobId:j.id});
-          toast(t.name+" marked done");closeSheet();}catch(err){writeErr(err);b.disabled=false;}}},"✓ Mark this task done");b.className="brick";btns.append(b);}
+          toast(t.name+" marked done");closeSheet();}catch(err){writeErr(err);b.disabled=false;}}},"✓ Mark this task done");b.className="brick";btns.append(b);btns.append(brick("⚠","Done, leave something open","Add the reason. It stays as an alert on the job.",()=>{closeSheet();setTimeout(()=>doneLeftOpen(j,t),60);}));}
     else if(!jobFin(j))btns.append(brick("🏁","Whole job complete","",()=>finishJobForm(j)));
     btns.append(brick("⚑","Report a problem","",()=>flagForm(),"warn"));}
   nodes.push(btns);
@@ -4681,7 +4711,7 @@ function field(spec){const {id,label,type="text",value="",full,options,placehold
   else if(type==="checkbox"){inp=h("input",{type:"checkbox",id,checked:!!value});return h("label",{class:"check "+(full?"full":""),for:id},inp,label);}
   else inp=h("input",{id,type,value:value??"",placeholder,min,max,inputmode:type==="number"?"numeric":null});
   return h("div",{class:"field"+(full?" full":"")},h("label",{for:id},label),inp);}
-function openSheet(title,nodes,onSave,onDelete,readOnly){nextAfterSave=null;sheetBack=null;liveSheet=null;
+function openSheet(title,nodes,onSave,onDelete,readOnly){fireSheetClose();nextAfterSave=null;sheetBack=null;liveSheet=null;
   const rw=canWrite&&!readOnly;
   $("#sheetTitle").textContent=title;const f=$("#form");f.textContent="";nodes.forEach(n=>f.append(n));
   if(!rw)f.querySelectorAll("input,select,textarea,button").forEach(e=>e.disabled=true);
@@ -4690,8 +4720,9 @@ function openSheet(title,nodes,onSave,onDelete,readOnly){nextAfterSave=null;shee
   f.append(h("div",{class:"actions"},del||h("span"),h("div",{class:"right"},h("button",{type:"button",class:"btn ghost",onclick:closeSheet},rw?"Cancel":"Close"),rw?h("button",{type:"submit",class:"btn",id:"saveBtn"},"Save"):null)));
   sheetSave=rw?onSave:null;$("#scrim").hidden=false;setTimeout(()=>{const first=f.querySelector("input,textarea,select");if(first)first.focus();},30);}
 let liveSheet=null,nextAfterSave=null,lastNewJob=null;
-function closeSheet(){if(typeof ckOpen!=="undefined")ckOpen=null;if(typeof markQ!=="undefined"&&markQ)flushMarks();$("#scrim").hidden=true;sheetSave=null;liveSheet=null;$(".sheet").classList.remove("wide");}
-function openView(title,nodes){sheetBack=null;liveSheet=null;$("#sheetTitle").textContent=title;const f=$("#form");f.textContent="";nodes.forEach(n=>f.append(n));
+let sheetCloseCb=null;const fireSheetClose=()=>{if(typeof sheetCloseCb==="function"){const f=sheetCloseCb;sheetCloseCb=null;f();}};
+function closeSheet(){fireSheetClose();if(typeof ckOpen!=="undefined")ckOpen=null;if(typeof markQ!=="undefined"&&markQ)flushMarks();$("#scrim").hidden=true;sheetSave=null;liveSheet=null;$(".sheet").classList.remove("wide");}
+function openView(title,nodes){fireSheetClose();sheetBack=null;liveSheet=null;$("#sheetTitle").textContent=title;const f=$("#form");f.textContent="";nodes.forEach(n=>f.append(n));
   f.append(h("div",{class:"actions"},h("span"),h("div",{class:"right"},h("button",{type:"button",class:"btn",onclick:userClose},"Close"))));sheetSave=null;$("#scrim").hidden=false;}
 function formErr(t){const e=$("#formErr");e.textContent=t;e.hidden=false;}
 $("#form").addEventListener("submit",async e=>{e.preventDefault();if(!sheetSave||!db){if(!db&&sheetSave)formErr("Can't reach the shared board right now.");return;}const b=$("#saveBtn");b.disabled=true;try{const r=await sheetSave();if(r!==false){const nx=nextAfterSave;nextAfterSave=null;closeSheet();toast("Saved");if(nx)nx();}}catch(err){formErr(err&&err.code==="permission-denied"?"You don't have permission to change that.":"Couldn't save. Check your connection and try again.");}finally{b.disabled=false;}});
