@@ -324,6 +324,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .attb{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:6px 10px;font-size:.85rem;font-weight:600;min-height:36px}
 .attb.here[aria-pressed="true"]{background:var(--ok);border-color:var(--ok);color:#fff}
 .attb.out[aria-pressed="true"]{background:var(--over);border-color:var(--over);color:#fff}
+.phsteps{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px 52px}.phstep{font:inherit;font-size:.85rem;padding:5px 10px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;min-height:34px}.phstep.on{background:var(--ok,#16a34a);border-color:var(--ok,#16a34a);color:#fff}.phstep.part{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}.phstep:disabled{opacity:.6;cursor:default}@media (max-width:520px){.phsteps{padding-left:12px}}
 .attb.rc{white-space:nowrap}@media (max-width:520px){.attb.rc .rcw{display:none}}.attb.rc[aria-pressed="true"]{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}
 .rollbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:var(--bg);margin-top:4px}
 .movehere{border:1px dashed var(--accent);background:transparent;color:var(--accent);border-radius:8px;padding:7px;font-weight:600;font-size:.85rem;width:100%}
@@ -1955,6 +1956,7 @@ function jobPanel(j){
           h("span",{class:"bar phbar"},h("i",{style:"width:"+pct+"%"})),
           h("span",{class:"phtag "+tag[0]},tag[1]),
           h("span",{class:"chev","aria-hidden":"true"},isOpen?"▾":"▸")));
+        {const sp=phaseStepStrip(j,p);if(sp)row.append(sp);}
         if(isOpen){
           if(pc)row.append(h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>pc.cab?markGrid(j.id,{cab:pc.cab}):markGrid(j.id,list[0]?{tid:list[0].id}:{})},pc.cab?pc.n+"/"+pc.of+" "+itemNoun(j)+" done ›":"Check off "+itemNoun(j)+" ›"));
           if(open.length)row.append(h("div",{class:"tlist"},open.map(t=>taskRow(j,t,d))));else if(gap)row.append(h("div",{class:"tlist"},list.map(t=>taskRow(j,t,d))));else row.append(h("div",{class:"status"},"All done ✓"));
@@ -9159,6 +9161,25 @@ function notesSheet(jid,pre){pre=pre||{};
   openView("Notes · "+job().name,[box]);$(".sheet").classList.add("wide");liveSheet=()=>{if(document.activeElement!==txt&&document.activeElement!==howTxt)drawList();};}
 
 /* phase progress from cable steps that share the phase's id */
+/* Dec 5: step check boxes right on a phase row (phases with 1-3 cables), so nobody hunts through the grid.
+   Plain step: tap = mark on all the phase's cables (undo asks). Two-end/scan steps: one cable → its sign-off / scan; several → the grid. */
+function phaseCabsOf(j,p){if(p.cab)return scopeCables(j,{rack:p.cab});const ids=new Set(),out=[];
+  tasksOf(j).filter(t=>t.phase===p.id).forEach(t=>{const L=taskLink(j,t);(L?L.cables:[]).forEach(c=>{if(!ids.has(c.id)){ids.add(c.id);out.push(c);}});});return out;}
+function phaseStepStrip(j,p){const cs=phaseCabsOf(j,p),ss=stepsOf(j);if(!cs.length||cs.length>3||!ss.length)return null;
+  const can=CAN_POST(),jid=j.id,scanIds=new Set(["cable","src","dst"].map(k=>scanStepFor(j,k)).filter(Boolean));
+  const box=h("div",{class:"phsteps"});
+  ss.forEach(st=>{const done=cs.filter(c=>markOf(j,c.id,st.id)),part=!done.length&&cs.some(c=>partsOf(j,c.id,st.id).length),all=done.length===cs.length,isScan=scanIds.has(st.id)||/^scan_/.test(st.id),two=isSplit(st);
+    const lbl=(all?"☑ ":part||done.length?"◐ ":"☐ ")+st.name+(cs.length>1&&done.length&&!all?" "+done.length+"/"+cs.length:"")+(isScan&&!all?" 📷":"");
+    box.append(h("button",{type:"button",class:"phstep"+(all?" on":part||done.length?" part":""),"aria-pressed":String(all),disabled:!can,title:all?st.name+" done":st.name,
+      onclick:async e=>{e.stopPropagation();const jj=S.jobs.find(x=>x.id===jid);if(!jj)return;
+        if(isScan||two){if(cs.length>1){markGrid(jid,p.cab?{cab:p.cab}:{q:cs[0].name});return;}const c=cs[0];
+          if(two){signOff(jid,c.id,st.id);return;}
+          if(markOf(jj,c.id,st.id)){ckSheet(jid,c.id);return;}
+          const sC=scanStepFor(jj,"cable"),sS=scanStepFor(jj,"src"),sD=scanStepFor(jj,"dst");await scanPickedCable(jid,c,st.id===sC?"cable":sS===sD?"":st.id===sS?"src":st.id===sD?"dst":"");return;}
+        if(all){if(!confirm(st.name+" · "+cs.map(c=>c.name).join(", ")+"\n\nUndo this check-off?"))return;await setMarks(jj,cs.map(c=>[c.id,st.id]),false);}
+        else await setMarks(jj,cs.filter(c=>!markOf(jj,c.id,st.id)).map(c=>[c.id,st.id]),true);
+        render();}},lbl));});
+  return box;}
 function phaseCables(j,p){if(p.cab){const r=scopeDone(j,{rack:p.cab});return r.gl.length?{n:r.done,of:r.gl.length,cab:p.cab}:null;}
   {const Ls=tasksOf(j).filter(t=>t.phase===p.id).map(t=>taskLink(j,t)).filter(Boolean);if(Ls.length){let n=0,of=0;Ls.forEach(L=>L.cables.forEach(c=>L.steps.forEach(st=>{of++;if(markOf(j,c.id,st.id))n++;})));if(of)return {n,of};}}const cs=cablesOf(j);if(!cs.length||!stepsOf(j).some(s=>s.id===p.id))return null;return {n:stepCount(j,p.id),of:cs.length};}
 
