@@ -324,6 +324,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .attb{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:6px 10px;font-size:.85rem;font-weight:600;min-height:36px}
 .attb.here[aria-pressed="true"]{background:var(--ok);border-color:var(--ok);color:#fff}
 .attb.out[aria-pressed="true"]{background:var(--over);border-color:var(--over);color:#fff}
+.attb.rc{white-space:nowrap}@media (max-width:520px){.attb.rc .rcw{display:none}}.attb.rc[aria-pressed="true"]{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}
 .rollbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:var(--bg);margin-top:4px}
 .movehere{border:1px dashed var(--accent);background:transparent;color:var(--accent);border-radius:8px;padding:7px;font-weight:600;font-size:.85rem;width:100%}
 .hint{position:sticky;top:calc(env(safe-area-inset-top,0px) + 54px);z-index:4;background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
@@ -3227,13 +3228,24 @@ const fmtHM=t=>{if(!t)return"";const [hh,mm]=t.split(":").map(Number);const d=ne
 const nextWorkDay=d=>{let n=addDays(parseD(d),1);while(n.getDay()===0)n=addDays(n,1);return iso(n);};
 const remsOn=d=>S.messages.filter(m=>isNote(m)&&m.remindOn===d&&!m.done).sort((a,b)=>(a.remindAt||"99")<(b.remindAt||"99")?-1:1);
 async function saveDay(d,patch){try{await db.collection("attendance").doc(d).set(Object.assign({date:d,updatedAt:Date.now()},patch),{merge:true});ATT[d]=Object.assign({},ATT[d]||{},patch);memo={};schedule();return true;}catch(e){writeErr(e);return false;}}
+/* Dec 5: recharge from roll call — a ⏱ button per name opens the recharge form for that person + day; a logged recharge shows under the name */
+const rechargeOn=(tid,d)=>S.timeoff.filter(o=>o.techId===tid&&o.type==="Recharge"&&o.start<=d&&d<=(o.end||o.start));
+const rcHrs=L=>L.reduce((n,o)=>n+(+o.hours>0?+o.hours:rechargeCap()),0);
+function rcNote(tid,d){const L=rechargeOn(tid,d);if(!L.length)return null;
+  return h("span",{class:"pill likely",style:"margin-left:6px;font-size:12px",title:"Recharge logged"},"⏱ Recharge "+rcHrs(L)+"h"+(L[0].when?" · "+L[0].when.toLowerCase():""));}
+function rcBtn(tc,d,redraw){if(!MGR())return null;const L=rechargeOn(tc.id,d);
+  return h("button",{type:"button",class:"attb rc","aria-pressed":String(!!L.length),"aria-label":"Recharge hours for "+tc.name,title:"Recharge hours",
+    onclick:async()=>{if(L.length){const o=L[0];const c=prompt(tc.name+" has "+rcHrs(L)+" recharge hr"+(rcHrs(L)===1?"":"s")+" logged"+(o.when?" ("+o.when.toLowerCase()+")":"")+".\n\nType new hours to change it, or 0 to remove it.",String(o.hours||rechargeCap()));
+        if(c==null)return;const n=parseFloat(c);if(isNaN(n)){toast("Type a number");return;}
+        try{if(n<=0)await softDelete("timeoff",o.id,"Recharge · "+tc.name);else await db.collection("timeoff").doc(o.id).update({hours:n,updatedAt:Date.now()});}catch(e){writeErr(e);}if(redraw)setTimeout(redraw,300);return;}
+      rechargeForm({techId:tc.id,date:d,when:d===TODAY()&&new Date().getHours()<10?"Start of day":"",after:redraw});}},L.length?"⏱ "+rcHrs(L)+"h":h("span",{},"⏱",h("span",{class:"rcw"}," Recharge")));}
 function rollList(d,onlyOpen,max,noBtn){const box=h("div",{class:"rl"});
   const draw=()=>{box.textContent="";const r=rollCall(d);let list=onlyOpen?[...r.unk,...r.out]:[...r.unk,...r.here,...r.out];const more=max&&list.length>max?list.length-max:0;if(more)list=list.slice(0,max);
     if(more)setTimeout(()=>box.append(h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>daySheet("Roll call",()=>secRoll(d,true))},"+"+more+" more ›")),0);
     if(r.unk.length&&!noBtn&&(!onlyOpen||max))box.append(h("button",{type:"button",class:"btn small",style:"justify-self:start",onclick:async()=>{await setAttMany(d,r.unk.map(t=>t.id),"here");draw();}},r.unk.length===r.here.length+r.out.length+r.unk.length?"✓ Everyone's here":"✓ Rest are here ("+r.unk.length+")"));
     list.forEach(t=>{const a=attOf(t.id,d),st=a?a.s:"";
-      box.append(h("div",{class:"rlrow"},h("span",{class:"rln"},t.name,h("small",{},assignLabel(t.id,d)||"Not assigned")),
-        h("span",{class:"attbtns"},h("button",{type:"button",class:"attb here","aria-pressed":String(st==="here"),onclick:async()=>{await setAtt(t.id,d,st==="here"?null:"here");draw();}},"✓ Here"),
+      box.append(h("div",{class:"rlrow"},h("span",{class:"rln"},h("span",{},t.name,rcNote(t.id,d)),h("small",{},assignLabel(t.id,d)||"Not assigned")),
+        h("span",{class:"attbtns"},rcBtn(t,d,draw),h("button",{type:"button",class:"attb here","aria-pressed":String(st==="here"),onclick:async()=>{await setAtt(t.id,d,st==="here"?null:"here");draw();}},"✓ Here"),
           h("button",{type:"button",class:"attb out","aria-pressed":String(st==="out"),onclick:async()=>{await setAtt(t.id,d,st==="out"?null:"out");draw();}},"✗ Out"))));});
     if(r.off.length)box.append(h("div",{class:"status"},"Off today: "+r.off.map(t=>t.name).join(", ")));};
   draw();return box;}
@@ -3853,7 +3865,7 @@ function techToday(tc,d){const o=offOn(d).filter(x=>x.techId===tc.id),full=o.fin
   if(isLeadTech(tc))return{cls:"",txt:(/super/i.test(tc.role||"")||roleFor(tc.uid||"")==="boss"?"Superintendent":"Running the crew")+(part?" · "+offLabel(part):"")};
   return{cls:"free",txt:"Free · not assigned"+(part?" · "+offLabel(part):"")};}
 function attBtns(tc,d){const a=attOf(tc.id,d),st=a?a.s:"";
-  return h("span",{class:"attbtns"},
+  return h("span",{class:"attbtns"},rcBtn(tc,d,()=>render()),
     h("button",{type:"button",class:"attb here","aria-pressed":String(st==="here"),"aria-label":tc.name+" is here",onclick:()=>setAtt(tc.id,d,st==="here"?null:"here")},"✓ Here"),
     h("button",{type:"button",class:"attb out","aria-pressed":String(st==="out"),"aria-label":tc.name+" is not here",onclick:()=>setAtt(tc.id,d,st==="out"?null:"out")},"✗ Out"));}
 function rollBar(d){if(attErr)return h("div",{class:"rollbar"},h("span",{class:"status",style:"color:var(--over)"},isOwner?"Roll call needs the new database rules: paste firestore.rules into Firebase → Firestore → Rules and tap Publish.":"Roll call isn't turned on yet. Ask "+TIM()+" to update the database rules."));
@@ -9386,18 +9398,18 @@ function callInForm(preTech){if(typeof preTech!=="string")preTech="";
     const when=val("ciWhen"),hrs=when?hrsVal("ciHrs"):0;if(when&&!hrs){formErr("How many hours will they miss?");return false;}
     const body={techId,start:d,end:d,type:val("ciType"),hours:hrs||"",when:when||"",note:val("ciNote")};
     const r=await addSelfOff(body,"Call-in",techName(techId)+" called in"+(d===TODAY()?" today":" for "+fmtS(d))+" · "+offLabel(body)+(body.note?" · "+body.note:""));if(r===false)return false;});}
-function rechargeForm(){const ym=TODAY().slice(0,7),me=myTech();
+function rechargeForm(pre){pre=pre||{};const ym=TODAY().slice(0,7),me=myTech();
   const info=h("p",{class:"status full",style:"margin:0"});
   const upd=()=>{const tid=val("rcTech")||(me||{}).id,d=val("rcDate")||TODAY(),used=tid?rechargeUsed(tid,d.slice(0,7)):0,left=rechargeCap()-used,want=hrsVal("rcHrs");
     info.textContent=tid?techName(tid)+" has "+Math.max(0,left)+" of "+rechargeCap()+" recharge hrs left for "+fmt(parseD(d),{month:"long"})+"."+(want>left?" This goes over by "+(want-Math.max(0,left))+" hr"+(want-Math.max(0,left)===1?"":"s")+".":""):"";info.style.color=want>left?"var(--over)":"";};
-  const nodes=[whoField("rcTech","Who"),field({id:"rcDate",label:"Day",type:"date",value:TODAY()}),hoursField("rcHrs",String(rechargeCap()),false),
-    field({id:"rcWhen",label:"When",type:"select",value:"",options:[["","Not sure yet"],["Start of day","Start of day"],["Middle of day","Middle of day"],["End of day","End of day"]]}),
+  const nodes=[whoField("rcTech","Who",pre.techId),field({id:"rcDate",label:"Day",type:"date",value:pre.date||TODAY()}),hoursField("rcHrs",String(pre.hours||rechargeCap()),false),
+    field({id:"rcWhen",label:"When",type:"select",value:pre.when||"",options:[["","Not sure yet"],["Start of day","Start of day"],["Middle of day","Middle of day"],["End of day","End of day"]]}),
     field({id:"rcNote",label:"Note",value:"",full:true,placeholder:"Optional"}),info];
   openSheet("Use recharge hours",nodes,async()=>{const techId=val("rcTech"),d=val("rcDate"),hrs=hrsVal("rcHrs");if(!techId||!d||!hrs){formErr("Pick who, the day and the hours.");return false;}
     const left=rechargeCap()-rechargeUsed(techId,d.slice(0,7));
     if(hrs>left&&!MGR()){formErr("That's more than the "+Math.max(0,left)+" hrs left this month. Ask "+TIM()+" or the superintendent.");return false;}
     const body={techId,start:d,end:d,type:"Recharge",hours:hrs,when:val("rcWhen")||"",note:val("rcNote")};
-    const r=await addSelfOff(body,"Recharge",techName(techId)+" is using "+hrs+" recharge hr"+(hrs===1?"":"s")+" "+(d===TODAY()?"today":fmtS(d))+(body.when?" · "+body.when:""));if(r===false)return false;});
+    const r=await addSelfOff(body,"Recharge",techName(techId)+" is using "+hrs+" recharge hr"+(hrs===1?"":"s")+" "+(d===TODAY()?"today":fmtS(d))+(body.when?" · "+body.when:""));if(r===false)return false;if(pre.after)setTimeout(pre.after,300);});
   ["rcTech","rcDate","rcHrs"].forEach(id=>{const e=document.getElementById(id);if(e)e.addEventListener(e.tagName==="SELECT"?"change":"input",upd);});upd();}
 function offCard(o,showDate){const can=MGR()||(o.by===myId&&ownOff(o)&&SELF_TYPES.includes(o.type));
   return h("div",{class:"card",style:"cursor:default"},h("div",{class:"rail "+typeTone(o.type)}),
