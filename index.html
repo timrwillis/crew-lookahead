@@ -332,6 +332,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .tboard{display:grid;grid-template-columns:repeat(4,minmax(200px,1fr));gap:10px;align-items:start;overflow-x:auto}.tbcol{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:8px;min-height:120px}.tbcol.drop{outline:2px dashed var(--accent);outline-offset:-4px}.tbhd{display:flex;justify-content:space-between;align-items:center;padding:2px 4px}
 .tbcard{display:grid;gap:4px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);cursor:pointer;user-select:none}.tbcard:hover{border-color:var(--accent)}.tbcard.dragsrc{opacity:.35}.tbghost{position:fixed;left:0;top:0;z-index:999;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.4);opacity:.95}.tbwho{display:flex;flex-wrap:wrap;gap:4px}.tbprog{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center}
 @media (max-width:760px){.tboard{grid-template-columns:repeat(4,78vw)}}
+.shortban{font-weight:600}.shorthd{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}.shorthd>div{border:1px solid var(--line);border-radius:10px;padding:8px}.shorthd .big{font-size:1.8rem;font-weight:700}.shorthd .bad{border-color:var(--over);color:var(--over)}.shortrow{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}.shortrow .nm{display:grid}.shortrow select{max-width:220px}@media (max-width:520px){.shortrow{grid-template-columns:auto 1fr}.shortrow select{grid-column:1/-1;max-width:none}}
 .attb.rc{white-space:nowrap}@media (max-width:520px){.attb.rc .rcw{display:none}}.attb.rc[aria-pressed="true"]{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}
 .rollbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:var(--bg);margin-top:4px}
 .movehere{border:1px dashed var(--accent);background:transparent;color:var(--accent);border-radius:8px;padding:7px;font-weight:600;font-size:.85rem;width:100%}
@@ -3572,7 +3573,7 @@ function secMeet(d){const {box}=meetList(d);
 function planData(d){const nd=nextWorkDay(d),ndi=dayInfo(nd),soon=S.jobs.filter(j=>!j.doneOn&&!isQuick(j)&&j.start&&j.start>d&&j.start<=iso(addDays(parseD(d),14))).sort((a,b)=>a.start<b.start?-1:1);
   const M=computeMetrics(30),behind=[];S.jobs.filter(j=>!j.doneOn&&!isQuick(j)&&j.start<=d).forEach(j=>{const f=jobForecast(j,M);if(f&&f.late)behind.push([j,f]);});
   let open=0;soon.forEach(j=>open+=prepItems(j).length);return {nd,ndi,soon,behind,open};}
-function secPlan(d){const P=planData(d),pb=h("div",{class:"stack",style:"gap:8px"});
+function secPlan(d){const P=planData(d),pb=h("div",{class:"stack",style:"gap:8px"});{const sbn=shortBanner(nextWorkDay(d),true);if(sbn)pb.append(sbn);}
   pb.append(h("div",{class:"arow"+(P.ndi.short?" warn":"")},h("span",{},h("strong",{},fmtS(P.nd,{weekday:"long"})),h("small",{},P.ndi.avail+" available · "+P.ndi.need+" needed"+(P.ndi.off.length?" · off: "+P.ndi.off.map(t=>t.name).join(", "):""))),h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();mode="day";cursor=parseD(P.nd);setTab("board",true);}},"Plan it")));
   P.behind.forEach(([j,f])=>pb.append(h("div",{class:"arow warn"},h("span",{},h("strong",{},j.name+" is "+f.late+" days behind"),h("small",{},"At this pace it finishes "+fmtS(f.finish,{weekday:"short",month:"short",day:"numeric"})+", due "+fmtS(f.due,{month:"short",day:"numeric"})+(f.people?" · needs ~"+f.people+" people (now "+f.crewNow+")":""))),h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();crewSeg="stats";setTab("crew",true);}},"Stats"))));
   P.soon.forEach(j=>{const items=prepItems(j);
@@ -3606,6 +3607,7 @@ function renderDay(v){const d=TODAY(),att=ATT[d]||{},hd=att.huddle,wr=att.wrap,r
   // board: assignments (big) + side column
   const ab=h("div",{class:"stack",style:"gap:6px"});
   outOn_.forEach(t=>ab.append(h("div",{class:"arow warn"},h("span",{},h("strong",{},t.name+" is out"),h("small",{},"Was on "+assignLabel(t.id,d))),h("button",{type:"button",class:"btn ghost small",onclick:()=>moveTech(t.id,null).then(()=>toast(t.name+" taken off"))},"Take off"))));
+  {const sbn=shortBanner(d);if(sbn)ab.append(sbn);}autoResumeHolds();
   {const pb=pushBanner(d);if(pb)ab.append(pb);}
   {const sb=suggBox(d);if(sb){const rs=[...sb.querySelectorAll(":scope>.arow")];if(rs.length>2){rs.slice(2).forEach(x=>x.hidden=true);sb.append(h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:e=>{rs.forEach(x=>x.hidden=false);e.target.remove();}},"Show "+(rs.length-2)+" more"));}ab.append(sb);}}
   if(di.idle.length)ab.append(h("div",{class:"tchips"},h("span",{class:"status"},"Free:"),di.idle.map(t=>h("button",{type:"button",class:"tchip free",onclick:()=>pickTarget(t.id)},t.name+" ＋"))));
@@ -4939,6 +4941,55 @@ async function fixStepTasks(jid){const j=S.jobs.find(x=>x.id===jid);if(!j)return
   try{await saveVersion(j,"Before turning step tasks into cable steps");await db.collection("jobs").doc(j.id).update(upd);
     toast(j.name+": Pull, Dress, Terminate, Label, Test are now steps on every cable"+(rm.size?" (removed "+rm.size+" step tasks)":""));
     logEvent("Step tasks → cable steps: "+j.name,{ev:"cables",jobId:j.id});}catch(e){stepFixBusy.delete(j.id);writeErr(e);}}
+/* ===== Dec 6: IDEAL / MINIMUM CREW + SHORT TODAY PLANNER =====
+   t.crewIdeal / t.crewMin (task editor → 👥 Crew needed). minimum falls back to the roles total, ideal to the minimum or who's on it. */
+const crewMinOf=t=>+t.crewMin||needTotal(t)||1;
+const crewIdealOf=(t,cur)=>Math.max(+t.crewIdeal||needTotal(t)||Math.max(cur||0,2),crewMinOf(t));
+function crewSizer(t){const row=(k,l,sub)=>{const b=h("b",{},String(+t[k]||0));return h("div",{class:"needrow on"},h("span",{},l,h("small",{},sub)),
+    h("span",{class:"stepper"},h("button",{type:"button","aria-label":"Fewer",onclick:()=>{t[k]=Math.max(0,(+t[k]||0)-1);b.textContent=String(t[k]);}},"−"),b,h("button",{type:"button","aria-label":"More",onclick:()=>{t[k]=(+t[k]||0)+1;b.textContent=String(t[k]);}},"+")));};
+  return h("div",{class:"needgrid",style:"margin-bottom:6px"},row("crewIdeal","Ideal crew","the right number of people"),row("crewMin","Fewest it can run with","below this it gets held on a short day"));}
+const bossUidsList=()=>Object.keys(roles).filter(u=>roles[u]&&roles[u].role==="boss"&&u!==myId);
+/* who can work d: here (not away, not leads); "late" = partial recharge at the start of the day (today only) */
+function crewCount(d){const ts=activeTechs().filter(t=>!awayOn(t.id,d)&&!isLeadTech(t));
+  const late=d===TODAY()?ts.filter(t=>rechargeOn(t.id,d).some(o=>+o.hours>0&&/start|morning/i.test(o.when||""))):[];
+  return {all:ts,late,am:ts.length-late.length};}
+/* tasks wanted on day d in priority order with ideal/min */
+function shortTargets(d){const list=d===TODAY()?prioList(d).map(it=>it.x):liveTargets(d);
+  const items=list.filter(x=>x.task&&!heldOn(x.task,d)&&!heldOn(x.job,d)).map(x=>{const t=x.task,set=!!(+t.crewIdeal||needTotal(t)||+t.crewMin);return {x,set,ideal:set?crewIdealOf(t,x.ids.length):0,min:set?crewMinOf(t):1};});
+  /* tasks with no crew numbers share what's left of the job's "techs needed" (2 each, in priority order), else just who's on them now */
+  const byJob=new Map();items.forEach(it=>{if(!byJob.has(it.x.job.id))byJob.set(it.x.job.id,[]);byJob.get(it.x.job.id).push(it);});
+  byJob.forEach(arr=>{const j=arr[0].x.job;let rem=Math.max(0,(+j.techs||0)-arr.filter(i=>i.set).reduce((a,b)=>a+b.ideal,0));
+    arr.filter(i=>!i.set).forEach(i=>{const cur=i.x.ids.length;if(+j.techs){i.ideal=Math.min(2,rem);rem-=i.ideal;}else i.ideal=cur;i.ideal=Math.max(i.ideal,cur&&+j.techs?Math.min(cur,i.ideal||cur):0);i.min=Math.min(1,i.ideal);});});
+  return items.filter(i=>i.ideal>0);}
+function shortPlan(d){const cc=crewCount(d),tg=shortTargets(d),need=tg.reduce((a,b)=>a+b.ideal,0);let left=cc.am;
+  tg.forEach(it=>{if(left>=it.ideal){it.act="full";it.n=it.ideal;}else if(left>=it.min){it.act="short";it.n=left;}else{it.act="hold";it.n=0;}left-=it.n;});
+  let late=cc.late.length+Math.max(0,left);tg.filter(it=>it.act==="hold").forEach(it=>{if(late>=it.min){it.act="split";it.n=Math.min(it.ideal,late);late-=it.n;}});
+  return {cc,tg,need,have:cc.all.length,short:need>cc.all.length&&tg.length>0};}
+function shortBanner(d,tomorrow){if(!MGR()||!isWeekday(d))return null;const P=shortPlan(d);if(!P.short)return null;
+  return h("button",{type:"button",class:"hline bad shortban",onclick:()=>shortSheet(d)},"⚠ "+(tomorrow?fmtS(d,{weekday:"short"})+": ":"Short today: ")+"need "+P.need+", have "+P.have+(P.cc.late.length?" ("+P.cc.late.length+" in later)":"")+" · short "+(P.need-P.have)+" · Plan it ›");}
+const SHORT_ACTS=[["full","Full crew"],["short","Run short-handed"],["split","Afternoon (split the crew)"],["hold","Hold till tomorrow"]];
+function shortSheet(d){const isToday=d===TODAY(),P=shortPlan(d),box=h("div",{class:"full stack",style:"gap:10px"});let busy=false;
+  box.append(h("div",{class:"shorthd"},h("div",{},h("div",{class:"big"},String(P.need)),"need"),h("div",{},h("div",{class:"big"},String(P.have)),"here"+(P.cc.late.length?" ("+P.cc.late.length+" in later)":"")),h("div",{class:"bad"},h("div",{class:"big"},String(Math.max(0,P.need-P.have))),"short")),
+    h("p",{class:"status",style:"margin:0"},"In your priority order. The app filled the top tasks first, ran some short-handed down to their minimum, and holds the rest. Change any line, then apply."+(P.cc.late.length?" People coming in later ("+P.cc.late.map(t=>t.name.split(" ")[0]).join(", ")+") cover the afternoon.":"")));
+  P.tg.forEach((it,i)=>{const sel=h("select",{"aria-label":"Plan for "+it.x.task.name},SHORT_ACTS.map(([k,l])=>h("option",{value:k,selected:k===it.act},l)));sel.addEventListener("change",()=>{it.act=sel.value;});
+    box.append(h("div",{class:"shortrow"},h("span",{class:"prn"},String(i+1)),h("span",{class:"nm"},h("strong",{},it.x.task.name),h("small",{},it.x.job.name+" · ideal "+it.ideal+", min "+it.min+(it.x.ids.length?" · "+it.x.ids.length+" on it now":""))),sel));});
+  if(!P.tg.length)box.append(h("div",{class:"status"},"No tasks to plan."));
+  const helpBtn=h("button",{type:"button",class:"btn ghost",onclick:()=>{const n=Math.max(0,P.need-P.have),msg="Short "+n+" "+(isToday?"today":fmtS(d,{weekday:"short",month:"short",day:"numeric"}))+": need "+P.need+", have "+P.have+". "+P.tg.filter(it=>it.act==="hold").map(it=>it.x.task.name+" ("+it.x.job.name+")").join(", ");
+    const to=bossUidsList();logEvent(meName()+" asks for help · "+msg,{ev:"notice",notify:to.length?to:mgrUids(),title:"🙋 Need people",jobId:""});toast(to.length?"Sent to the super":"No super set up; sent to the leads");}},"🙋 Ask the super for help");
+  const apply=h("button",{type:"button",class:"btn",onclick:async()=>{if(busy)return;busy=true;apply.disabled=true;const nd=nextWorkDay(d);let nh=0,ns=0;
+    try{for(const it of P.tg){const j=S.jobs.find(x=>x.id===it.x.job.id),t=j&&tasksOf(j).find(x=>x.id===it.x.task.id);if(!j||!t)continue;
+        if(it.act==="hold"){await holdAndRelease(j,t,{reason:"Low manpower",note:"Short-handed "+fmtS(d)+" · first in line "+fmtS(nd),at:Date.now(),by:myId||"",resumeOn:nd});nh++;}
+        if(it.act==="split"){await db.collection("messages").add({text:"Short-handed split: move the crew to "+t.name+" ("+j.name+") once the late guys are in",kind:"reminder",to:[],by:myId||"",at:Date.now(),jobId:j.id,remindOn:d,remindAt:"11:00",done:false});ns++;}}
+      const held=P.tg.filter(it=>it.act==="hold").map(it=>prioKey(it.x)),order=Array.isArray(crewDoc.order)?crewDoc.order:[];
+      if(held.length)saveOrder([...held,...order.filter(k=>!held.includes(k))]);
+      logEvent("Short-handed plan for "+fmtS(d)+": "+nh+" held till "+fmtS(nd)+(ns?", "+ns+" split to the afternoon":""),{ev:"hold"});
+      toast(nh||ns?"Plan applied":"Nothing to change");closeSheet();}catch(e){writeErr(e);busy=false;apply.disabled=false;}}},isToday?"✓ Apply the plan":"Apply when it's that day");
+  if(!isToday)apply.disabled=true;
+  box.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},apply,helpBtn,h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(()=>openPrioBoard(),60);}},"↕ Change priorities")));
+  openView(isToday?"Short today":"Short on "+fmtS(d,{weekday:"long",month:"short",day:"numeric"}),[box]);}
+/* holds made by the planner come back by themselves on their resume day */
+let rsChecked="";function autoResumeHolds(){const d=TODAY();if(!MGR()||rsChecked===d)return;rsChecked=d;
+  S.jobs.forEach(j=>tasksOf(j).forEach(t=>{if(t.hold&&t.hold.resumeOn&&t.hold.resumeOn<=d&&!t.doneOn){resumeHold(j,t).then(()=>logEvent("Back on: "+t.name+" (held for low manpower)",{ev:"hold",jobId:j.id})).catch(()=>{});}}));}
 /* ===== CREW NEEDS PER TASK: minimum people by role (lift, spotter, stager…) + reusable crew templates ===== */
 const CREW_ROLES=[{k:"lift",l:"Lift operator",pl:"Lift operators",skill:/lift|mewp/i},{k:"spotter",l:"Spotter",pl:"Spotters"},{k:"puller",l:"Puller",pl:"Pullers"},{k:"stager",l:"Spool / stager",pl:"Spool / stagers"},
   {k:"laborer",l:"Laborer",pl:"Laborers"},{k:"term",l:"Terminator",pl:"Terminators"},{k:"tester",l:"Tester",pl:"Testers",skill:/fluke|copper cert|otdr|tester/i},{k:"labeler",l:"Labeler",pl:"Labelers"},{k:"fork",l:"Forklift driver",pl:"Forklift drivers",skill:/forklift/i}];
@@ -5073,7 +5124,7 @@ function jobForm(j,sec){
         others.forEach(o=>{const on=t.after.includes(o.id);wf.append(h("button",{type:"button",class:"tchip dep","aria-pressed":String(on),onclick:()=>{t.after=on?t.after.filter(x=>x!==o.id):[...t.after,o.id];drawCrews();}},o.name||"Untitled"));});
         box.append(h("div",{class:"tpanel"},h("div",{class:"status"},"Most tasks can start anytime. Only pick a task here if this one truly can't start until it's done."),wf,
           h("div",{style:"display:flex;gap:8px"},t.after.length?h("button",{type:"button",class:"btn ghost small",onclick:()=>{t.after=[];drawCrews();}},"Can start anytime"):null,h("button",{type:"button",class:"btn small",onclick:()=>tog("wait")},"Done"))));}
-      if(t.open==="need"&&!ro)box.append(h("div",{class:"tpanel"},h("div",{class:"status"},"Minimum people this task needs, by role. Auto-fill fills to this, and the app warns when it's short or missing a lift-certified hand."),needEditor(t.need,v=>{t.need=v;}),h("div",{},h("button",{type:"button",class:"btn small",onclick:()=>tog("need")},"Done"))));
+      if(t.open==="need"&&!ro)box.append(h("div",{class:"tpanel"},h("div",{class:"status"},"Minimum people this task needs, by role. Auto-fill fills to this, and the app warns when it's short or missing a lift-certified hand."),crewSizer(t),needEditor(t.need,v=>{t.need=v;}),h("div",{},h("button",{type:"button",class:"btn small",onclick:()=>tog("need")},"Done"))));
       if(t.open==="tools"&&!ro)box.append(h("div",{class:"tpanel"},toolsEditor(t.tools,v=>{t.tools=v;}),h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},h("button",{type:"button",class:"btn small",onclick:()=>tog("tools")},"Done"),
         tasks.length>1?h("button",{type:"button",class:"btn ghost small",onclick:()=>{const mine=splitTools(t.tools);tasks.forEach(x=>{if(x!==t){const have=splitTools(x.tools);x.tools=[...have,...mine.filter(m=>!have.some(y=>toolKey(y)===toolKey(m)))].join(", ");}});t.open="";drawCrews();toast("Added to every task. Tap Save to keep it.");}},"Add these to every task"):null)));
       if(t.after.length&&!t.doneOn){const sc=h("input",{type:"checkbox",id:"tks-"+i,checked:!!t.startedOn,disabled:ro});sc.addEventListener("change",()=>{t.startedOn=sc.checked?(t.orig&&t.orig.startedOn||TODAY()):"";});
