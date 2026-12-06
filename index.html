@@ -334,6 +334,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 @media (max-width:760px){.tboard{grid-template-columns:repeat(4,78vw)}}
 .shortban{font-weight:600}.shorthd{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}.shorthd>div{border:1px solid var(--line);border-radius:10px;padding:8px}.shorthd .big{font-size:1.8rem;font-weight:700}.shorthd .bad{border-color:var(--over);color:var(--over)}.shortrow{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}.shortrow .nm{display:grid}.shortrow select{max-width:220px}@media (max-width:520px){.shortrow{grid-template-columns:auto 1fr}.shortrow select{grid-column:1/-1;max-width:none}}
 .srow{display:flex;gap:10px;align-items:center;text-align:left;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink);cursor:pointer}.srow:hover{border-color:var(--accent)}.srow small{display:block;color:var(--muted)}
+.pageback{display:none;margin-right:8px}.scrim.page{align-items:stretch;background:var(--bg)}.sheet.page{max-width:1400px;max-height:none;height:100%;border-radius:0;margin:0 auto;border:0}.sheet.page .pageback{display:inline-flex}.sheet.page #sheetX{display:none}.sheet.page #sheetTitle{flex:1}
 .attb.rc{white-space:nowrap}@media (max-width:520px){.attb.rc .rcw{display:none}}.attb.rc[aria-pressed="true"]{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}
 .rollbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:var(--bg);margin-top:4px}
 .movehere{border:1px dashed var(--accent);background:transparent;color:var(--accent);border-radius:8px;padding:7px;font-weight:600;font-size:.85rem;width:100%}
@@ -1046,7 +1047,7 @@ button.mgall:hover{border-color:var(--accent);color:var(--accent)}.mgall.done{bo
 
 <div class="scrim" id="scrim" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
-    <div class="sheethd"><h2 id="sheetTitle"></h2><button type="button" class="iconbtn" id="sheetX" aria-label="Close without saving">✕</button></div>
+    <div class="sheethd"><button type="button" class="btn ghost small pageback" id="sheetBackBtn" aria-label="Back">‹ Back</button><h2 id="sheetTitle"></h2><button type="button" class="iconbtn" id="sheetX" aria-label="Close without saving">✕</button></div>
     <form class="form" id="form" novalidate></form>
   </div>
 </div>
@@ -4847,7 +4848,7 @@ function field(spec){const {id,label,type="text",value="",full,options,placehold
   else if(type==="checkbox"){inp=h("input",{type:"checkbox",id,checked:!!value});return h("label",{class:"check "+(full?"full":""),for:id},inp,label);}
   else inp=h("input",{id,type,value:value??"",placeholder,min,max,inputmode:type==="number"?"numeric":null});
   return h("div",{class:"field"+(full?" full":"")},h("label",{for:id},label),inp);}
-function openSheet(title,nodes,onSave,onDelete,readOnly){fireSheetClose();nextAfterSave=null;sheetBack=null;liveSheet=null;
+function openSheet(title,nodes,onSave,onDelete,readOnly){fireSheetClose();pageOff();nextAfterSave=null;sheetBack=null;liveSheet=null;
   const rw=canWrite&&!readOnly;
   $("#sheetTitle").textContent=title;const f=$("#form");f.textContent="";nodes.forEach(n=>f.append(n));
   if(!rw)f.querySelectorAll("input,select,textarea,button").forEach(e=>e.disabled=true);
@@ -4857,12 +4858,20 @@ function openSheet(title,nodes,onSave,onDelete,readOnly){fireSheetClose();nextAf
   sheetSave=rw?onSave:null;$("#scrim").hidden=false;setTimeout(()=>{const first=f.querySelector("input,textarea,select");if(first)first.focus();},30);}
 let liveSheet=null,nextAfterSave=null,lastNewJob=null;
 let sheetCloseCb=null;const fireSheetClose=()=>{if(typeof sheetCloseCb==="function"){const f=sheetCloseCb;sheetCloseCb=null;f();}};
-function closeSheet(){fireSheetClose();if(typeof ckOpen!=="undefined")ckOpen=null;if(typeof markQ!=="undefined"&&markQ)flushMarks();$("#scrim").hidden=true;sheetSave=null;liveSheet=null;$(".sheet").classList.remove("wide");}
-function openView(title,nodes){fireSheetClose();sheetBack=null;liveSheet=null;$("#sheetTitle").textContent=title;const f=$("#form");f.textContent="";nodes.forEach(n=>f.append(n));
+function closeSheet(){fireSheetClose();pageOff();if(typeof ckOpen!=="undefined")ckOpen=null;if(typeof markQ!=="undefined"&&markQ)flushMarks();$("#scrim").hidden=true;sheetSave=null;liveSheet=null;$(".sheet").classList.remove("wide");}
+function openView(title,nodes){fireSheetClose();pageOff();sheetBack=null;liveSheet=null;$("#sheetTitle").textContent=title;const f=$("#form");f.textContent="";nodes.forEach(n=>f.append(n));
   f.append(h("div",{class:"actions"},h("span"),h("div",{class:"right"},h("button",{type:"button",class:"btn",onclick:userClose},"Close"))));sheetSave=null;$("#scrim").hidden=false;}
 function formErr(t){const e=$("#formErr");e.textContent=t;e.hidden=false;}
 $("#form").addEventListener("submit",async e=>{e.preventDefault();if(!sheetSave||!db){if(!db&&sheetSave)formErr("Can't reach the shared board right now.");return;}const b=$("#saveBtn");b.disabled=true;try{const r=await sheetSave();if(r!==false){const nx=nextAfterSave;nextAfterSave=null;closeSheet();toast("Saved");if(nx)nx();}}catch(err){formErr(err&&err.code==="permission-denied"?"You don't have permission to change that.":"Couldn't save. Check your connection and try again.");}finally{b.disabled=false;}});
 /* closing a sheet by hand (✕, Close, tap outside, Esc, phone back) returns to the sheet it was opened from, if any */
+/* Dec 6: fewer popups: big tools (cable grid, table, tracker, labels, packet, notes, checklist…) open as a full page with "‹ Back" instead of a popup over the screen.
+   Back = same as closing: returns to the screen it came from (sheetBack) or to the app. */
+function pageOn(){const sc=$("#scrim");if(sc.hidden)return;sc.classList.add("page");$(".sheet").classList.add("page");}
+function pageOff(){const sc=$("#scrim");if(sc)sc.classList.remove("page");const sh=$(".sheet");if(sh)sh.classList.remove("page");}
+document.getElementById("sheetBackBtn").addEventListener("click",()=>userClose());
+setTimeout(()=>{const P=fn=>function(...a){const r=fn.apply(this,a);pageOn();if(r&&typeof r.then==="function")r.then(()=>pageOn(),()=>{});setTimeout(pageOn,0);return r;};
+  markGrid=P(markGrid);cableTable=P(cableTable);cableTracker=P(cableTracker);cableInfoImport=P(cableInfoImport);shotLabels=P(shotLabels);jobPacket=P(jobPacket);
+  pullView=P(pullView);quickCheck=P(quickCheck);notesSheet=P(notesSheet);ckSheet=P(ckSheet);openPrioBoard=P(openPrioBoard);docsGallery=P(docsGallery);},0);
 let sheetBack=null;
 function userClose(){const b=sheetBack;sheetBack=null;closeSheet();if(b)setTimeout(b,60);}
 $("#scrim").addEventListener("click",e=>{if(e.target.id==="scrim"){if(typeof closeGuard==="function"&&closeGuard()){toast("Use Close (or ✕) to close this screen");return;}userClose();}});
