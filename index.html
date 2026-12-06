@@ -326,6 +326,9 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .attb.out[aria-pressed="true"]{background:var(--over);border-color:var(--over);color:#fff}
 .phsteps{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px 52px}.phstep{font:inherit;font-size:.85rem;padding:5px 10px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;min-height:34px}.phstep.on{background:var(--ok,#16a34a);border-color:var(--ok,#16a34a);color:#fff}.phstep.part{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}.phstep:disabled{opacity:.6;cursor:default}@media (max-width:520px){.phsteps{padding-left:12px}}
 .endbox{display:grid;gap:8px;margin-top:6px}.endrow{display:grid;grid-template-columns:minmax(90px,auto) 1fr auto;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px}.endact{display:flex;gap:6px;align-items:center}.endact select{max-width:170px}@media (max-width:520px){.endrow{grid-template-columns:1fr}}
+.jobgrid{display:grid;grid-template-columns:minmax(300px,2fr) 3fr;gap:14px;align-items:start}.jobleft{display:flex;flex-direction:column;gap:12px;position:sticky;top:8px}@media (max-width:900px){.jobgrid{grid-template-columns:1fr}.jobleft{position:static}}
+.bigcab{display:grid;gap:4px;text-align:left;padding:16px 18px;border-radius:14px;border:2px solid var(--accent);background:var(--panel);color:var(--ink);font:inherit;cursor:pointer}.bigcab .bc1{font-size:1.35rem;font-weight:700}.bigcab .bc2{color:var(--muted)}.bigcab:hover{background:var(--accent);color:#fff}.bigcab:hover .bc2{color:#fff}
+.nowcard{display:flex;flex-direction:column;gap:10px}.nowhd{display:flex;justify-content:space-between;align-items:baseline}.nowhd h2{margin:0}.nowtask{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px}.nowtop{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}.nowwho{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.nowacts{display:flex;flex-wrap:wrap;gap:6px}.nextrow{display:flex;gap:8px;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}.nowalert{font:inherit;text-align:left;padding:10px;border-radius:10px;border:1px solid var(--over);color:var(--over);background:transparent;cursor:pointer;font-weight:600}
 .attb.rc{white-space:nowrap}@media (max-width:520px){.attb.rc .rcw{display:none}}.attb.rc[aria-pressed="true"]{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}
 .rollbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:var(--bg);margin-top:4px}
 .movehere{border:1px dashed var(--accent);background:transparent;color:var(--accent);border-radius:8px;padding:7px;font-weight:600;font-size:.85rem;width:100%}
@@ -2020,8 +2023,36 @@ function renderTasks(v){
     v.append(h("div",{style:"height:10px"}));}
   const list=taskJob?S.jobs.filter(j=>j.id===taskJob):open;
   if(!list.length){v.append(h("div",{class:"empty"},h("strong",{},"No open jobs"),MGR()?"Add a job to start breaking it into tasks.":"Nothing on the board yet."));return;}
+  if(taskJob&&list.length===1){const j=list[0];v.append(h("div",{class:"jobgrid"},h("div",{class:"jobleft"},cablesBigBtn(j),nowCard(j)),h("div",{class:"jobright"},jobPanel(j))));return;}
   v.append(h("div",{class:"stack"},list.map(jobPanel)));
 }
+/* Dec 6: job page = two columns. Left: big Cables button + "Now" (active tasks, who's on them, step boxes, next up). Right: the full job panel as before. */
+function cablesBigBtn(j){const cs=cablesOf(j);if(!cs.length)return null;const pg=jobProgress(j),rack=isRackJob(j);
+  return h("button",{type:"button",class:"bigcab",onclick:()=>markGrid(j.id)},h("span",{class:"bc1"},(rack?"🗄 Racks":"🧵 Cables")+" ("+cs.length+")"),h("span",{class:"bc2"},pg?pg.pct+"% of steps done · open the grid":"Open the grid"),pg?h("span",{class:"bar"},h("i",{style:"width:"+pg.pct+"%"})):null);}
+function nowCard(j){const d=TODAY(),m=MGR(),tk=tasksOf(j),ph=phasesOf(j);
+  let act=tk.filter(t=>taskStatus(j,t,d)[0]==="active");
+  if(!act.length&&!j.doneOn){const okT=t=>taskOpen(t,d)&&!heldOn(t,d),cp=ph.find(p=>tk.some(t=>t.phase===p.id&&okT(t)));act=cp?tk.filter(t=>t.phase===cp.id&&okT(t)):tk.filter(okT).slice(0,1);}
+  const next=tk.filter(t=>!act.includes(t)&&taskOpen(t,d)&&!heldOn(t,d)).slice(0,3),held=tk.filter(t=>taskStatus(j,t,d)[0]==="hold");
+  const card=h("div",{class:"panel nowcard"},h("div",{class:"nowhd"},h("h2",{},"Now"),h("span",{class:"status"},j.doneOn?"Job closed":act.length?act.length+" active":"Nothing active")));
+  if(!act.length)card.append(h("div",{class:"status"},j.doneOn?"This job is done.":"No task is active right now."+(next.length?" Next up is below.":"")));
+  act.slice(0,4).forEach(t=>{const p=ph.find(x=>x.id===t.phase),who=workingOn(j,d).filter(x=>onTaskNow(j,t,x,d)),pr=taskProg(j,t),gap=needGap(t,who),L=taskLink(j,t);
+    const row=h("div",{class:"nowtask"},
+      h("div",{class:"nowtop"},h("div",{},h("strong",{},t.name),h("div",{class:"status"},[p?p.name:"",t.due?"due "+fmtS(t.due):"",pr?pr.pct+"% · "+pr.left+" left":""].filter(Boolean).join(" · "))),
+        m?h("button",{type:"button",class:"btn small",onclick:()=>taskDone(j,t)},"Done"):null),
+      h("div",{class:"nowwho"},who.length?who.map(x=>h("span",{class:"pill plain"},"👷 "+techName(x))):h("span",{class:"status"},"No one on it"),gap.length?h("span",{class:"pill bad"},"⚠ "+gap.join(", ")):null,
+        m?h("button",{type:"button",class:"linkbtn",onclick:()=>pickTech({job:j,task:t,ids:who})},"＋ People"):null),
+      pr?h("span",{class:"bar"},h("i",{style:"width:"+pr.pct+"%"})):null);
+    const sp=p?phaseStepStrip(j,p):null;if(sp){sp.style.padding="4px 0 0";row.append(sp);}
+    row.append(h("div",{class:"nowacts"},L?h("button",{type:"button",class:"btn ghost small",onclick:()=>markGrid(j.id,{tid:t.id})},"✓ Check off cables"):null,
+      CAN_POST()?h("button",{type:"button",class:"btn ghost small",onclick:()=>doneLeftOpen(j,t)},"⚠ Done, leave open"):null,
+      h("button",{type:"button",class:"btn ghost small",onclick:()=>notesSheet(j.id)},"📝 Note")));
+    card.append(row);});
+  if(act.length>4)card.append(h("div",{class:"status"},"+"+(act.length-4)+" more active, see the phases on the right"));
+  if(next.length)card.append(h("div",{class:"flabel",style:"margin-top:10px"},"Next up"),h("div",{class:"stack",style:"gap:4px"},next.map(t=>{const p=ph.find(x=>x.id===t.phase);return h("div",{class:"nextrow"},h("span",{},t.name),h("span",{class:"status"},p?p.name:""));})));
+  if(held.length)card.append(h("div",{class:"flabel",style:"margin-top:10px"},"On hold"),h("div",{class:"stack",style:"gap:4px"},held.map(t=>h("div",{class:"nextrow"},h("span",{},"⏸ "+t.name),h("span",{class:"status"},(t.hold&&t.hold.reason)||""),m?h("button",{type:"button",class:"linkbtn",onclick:()=>resumeHold(j,t)},"Resume"):null))));
+  const lo=leftOpenNotes(j),urg=openNotesOf(j).filter(n=>n.sev==="urgent"&&n.kind!=="leftopen");
+  if(lo.length||urg.length)card.append(h("button",{type:"button",class:"nowalert",onclick:()=>notesSheet(j.id)},"⚠ "+[lo.length?lo.length+" left open":"",urg.length?urg.length+" urgent note"+(urg.length>1?"s":""):""].filter(Boolean).join(" · ")+" ›"));
+  return card;}
 function renderProjects(v){
   const box=h("div",{class:"stack"});v.append(box);
   const list=[...S.projects].sort((a,b)=>(a.name||"").localeCompare(b.name||""));
