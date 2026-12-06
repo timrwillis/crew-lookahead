@@ -329,6 +329,9 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .jobgrid{display:grid;grid-template-columns:minmax(300px,2fr) 3fr;gap:14px;align-items:start}.jobleft{display:flex;flex-direction:column;gap:12px;position:sticky;top:8px}@media (max-width:900px){.jobgrid{grid-template-columns:1fr}.jobleft{position:static}}
 .bigcab{display:grid;gap:4px;text-align:left;padding:16px 18px;border-radius:14px;border:2px solid var(--accent);background:var(--panel);color:var(--ink);font:inherit;cursor:pointer}.bigcab .bc1{font-size:1.35rem;font-weight:700}.bigcab .bc2{color:var(--muted)}.bigcab:hover{background:var(--accent);color:#fff}.bigcab:hover .bc2{color:#fff}
 .nowcard{display:flex;flex-direction:column;gap:10px}.nowhd{display:flex;justify-content:space-between;align-items:baseline}.nowhd h2{margin:0}.nowtask{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px}.nowtop{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}.nowwho{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.nowacts{display:flex;flex-wrap:wrap;gap:6px}.nextrow{display:flex;gap:8px;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}.nowalert{font:inherit;text-align:left;padding:10px;border-radius:10px;border:1px solid var(--over);color:var(--over);background:transparent;cursor:pointer;font-weight:600}
+.tboard{display:grid;grid-template-columns:repeat(4,minmax(200px,1fr));gap:10px;align-items:start;overflow-x:auto}.tbcol{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:8px;min-height:120px}.tbcol.drop{outline:2px dashed var(--accent);outline-offset:-4px}.tbhd{display:flex;justify-content:space-between;align-items:center;padding:2px 4px}
+.tbcard{display:grid;gap:4px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);cursor:pointer;user-select:none}.tbcard:hover{border-color:var(--accent)}.tbcard.dragsrc{opacity:.35}.tbghost{position:fixed;left:0;top:0;z-index:999;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.4);opacity:.95}.tbwho{display:flex;flex-wrap:wrap;gap:4px}.tbprog{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center}
+@media (max-width:760px){.tboard{grid-template-columns:repeat(4,78vw)}}
 .attb.rc{white-space:nowrap}@media (max-width:520px){.attb.rc .rcw{display:none}}.attb.rc[aria-pressed="true"]{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}
 .rollbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:var(--bg);margin-top:4px}
 .movehere{border:1px dashed var(--accent);background:transparent;color:var(--accent);border-radius:8px;padding:7px;font-weight:600;font-size:.85rem;width:100%}
@@ -2023,9 +2026,56 @@ function renderTasks(v){
     v.append(h("div",{style:"height:10px"}));}
   const list=taskJob?S.jobs.filter(j=>j.id===taskJob):open;
   if(!list.length){v.append(h("div",{class:"empty"},h("strong",{},"No open jobs"),MGR()?"Add a job to start breaking it into tasks.":"Nothing on the board yet."));return;}
+  if(!taskJob){let tv="board";try{tv=localStorage.getItem("cl_taskview")||"board";}catch(e){}
+    const seg=(k,l)=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(tv===k),onclick:()=>{try{localStorage.setItem("cl_taskview",k);}catch(e){}render();}},l);
+    v.append(h("div",{class:"chips",style:"gap:6px;margin-bottom:10px"},seg("board","▦ Board"),seg("list","☰ By job")));
+    if(tv==="board"){v.append(taskBoard(list));return;}}
   if(taskJob&&list.length===1){const j=list[0];v.append(h("div",{class:"jobgrid"},h("div",{class:"jobleft"},cablesBigBtn(j),nowCard(j)),h("div",{class:"jobright"},jobPanel(j))));return;}
   v.append(h("div",{class:"stack"},list.map(jobPanel)));
 }
+/* Dec 6: Tasks status board (Jobs → Tasks, all jobs): Ready / In progress / On hold / Done today. Tap opens the job; managers drag a card to another column. */
+const TB_COLS=[["ready","Ready"],["prog","In progress"],["hold","On hold"],["done","Done today"]];
+function tbCol(j,t,d){if(t.doneOn)return t.doneOn===d?"done":null;if(!taskOpen(t,d))return null;if(heldOn(t,d)||heldOn(j,d))return "hold";
+  const who=workingOn(j,d).filter(x=>onTaskNow(j,t,x,d)),ts=tstate(j,t);return who.length||(ts&&ts.state==="working")?"prog":"ready";}
+function taskBoard(jobs){const d=TODAY(),m=MGR(),cols={ready:[],prog:[],hold:[],done:[]};
+  jobs.forEach(j=>tasksOf(j).forEach(t=>{const c=tbCol(j,t,d);if(c)cols[c].push({j,t});}));
+  const wrap=h("div",{class:"tboard"});
+  TB_COLS.forEach(([k,l])=>{const col=h("div",{class:"tbcol"},h("div",{class:"tbhd"},h("strong",{},l),h("span",{class:"pill plain"},String(cols[k].length))));
+    col.dataset.tcol=k;
+    if(!cols[k].length)col.append(h("div",{class:"status",style:"padding:8px"},k==="done"?"Nothing finished yet today.":"None"));
+    cols[k].forEach(({j,t})=>col.append(tbCard(j,t,d,k)));wrap.append(col);});
+  return h("div",{},m?h("div",{class:"status",style:"margin-bottom:6px"},"Tap a card to open its job. Drag a card to another column to change it."):null,wrap);}
+let tbDragging=false;
+function tbCard(j,t,d,k){const who=workingOn(j,d).filter(x=>onTaskNow(j,t,x,d)),gap=k==="done"?[]:needGap(t,who),pr=taskProg(j,t),late=t.due&&t.due<d&&k!=="done";
+  const notes=openNotesOf(j).filter(n=>n.taskId===t.id||(n.sev==="urgent"&&!n.taskId&&false)),lo=notes.filter(n=>n.kind==="leftopen"),urg=notes.filter(n=>n.sev==="urgent"&&n.kind!=="leftopen");
+  const el=h("div",{class:"tbcard",role:"button",tabindex:"0"},
+    h("div",{class:"status",style:"font-size:.8rem"},j.name),h("strong",{},t.name),
+    h("div",{class:"tbwho"},who.length?who.map(x=>h("span",{class:"pill plain"},techName(x).split(" ")[0])):k==="prog"||k==="ready"?h("span",{class:"status"},"No one on it"):null,gap.length?h("span",{class:"pill bad"},"⚠ "+gap.join(", ")):null),
+    pr?h("div",{class:"tbprog"},h("span",{class:"bar"},h("i",{style:"width:"+pr.pct+"%"})),h("span",{class:"status"},pr.pct+"%")):null,
+    t.due||k==="done"?h("div",{class:"status",style:late?"color:var(--over);font-weight:600":""},k==="done"?"✓ Done"+(t.doneAt?" "+fmtTime(t.doneAt):""):(late?"⚠ Late · was due ":"Due ")+fmtS(t.due)):null,
+    k==="hold"&&(t.hold||j.hold)?h("div",{class:"status"},"⏸ "+((t.hold||j.hold).reason||"On hold")+((t.hold||j.hold).note?" · "+(t.hold||j.hold).note:"")):null,
+    lo.length||urg.length?h("div",{class:"pill bad",style:"justify-self:start"},"⚠ "+[lo.length?lo.length+" left open":"",urg.length?urg.length+" urgent":""].filter(Boolean).join(" · ")):null);
+  el.addEventListener("click",()=>{if(tbDragging)return;taskJob=j.id;render();scrollTo(0,0);});
+  el.addEventListener("keydown",e=>{if(e.key==="Enter"){taskJob=j.id;render();}});
+  if(MGR()){el.style.touchAction="none";el.addEventListener("pointerdown",e=>tbDrag(e,el,j,t,k));}
+  return el;}
+function tbDrag(e,el,j,t,from){if(e.button>0)return;const x0=e.clientX,y0=e.clientY;let ghost=null,over=null;
+  const colAt=(x,y)=>{if(ghost)ghost.style.display="none";const z=document.elementFromPoint(x,y);if(ghost)ghost.style.display="";return z&&z.closest("[data-tcol]");};
+  const move=ev=>{if(!ghost){if(Math.hypot(ev.clientX-x0,ev.clientY-y0)<10)return;tbDragging=true;ghost=el.cloneNode(true);ghost.classList.add("tbghost");ghost.style.width=el.offsetWidth+"px";document.body.append(ghost);el.classList.add("dragsrc");}
+    ev.preventDefault();ghost.style.transform="translate("+(ev.clientX-ghost.offsetWidth/2)+"px,"+(ev.clientY-20)+"px)";
+    const z=colAt(ev.clientX,ev.clientY);if(z!==over){if(over)over.classList.remove("drop");over=z;if(over)over.classList.add("drop");}
+    if(ev.clientY<80)scrollBy(0,-12);else if(ev.clientY>innerHeight-90)scrollBy(0,12);};
+  const end=async ev=>{document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",end);document.removeEventListener("pointercancel",end);
+    if(!ghost){return;}ghost.remove();el.classList.remove("dragsrc");if(over)over.classList.remove("drop");setTimeout(()=>{tbDragging=false;},60);
+    const to=over&&ev.type==="pointerup"?over.dataset.tcol:null;if(!to||to===from)return;tbMove(j,t,from,to);};
+  document.addEventListener("pointermove",move,{passive:false});document.addEventListener("pointerup",end);document.addEventListener("pointercancel",end);}
+async function tbMove(j,t,from,to){const d=TODAY(),jj=S.jobs.find(x=>x.id===j.id)||j,tt=tasksOf(jj).find(x=>x.id===t.id)||t;
+  if(to==="hold"){if(from==="done"){toast("Reopen it first (drag it to Ready)");return;}holdForm(jj,tt);return;}
+  if(to==="done"){if(from==="hold"&&!confirm(tt.name+" is on hold. Mark it done anyway?"))return;if(from==="hold")await resumeHold(jj,tt);await taskDone(S.jobs.find(x=>x.id===j.id)||jj,tt);return;}
+  if(from==="done"){if(!confirm("Reopen "+tt.name+"?"))return;await reopenTask(jj,tt);if(to==="prog")setTimeout(()=>{const j2=S.jobs.find(x=>x.id===j.id);if(j2)pickTech({job:j2,task:tasksOf(j2).find(x=>x.id===t.id)||tt,ids:[]});},400);return;}
+  if(from==="hold"){await resumeHold(jj,tt);if(to==="ready")return;}
+  if(to==="prog"){const who=workingOn(jj,d).filter(x=>onTaskNow(jj,tt,x,d));pickTech({job:jj,task:tt,ids:who});return;}
+  if(to==="ready"&&from==="prog"){toast("Move its people with the crew board to free it up");return;}}
 /* Dec 6: job page = two columns. Left: big Cables button + "Now" (active tasks, who's on them, step boxes, next up). Right: the full job panel as before. */
 function cablesBigBtn(j){const cs=cablesOf(j);if(!cs.length)return null;const pg=jobProgress(j),rack=isRackJob(j);
   return h("button",{type:"button",class:"bigcab",onclick:()=>markGrid(j.id)},h("span",{class:"bc1"},(rack?"🗄 Racks":"🧵 Cables")+" ("+cs.length+")"),h("span",{class:"bc2"},pg?pg.pct+"% of steps done · open the grid":"Open the grid"),pg?h("span",{class:"bar"},h("i",{style:"width:"+pg.pct+"%"})):null);}
