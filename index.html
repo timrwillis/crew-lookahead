@@ -351,6 +351,8 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .wkchip.next{border-style:dashed;background:transparent}
 .tflash{outline:3px solid var(--accent)!important;outline-offset:2px}
 .mclbar{display:block;height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin:8px 0}.mclbar i{display:block;height:100%;background:var(--ok,#2f9e44)}
+.mclsortbar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:8px}.mclsortlvl{display:inline-flex;gap:6px;align-items:center}.mclsortlvl select{width:auto;max-width:60vw}
+.ckcells .mclsorted{font-weight:700;color:var(--ink)}.ckcells .mclsorted small{color:var(--accent)}
 .cklist{display:grid;gap:6px;margin-top:10px}.ckrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
 .ckrow.have{border-left:4px solid var(--ok,#2f9e44)}.ckrow.missing{border-left:4px solid var(--over);background:color-mix(in srgb,var(--over) 8%,var(--panel))}
 .ckmain{display:grid;gap:2px;min-width:0}.ckcells{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:.86rem}.ckcells small{color:var(--muted)}.ckbtns{display:flex;gap:6px}
@@ -5176,6 +5178,16 @@ async function spoolsExcel(){try{const X=await loadXlsx(),wb=X.utils.book_new(),
 /* save the stock list and/or spool list to a job as an Excel file in its Documents › Material folder */
 /* ===== MATERIAL CHECKLISTS: an Excel/CSV list (e.g. torpedo inventory) to mark Have / Missing + note, then save to a job's Documents =====
    material docs {kind:"checklist", name, cols:[header], rows:[{c:[cells], s:""|"have"|"missing", note, by, at}], jobId, file, at, by} */
+/* sort per checklist: [{i:colIndex,d:1|-1}] up to 2 levels, saved on this device (cl_mclsort) */
+function mclSortOf(id){try{return (JSON.parse(localStorage.getItem("cl_mclsort")||"{}")[id])||[];}catch(e){return [];}}
+function mclSetSort(id,v){try{const o=JSON.parse(localStorage.getItem("cl_mclsort")||"{}");o[id]=v;localStorage.setItem("cl_mclsort",JSON.stringify(o));}catch(e){}}
+function mclCmpVal(a,b){a=String(a==null?"":a).trim();b=String(b==null?"":b).trim();if(!a&&!b)return 0;if(!a)return 1;if(!b)return -1;
+  const na=/^-?\d+(\.\d+)?\s*[a-z'"]*$/i.test(a)?parseFloat(a):NaN,nb=/^-?\d+(\.\d+)?\s*[a-z'"]*$/i.test(b)?parseFloat(b):NaN;
+  if(!isNaN(na)&&!isNaN(nb))return na-nb;return a.localeCompare(b,undefined,{numeric:true,sensitivity:"base"});}
+const mclNumCol=(x,i)=>{const v=(x.rows||[]).map(r=>String((r.c||[])[i]||"").trim()).filter(Boolean);return !!v.length&&v.every(t=>/^-?\d+(\.\d+)?\s*[a-z'"]*$/i.test(t));};
+function mclOrder(x){const rows=x.rows||[],srt=mclSortOf(x.id).filter(k=>k&&k.i>=0&&k.i<(x.cols||[]).length);const idx=rows.map((_,i)=>i);
+  if(!srt.length)return idx;return idx.sort((p,q)=>{for(const k of srt){const a=(rows[p].c||[])[k.i],b=(rows[q].c||[])[k.i];const blankA=!String(a||"").trim(),blankB=!String(b||"").trim();
+    if(blankA!==blankB)return blankA?1:-1;const c=mclCmpVal(a,b)*k.d;if(c)return c;}return p-q;});}
 const mclCount=x=>{const r=x.rows||[];return {n:r.length,have:r.filter(y=>y.s==="have").length,miss:r.filter(y=>y.s==="missing").length};};
 function openChecklists(id){matSeg="checks";mclOpen=id||"";try{localStorage.setItem("cl_matseg","checks");}catch(e){}closeSheet();setTab("material",true);render();}
 async function mclFromFile(file){const X=await loadXlsx(),wb=X.read(await file.arrayBuffer(),{type:"array"});
@@ -5216,11 +5228,11 @@ function renderChecklists(v){const m=MGR(),x=mclOpen&&CHECKLISTS.find(y=>y.id===
   const f=h("div",{class:"chips"},[["all","All "+k.n],["open","Not checked "+(k.n-k.have-k.miss)],["have","✓ Have "+k.have],["missing","✗ Missing "+k.miss]].map(([key,l])=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(mclFilter===key),onclick:()=>{mclFilter=key;render();}},l)));
   const qi=h("input",{type:"search",class:"full-in",placeholder:"Search the list…","aria-label":"Search the checklist",value:mclQ});
   const list=h("div",{class:"cklist"});
-  const drawList=()=>{list.textContent="";const qq=mclQ.trim().toLowerCase();(x.rows||[]).forEach((r,i)=>{if(mclFilter==="open"&&r.s)return;if(mclFilter==="have"&&r.s!=="have")return;if(mclFilter==="missing"&&r.s!=="missing")return;
+  const drawList=()=>{list.textContent="";const qq=mclQ.trim().toLowerCase(),srt=mclSortOf(x.id);mclOrder(x).forEach(i=>{const r=x.rows[i];if(mclFilter==="open"&&r.s)return;if(mclFilter==="have"&&r.s!=="have")return;if(mclFilter==="missing"&&r.s!=="missing")return;
       if(qq&&!(r.c||[]).join(" ").toLowerCase().includes(qq)&&!(r.note||"").toLowerCase().includes(qq))return;
       const set=s=>m?mclSaveRow(x.id,i,{s:r.s===s?"":s}).then(()=>{if(s==="missing"&&r.s!=="missing")setTimeout(()=>{const n=document.querySelector('.ckrow[data-i="'+i+'"] .cknote');if(n)n.focus();},250);}):null;
       const row=h("div",{class:"ckrow "+(r.s||"open"),"data-i":i},
-        h("div",{class:"ckmain"},h("strong",{},(r.c||[])[0]||"Row "+(i+1)),h("div",{class:"ckcells"},(r.c||[]).slice(1).map((c,ci)=>c?h("span",{},h("small",{},cols[ci+1]+": "),c):null)),
+        h("div",{class:"ckmain"},h("strong",{},(r.c||[])[0]||"Row "+(i+1)),h("div",{class:"ckcells"},(r.c||[]).slice(1).map((c,ci)=>c?h("span",{class:srt.some(k=>k.i===ci+1)?"mclsorted":null},h("small",{},cols[ci+1]+": "),c):null)),
           r.s&&r.by?h("small",{class:"status"},(r.s==="have"?"✓ ":"✗ ")+(names[r.by]||"").split(" ")[0]+" · "+fmtS(iso(new Date(r.at||Date.now())),{month:"short",day:"numeric"})):null),
         h("div",{class:"ckbtns"},h("button",{type:"button",class:"attb here","aria-pressed":String(r.s==="have"),disabled:!m,onclick:()=>set("have")},"✓ Have"),
           h("button",{type:"button",class:"attb out","aria-pressed":String(r.s==="missing"),disabled:!m,onclick:()=>set("missing")},"✗ Missing")),
@@ -5229,12 +5241,24 @@ function renderChecklists(v){const m=MGR(),x=mclOpen&&CHECKLISTS.find(y=>y.id===
       list.append(row);});
     if(!list.childNodes.length)list.append(h("div",{class:"status"},"Nothing here."));};
   qi.addEventListener("input",()=>{mclQ=qi.value;drawList();});
+  const sortBar=h("div",{class:"mclsortbar"});
+  const drawSort=()=>{sortBar.textContent="";const srt=mclSortOf(x.id);
+    const lvl=(n)=>{const k=srt[n]||null,sel=h("select",{"aria-label":n?"Then sort by":"Sort by",onchange:e=>{const v=e.target.value,next=srt.slice(0,2);
+        if(v==="")next.splice(n);else{const i=+v;next[n]={i,d:mclNumCol(x,i)?-1:1};}
+        mclSetSort(x.id,next.filter(Boolean));drawSort();drawList();}},
+        h("option",{value:"",selected:!k},n?"— then by —":"File order"),cols.map((c,i)=>h("option",{value:String(i),selected:!!k&&k.i===i},c)));
+      return h("span",{class:"mclsortlvl"},h("span",{class:"status"},n?"then":"Sort by"),sel,k?h("button",{type:"button",class:"chipbtn",title:"Flip the order",onclick:()=>{srt[n].d*=-1;mclSetSort(x.id,srt);drawSort();drawList();}},
+        mclNumCol(x,k.i)?(k.d<0?"↓ Biggest first":"↑ Smallest first"):(k.d<0?"Z → A":"A → Z")):null);};
+    sortBar.append(lvl(0),srt[0]?lvl(1):null);
+    sortBar.append(h("span",{class:"chips",style:"gap:4px"},cols.map((c,i)=>/length|conn|type|size|ft|\(m\)/i.test(c)?h("button",{type:"button",class:"chipbtn small","aria-pressed":String(srt[0]&&srt[0].i===i),onclick:()=>{const num=mclNumCol(x,i);
+      const cur=mclSortOf(x.id);const next=cur[0]&&cur[0].i===i?[{i,d:-cur[0].d},...cur.slice(1)]:[{i,d:num?-1:1},...cur.filter(k=>k.i!==i).slice(0,1)];mclSetSort(x.id,next);drawSort();drawList();}},"↕ "+c):null).filter(Boolean)));};
+  drawSort();
   v.append(h("div",{class:"sechead"},h("button",{type:"button",class:"btn ghost small",onclick:()=>{mclOpen="";render();}},"‹ Checklists"),
       m?h("span",{style:"display:flex;gap:6px;flex-wrap:wrap"},h("button",{type:"button",class:"btn",onclick:()=>mclToJob(x.id)},"📎 Save to a job"),h("button",{type:"button",class:"btn ghost small",onclick:()=>mclMenu(x.id)},"⋯")):null),
     h("h2",{style:"margin:4px 0"},x.name||"Checklist"),
     h("div",{class:"status"},[x.jobId?"Job: "+jobName(x.jobId):"",x.file?"From "+x.file:"",k.have+" have · "+k.miss+" missing · "+(k.n-k.have-k.miss)+" not checked"].filter(Boolean).join(" · ")),
     h("div",{class:"bar mclbar"},h("i",{style:"width:"+(k.n?Math.round((k.have+k.miss)*100/k.n):0)+"%"})),
-    f,qi,list);drawList();}
+    f,qi,sortBar,list);drawList();}
 function mclMenu(id){const x=CHECKLISTS.find(y=>y.id===id);if(!x)return;
   openView("⋯ "+(x.name||"Checklist"),[h("div",{class:"full stack"},
     h("button",{type:"button",class:"btn ghost",onclick:()=>{const nm=prompt("Name",x.name||"");if(nm==null)return;db.collection("material").doc(id).update({name:nm.trim()||x.name,item:nm.trim()||x.name,updatedAt:Date.now()}).then(()=>{closeSheet();}).catch(writeErr);}},"✏️ Rename"),
@@ -5242,7 +5266,7 @@ function mclMenu(id){const x=CHECKLISTS.find(y=>y.id===id);if(!x)return;
     h("button",{type:"button",class:"btn ghost",onclick:()=>{if(!confirm("Clear every check and note to count again?"))return;const rows=(x.rows||[]).map(r=>({c:r.c,s:"",note:""}));db.collection("material").doc(id).update({rows,updatedAt:Date.now()}).then(()=>closeSheet()).catch(writeErr);}},"↺ Start the count over"),
     h("button",{type:"button",class:"btn ghost",style:"color:var(--over)",onclick:()=>{if(!confirm("Delete this checklist? Files already saved to a job stay there."))return;db.collection("material").doc(id).delete().then(()=>{mclOpen="";closeSheet();render();}).catch(writeErr);}},"🗑 Delete checklist"))]);}
 function mclRowsOut(x){const cols=x.cols||[],st={have:"Have",missing:"MISSING","":"Not checked"};
-  return [[...cols,"Status","Note","Checked by","When"],...(x.rows||[]).map(r=>[...(r.c||[]),st[r.s||""],r.note||"",r.by?(names[r.by]||""):"",r.at&&r.s?new Date(r.at).toLocaleString():""])];}
+  return [[...cols,"Status","Note","Checked by","When"],...mclOrder(x).map(i=>x.rows[i]).map(r=>[...(r.c||[]),st[r.s||""],r.note||"",r.by?(names[r.by]||""):"",r.at&&r.s?new Date(r.at).toLocaleString():""])];}
 function mclToJob(id){let jid=(CHECKLISTS.find(y=>y.id===id)||{}).jobId||"",busy=false;const box=h("div",{class:"full stack",style:"gap:10px"});
   const draw=()=>{const x=CHECKLISTS.find(y=>y.id===id);if(!x)return;box.textContent="";const k=mclCount(x),js=jobSelect("ckSaveJob",jid);js.addEventListener("change",()=>{jid=js.value;draw();});
     box.append(h("p",{class:"status",style:"margin:0"},"Makes an Excel file of this checklist (every row with Have / MISSING / Not checked, the note, who checked it and when) and puts it in the job's Documents, folder “Material”. Missing rows are also listed on their own tab."),
