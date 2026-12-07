@@ -350,6 +350,11 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .wkchip:hover,.wkchip:focus-visible{border-color:var(--accent);outline:none}.wkchip b{font-weight:600}.wkchip small{color:var(--muted)}
 .wkchip.next{border-style:dashed;background:transparent}
 .tflash{outline:3px solid var(--accent)!important;outline-offset:2px}
+.mclbar{display:block;height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin:8px 0}.mclbar i{display:block;height:100%;background:var(--ok,#2f9e44)}
+.cklist{display:grid;gap:6px;margin-top:10px}.ckrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.ckrow.have{border-left:4px solid var(--ok,#2f9e44)}.ckrow.missing{border-left:4px solid var(--over);background:color-mix(in srgb,var(--over) 8%,var(--panel))}
+.ckmain{display:grid;gap:2px;min-width:0}.ckcells{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:.86rem}.ckcells small{color:var(--muted)}.ckbtns{display:flex;gap:6px}
+.cknote{grid-column:1/-1}@media(max-width:520px){.ckrow{grid-template-columns:1fr}.ckbtns{justify-content:flex-start}}
 .attb.rc{white-space:nowrap}@media (max-width:520px){.attb.rc .rcw{display:none}}.attb.rc[aria-pressed="true"]{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}
 .rollbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:var(--bg);margin-top:4px}
 .movehere{border:1px dashed var(--accent);background:transparent;color:var(--accent);border-radius:8px;padding:7px;font-weight:600;font-size:.85rem;width:100%}
@@ -1280,7 +1285,7 @@ async function mergeTech(from,to){
   await softDelete("techs",from.id,from.name+" (merged into "+to.name+")");
   logEvent("Merged "+from.name+" into "+to.name,{ev:"merge"});toast("Merged into "+to.name);}
 let tab="home",mode="live",cursor=today(),jobFilter="upcoming",matSearch="";
-let SPOOLS=[],matSeg=(()=>{try{return localStorage.getItem("cl_matseg")||"stock";}catch(e){return "stock";}})(),spJob="",spSearch="";
+let CHECKLISTS=[],mclOpen="",mclFilter="all",mclQ="";let SPOOLS=[],matSeg=(()=>{try{return localStorage.getItem("cl_matseg")||"stock";}catch(e){return "stock";}})(),spJob="",spSearch="";
 try{const m=localStorage.getItem("cl_mode");if(m)mode=m;}catch(e){}
 
 /* ---------- derived ---------- */
@@ -1761,7 +1766,7 @@ function quickAdd(){const can=CAN_POST(),m=MGR(),go=fn=>()=>{closeSheet();setTim
 /* screens and tools to jump to by name (used by the + menu search and 🔍 search) */
 function FEATURES(){const m=MGR(),go=(t,pre)=>()=>{if(pre)pre();setTab(t,true);};
   return [m?["📋","Attendance sheet","Send roll call + recharge to the Google attendance sheet",()=>sheetSyncSheet(),"timesheet attendance google sheet labor tracker"]:null,["🏷","Labels from screenshots","EZ-Mark label files from run sheets",()=>shotLabels(),"labels ezmark"],
-    ["🧵","Spools","Spool list (Material → Spools)",()=>openSpools(""),"spool fiber reel"],["📦","Material","Stock list",go("material",()=>{matSeg="stock";}),"stock parts"],
+    ["🧵","Spools","Spool list (Material → Spools)",()=>openSpools(""),"spool fiber reel"],["☑","Material checklists","Mark off an inventory list, save to a job",()=>openChecklists(""),"checklist inventory torpedo count have missing"],["📦","Material","Stock list",go("material",()=>{matSeg="stock";}),"stock parts"],
     m?["↕","Priorities","Order jobs and tasks",()=>openPrioBoard(),"priority order"]:null,m?["🧲","Crew board","Drag people onto tasks",go("crew",()=>{crewSeg="board";}),"assign move people"]:null,
     ["▦","Tasks board","Ready / In progress / On hold / Done today",go("tasks",()=>{taskJob="";try{localStorage.setItem("cl_taskview","board");}catch(e){}}),"status"],
     ["📅","Calendar","Meetings, due dates, time off",go("home",()=>{homeSeg="cal";}),"meetings"],["🗓","Time off","Requests and call-ins",go("off"),"pto vacation"],
@@ -5075,8 +5080,9 @@ function bumpQty(m,delta,qEl){const cur=(qtyPending[m.id]!=null?qtyPending[m.id]
   clearTimeout(qtyTimers[m.id]);qtyTimers[m.id]=setTimeout(async()=>{const val=qtyPending[m.id];try{await db.collection("material").doc(m.id).update({qty:val,updatedAt:Date.now(),updatedBy:myId||""});}catch(err){writeErr(err);}delete qtyPending[m.id];},700);}
 function renderMaterial(v){
   const segBtn=(k,l)=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(matSeg===k),onclick:()=>{matSeg=k;try{localStorage.setItem("cl_matseg",k);}catch(e){}render();}},l);
-  v.append(h("div",{class:"chips",style:"gap:6px;margin-bottom:10px"},segBtn("stock","📦 Stock"),segBtn("spools","🧵 Spools"+(SPOOLS.length?" ("+SPOOLS.filter(x=>!x.used).length+")":""))));
+  v.append(h("div",{class:"chips",style:"gap:6px;margin-bottom:10px"},segBtn("stock","📦 Stock"),segBtn("spools","🧵 Spools"+(SPOOLS.length?" ("+SPOOLS.filter(x=>!x.used).length+")":"")),segBtn("checks","☑ Checklists"+(CHECKLISTS.length?" ("+CHECKLISTS.length+")":""))));
   if(matSeg==="spools"){renderSpools(v);return;}
+  if(matSeg==="checks"){renderChecklists(v);return;}
   const low=lowStock();
   v.append(h("div",{class:"sechead"},h("h2",{},"Material"),MGR()?h("div",{class:"tools"},h("button",{class:"btn ghost",type:"button",onclick:toolLibSheet},"🧰 Tool list"),h("button",{class:"btn ghost",type:"button",title:"Save this material list to a job as an Excel file in its Documents",onclick:()=>matToJob("stock")},"📎 Save to a job"),h("button",{class:"btn ghost",type:"button",onclick:materialImport},"Import"),h("button",{class:"btn",type:"button",onclick:()=>matForm(null)},"+ Add item")):null));
   const si=h("input",{type:"search",id:"matSearch",placeholder:"Search item, part #, location, job",value:matSearch});
@@ -5168,6 +5174,90 @@ function stockRows(jobId){let L=[...S.material];if(jobId)L=L.filter(x=>!x.jobId|
   return [["Item","Part #","Qty","Unit","Location","Reorder at","Job"],...L.sort((a,b)=>(a.item||"").localeCompare(b.item||"")).map(x=>[x.item||"",x.part||"",+x.qty||0,x.unit||"",x.location||"",x.min!=null?x.min:"",jobName(x.jobId)||""])];}
 async function spoolsExcel(){try{const X=await loadXlsx(),wb=X.utils.book_new(),ws=X.utils.aoa_to_sheet(spoolRows(spJob&&spJob!=="-"?spJob:""));X.utils.book_append_sheet(wb,ws,"Spools");X.writeFile(wb,"Spools "+TODAY()+".xlsx");}catch(e){toast("Couldn't make the Excel file");}}
 /* save the stock list and/or spool list to a job as an Excel file in its Documents › Material folder */
+/* ===== MATERIAL CHECKLISTS: an Excel/CSV list (e.g. torpedo inventory) to mark Have / Missing + note, then save to a job's Documents =====
+   material docs {kind:"checklist", name, cols:[header], rows:[{c:[cells], s:""|"have"|"missing", note, by, at}], jobId, file, at, by} */
+const mclCount=x=>{const r=x.rows||[];return {n:r.length,have:r.filter(y=>y.s==="have").length,miss:r.filter(y=>y.s==="missing").length};};
+function openChecklists(id){matSeg="checks";mclOpen=id||"";try{localStorage.setItem("cl_matseg","checks");}catch(e){}closeSheet();setTab("material",true);render();}
+async function mclFromFile(file){const X=await loadXlsx(),wb=X.read(await file.arrayBuffer(),{type:"array"});
+  const sh=wb.SheetNames.map(n=>({n,ws:wb.Sheets[n],hid:((wb.Workbook||{}).Sheets||[]).find(x=>x.name===n)}))
+    .filter(x=>!(x.hid&&x.hid.Hidden)).map(x=>({n:x.n,aoa:X.utils.sheet_to_json(x.ws,{header:1,raw:false,defval:""})}))
+    .map(x=>({n:x.n,aoa:x.aoa.map(r=>r.map(c=>String(c==null?"":c).replace(/\s*\n\s*/g," ").trim()))})).filter(x=>x.aoa.some(r=>r.some(Boolean)));
+  if(!sh.length)throw new Error("The file looks empty");
+  const best=sh.sort((a,b)=>b.aoa.filter(r=>r.some(Boolean)).length-a.aoa.filter(r=>r.some(Boolean)).length)[0];
+  const rows=best.aoa.filter(r=>r.some(Boolean)),w=Math.max(...rows.map(r=>r.filter(Boolean).length));
+  let hi=rows.findIndex(r=>r.filter(Boolean).length>=Math.max(2,Math.ceil(w*.6)));if(hi<0)hi=0;
+  const width=Math.max(...rows.map(r=>r.length));let cols=Array.from({length:width},(_,i)=>rows[hi][i]||("Column "+(i+1)));
+  let data=rows.slice(hi+1).map(r=>Array.from({length:width},(_,i)=>r[i]||""));
+  const keep=cols.map((_,i)=>!!rows[hi][i]||data.some(r=>r[i]));cols=cols.filter((_,i)=>keep[i]);data=data.map(r=>r.filter((_,i)=>keep[i]));
+  return {cols,data,sheet:best.n};}
+function mclImport(){if(!MGR())return;let parsed=null,name="",jid="",busy=false;const box=h("div",{class:"full stack",style:"gap:10px"});
+  const fi=h("input",{type:"file",accept:".xlsx,.xls,.csv"});
+  const draw=()=>{box.textContent="";const js=jobSelect("ckJob",jid);js.addEventListener("change",()=>{jid=js.value;});
+    const nm=h("input",{type:"text",value:name,"aria-label":"Checklist name",placeholder:"Name, e.g. DC2 torpedo inventory",oninput:e=>{name=e.target.value;}});
+    box.append(h("p",{class:"status",style:"margin:0"},"Pick an Excel or CSV list. Each row becomes a line you can mark ✓ Have or ✗ Missing with a note. The file is read on this device."),fi,
+      ...(parsed?[h("div",{class:"okline"},"✓ "+parsed.data.length+" rows · columns: "+parsed.cols.join(", "))]:[]),
+      h("label",{class:"flabel"},"Name"),nm,h("div",{class:"field"},h("label",{for:"ckJob"},"Job (optional)"),js),
+      h("button",{type:"button",class:"btn",disabled:!parsed,onclick:async e=>{if(busy||!parsed)return;busy=true;e.target.disabled=true;
+        try{const now=Date.now(),ref=await db.collection("material").add({kind:"checklist",item:name.trim()||"Checklist",name:name.trim()||"Checklist",cols:parsed.cols,
+            rows:parsed.data.map(c=>({c,s:"",note:""})),jobId:jid||"",file:parsed.file||"",qty:0,at:now,by:myId||"",updatedAt:now});
+          toast("Checklist added · "+parsed.data.length+" rows");closeSheet();openChecklists(ref&&ref.id||"");}
+        catch(err){writeErr(err);}finally{busy=false;}}},"☑ Make the checklist"));};
+  fi.addEventListener("change",async()=>{const f=fi.files&&fi.files[0];if(!f)return;try{parsed=await mclFromFile(f);parsed.file=f.name;if(!name)name=f.name.replace(/\.[^.]+$/,"").replace(/[_]+/g," ");draw();}catch(err){toast("Couldn't read that file: "+(err.message||err));}});
+  draw();openView("☑ New checklist from a file",[box]);}
+async function mclSaveRow(id,i,patch){const x=CHECKLISTS.find(y=>y.id===id);if(!x)return;const rows=(x.rows||[]).map((r,k)=>k===i?Object.assign({},r,patch,{by:myId||"",at:Date.now()}):r);
+  x.rows=rows;try{await db.collection("material").doc(id).update({rows,updatedAt:Date.now(),updatedBy:myId||""});}catch(err){writeErr(err);}}
+function renderChecklists(v){const m=MGR(),x=mclOpen&&CHECKLISTS.find(y=>y.id===mclOpen);
+  if(!x){v.append(h("div",{class:"sechead"},h("h2",{},"Checklists"),m?h("button",{type:"button",class:"btn",onclick:mclImport},"＋ From an Excel file"):null));
+    if(!CHECKLISTS.length){v.append(h("div",{class:"empty"},h("strong",{},"No checklists yet"),m?"Bring in an Excel list (like a torpedo inventory) and mark off what you have.":"Your lead hasn't added any."));return;}
+    v.append(h("div",{class:"stack"},CHECKLISTS.map(y=>{const k=mclCount(y),left=k.n-k.have-k.miss;
+      return h("button",{type:"button",class:"card",onclick:()=>{mclOpen=y.id;mclFilter="all";mclQ="";render();}},h("div",{class:"rail "+(k.miss?"bad":left?"plain":"p3")}),
+        h("h3",{},y.name||"Checklist"),h("div",{class:"meta"},[y.jobId?jobName(y.jobId):"",k.have+" of "+k.n+" have",k.miss?k.miss+" missing":"",left?left+" not checked":"all checked",y.savedAt?"saved to job "+fmtS(iso(new Date(y.savedAt)),{month:"short",day:"numeric"}):""].filter(Boolean).join(" · ")));})));return;}
+  const k=mclCount(x),cols=x.cols||[],q=mclQ.trim().toLowerCase();
+  const f=h("div",{class:"chips"},[["all","All "+k.n],["open","Not checked "+(k.n-k.have-k.miss)],["have","✓ Have "+k.have],["missing","✗ Missing "+k.miss]].map(([key,l])=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(mclFilter===key),onclick:()=>{mclFilter=key;render();}},l)));
+  const qi=h("input",{type:"search",class:"full-in",placeholder:"Search the list…","aria-label":"Search the checklist",value:mclQ});
+  const list=h("div",{class:"cklist"});
+  const drawList=()=>{list.textContent="";const qq=mclQ.trim().toLowerCase();(x.rows||[]).forEach((r,i)=>{if(mclFilter==="open"&&r.s)return;if(mclFilter==="have"&&r.s!=="have")return;if(mclFilter==="missing"&&r.s!=="missing")return;
+      if(qq&&!(r.c||[]).join(" ").toLowerCase().includes(qq)&&!(r.note||"").toLowerCase().includes(qq))return;
+      const set=s=>m?mclSaveRow(x.id,i,{s:r.s===s?"":s}).then(()=>{if(s==="missing"&&r.s!=="missing")setTimeout(()=>{const n=document.querySelector('.ckrow[data-i="'+i+'"] .cknote');if(n)n.focus();},250);}):null;
+      const row=h("div",{class:"ckrow "+(r.s||"open"),"data-i":i},
+        h("div",{class:"ckmain"},h("strong",{},(r.c||[])[0]||"Row "+(i+1)),h("div",{class:"ckcells"},(r.c||[]).slice(1).map((c,ci)=>c?h("span",{},h("small",{},cols[ci+1]+": "),c):null)),
+          r.s&&r.by?h("small",{class:"status"},(r.s==="have"?"✓ ":"✗ ")+(names[r.by]||"").split(" ")[0]+" · "+fmtS(iso(new Date(r.at||Date.now())),{month:"short",day:"numeric"})):null),
+        h("div",{class:"ckbtns"},h("button",{type:"button",class:"attb here","aria-pressed":String(r.s==="have"),disabled:!m,onclick:()=>set("have")},"✓ Have"),
+          h("button",{type:"button",class:"attb out","aria-pressed":String(r.s==="missing"),disabled:!m,onclick:()=>set("missing")},"✗ Missing")),
+        r.s==="missing"||r.note?h("input",{type:"text",class:"full-in cknote",placeholder:"Note: what's missing, damaged, where it is…","aria-label":"Note for "+((r.c||[])[0]||"row"),value:r.note||"",disabled:!m,
+          onchange:e=>mclSaveRow(x.id,i,{note:e.target.value.trim(),s:r.s})}):(m?h("button",{type:"button",class:"linkbtn",style:"grid-column:1/-1;justify-self:start",onclick:e=>{e.target.replaceWith(h("input",{type:"text",class:"full-in cknote",placeholder:"Note…",onchange:ev=>mclSaveRow(x.id,i,{note:ev.target.value.trim(),s:r.s})}));}},"+ Note"):null));
+      list.append(row);});
+    if(!list.childNodes.length)list.append(h("div",{class:"status"},"Nothing here."));};
+  qi.addEventListener("input",()=>{mclQ=qi.value;drawList();});
+  v.append(h("div",{class:"sechead"},h("button",{type:"button",class:"btn ghost small",onclick:()=>{mclOpen="";render();}},"‹ Checklists"),
+      m?h("span",{style:"display:flex;gap:6px;flex-wrap:wrap"},h("button",{type:"button",class:"btn",onclick:()=>mclToJob(x.id)},"📎 Save to a job"),h("button",{type:"button",class:"btn ghost small",onclick:()=>mclMenu(x.id)},"⋯")):null),
+    h("h2",{style:"margin:4px 0"},x.name||"Checklist"),
+    h("div",{class:"status"},[x.jobId?"Job: "+jobName(x.jobId):"",x.file?"From "+x.file:"",k.have+" have · "+k.miss+" missing · "+(k.n-k.have-k.miss)+" not checked"].filter(Boolean).join(" · ")),
+    h("div",{class:"bar mclbar"},h("i",{style:"width:"+(k.n?Math.round((k.have+k.miss)*100/k.n):0)+"%"})),
+    f,qi,list);drawList();}
+function mclMenu(id){const x=CHECKLISTS.find(y=>y.id===id);if(!x)return;
+  openView("⋯ "+(x.name||"Checklist"),[h("div",{class:"full stack"},
+    h("button",{type:"button",class:"btn ghost",onclick:()=>{const nm=prompt("Name",x.name||"");if(nm==null)return;db.collection("material").doc(id).update({name:nm.trim()||x.name,item:nm.trim()||x.name,updatedAt:Date.now()}).then(()=>{closeSheet();}).catch(writeErr);}},"✏️ Rename"),
+    h("button",{type:"button",class:"btn ghost",onclick:()=>{if(!confirm("Mark every row that isn't checked as ✓ Have?"))return;const rows=(x.rows||[]).map(r=>r.s?r:Object.assign({},r,{s:"have",by:myId||"",at:Date.now()}));db.collection("material").doc(id).update({rows,updatedAt:Date.now()}).then(()=>closeSheet()).catch(writeErr);}},"✓ Mark the rest as Have"),
+    h("button",{type:"button",class:"btn ghost",onclick:()=>{if(!confirm("Clear every check and note to count again?"))return;const rows=(x.rows||[]).map(r=>({c:r.c,s:"",note:""}));db.collection("material").doc(id).update({rows,updatedAt:Date.now()}).then(()=>closeSheet()).catch(writeErr);}},"↺ Start the count over"),
+    h("button",{type:"button",class:"btn ghost",style:"color:var(--over)",onclick:()=>{if(!confirm("Delete this checklist? Files already saved to a job stay there."))return;db.collection("material").doc(id).delete().then(()=>{mclOpen="";closeSheet();render();}).catch(writeErr);}},"🗑 Delete checklist"))]);}
+function mclRowsOut(x){const cols=x.cols||[],st={have:"Have",missing:"MISSING","":"Not checked"};
+  return [[...cols,"Status","Note","Checked by","When"],...(x.rows||[]).map(r=>[...(r.c||[]),st[r.s||""],r.note||"",r.by?(names[r.by]||""):"",r.at&&r.s?new Date(r.at).toLocaleString():""])];}
+function mclToJob(id){let jid=(CHECKLISTS.find(y=>y.id===id)||{}).jobId||"",busy=false;const box=h("div",{class:"full stack",style:"gap:10px"});
+  const draw=()=>{const x=CHECKLISTS.find(y=>y.id===id);if(!x)return;box.textContent="";const k=mclCount(x),js=jobSelect("ckSaveJob",jid);js.addEventListener("change",()=>{jid=js.value;draw();});
+    box.append(h("p",{class:"status",style:"margin:0"},"Makes an Excel file of this checklist (every row with Have / MISSING / Not checked, the note, who checked it and when) and puts it in the job's Documents, folder “Material”. Missing rows are also listed on their own tab."),
+      ...(k.n-k.have-k.miss?[h("div",{class:"alert"},"⚠ "+(k.n-k.have-k.miss)+" row"+(k.n-k.have-k.miss>1?"s are":" is")+" not checked yet. They'll show as “Not checked”.")]:[]),
+      h("div",{class:"field"},h("label",{for:"ckSaveJob"},"Job"),js),
+      h("button",{type:"button",class:"btn",disabled:!jid,onclick:async e=>{if(busy)return;busy=true;e.target.disabled=true;
+        try{const X=await loadXlsx(),wb=X.utils.book_new(),all=mclRowsOut(x);X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet(all),"Checklist");
+          const miss=[all[0],...all.slice(1).filter(r=>r[(x.cols||[]).length]==="MISSING")];if(miss.length>1)X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet(miss),"Missing");
+          const nm=((x.name||"Checklist").replace(/[^\w\s.-]+/g," ").replace(/\s+/g," ").trim())+" checked "+TODAY()+".xlsx";
+          const file=new File([X.write(wb,{bookType:"xlsx",type:"array"})],nm,{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+          const ids=await uploadFiles([file],jid,"",{folder:"Material",quiet:true});
+          if(ids.length){await db.collection("material").doc(id).update({jobId:jid,savedAt:Date.now(),updatedAt:Date.now()});logEvent("Checklist saved: "+nm+" · "+jobName(jid)+" ("+k.have+" have, "+k.miss+" missing)",{ev:"doc",jobId:jid});
+            toast("Saved to "+jobName(jid)+" › Documents › Material");closeSheet();}}
+        catch(err){toast("Couldn't save the file");}finally{busy=false;}}},jid?"📎 Save to "+jobName(jid):"Pick a job"));};
+  draw();openView("📎 Save checklist to a job",[box]);}
 function matToJob(which){let jid=spJob&&spJob!=="-"?spJob:"",inc={stock:which==="stock",spools:which==="spools"},only=true,busy=false;
   const box=h("div",{class:"full stack",style:"gap:10px"});
   function draw(){box.textContent="";const js=jobSelect("mtjJob",jid);js.addEventListener("change",()=>{jid=js.value;draw();});
@@ -10243,7 +10333,7 @@ function startData(){if(dataOn||!teamLoaded)return;if(!isOwner&&myRole()==="pend
   const timer=setTimeout(()=>{$("#status").textContent="Can't reach the board yet. It may be out of date.";},10000);
   /* crew only get their own time off and requests; the database refuses anyone else's */
   const src=col=>!MGR()&&col==="timeoff"?db.collection("timeoff").where("uid","==",myId):!MGR()&&col==="offreq"?db.collection("offreq").where("by","==",myId):db.collection(col);
-  Object.keys(S).forEach(col=>{unsubs.push(src(col).onSnapshot(snap=>{if(col==="jobs"){jobAlerts(snap);setTimeout(healFeeds,0);}S[col]=snap.docs.map(d=>Object.assign({id:d.id},d.data()));if(col==="material"){SPOOLS=S.material.filter(m=>m.kind==="spool");S.material=S.material.filter(m=>m.kind!=="spool");}if(col==="jobs")S.jobs.forEach(applyCrewDone);if((col==="timeoff"||col==="techs")&&MGR())syncOffUids();
+  Object.keys(S).forEach(col=>{unsubs.push(src(col).onSnapshot(snap=>{if(col==="jobs"){jobAlerts(snap);setTimeout(healFeeds,0);}S[col]=snap.docs.map(d=>Object.assign({id:d.id},d.data()));if(col==="material"){SPOOLS=S.material.filter(m=>m.kind==="spool");CHECKLISTS=S.material.filter(m=>m.kind==="checklist").sort((a,b)=>(b.at||0)-(a.at||0));S.material=S.material.filter(m=>m.kind!=="spool"&&m.kind!=="checklist");}if(col==="jobs")S.jobs.forEach(applyCrewDone);if((col==="timeoff"||col==="techs")&&MGR())syncOffUids();
       if(!snap.metadata.fromCache){clearTimeout(timer);$("#status").textContent="Live";}
       if(col==="people")resolveNames();if(col==="asks")asksLoaded=true;if(col==="messages")msgsLoaded=true;if(col==="asks"||col==="jobs"||col==="people"||col==="messages")checkAlerts();schedule();},
     err=>{clearTimeout(timer);if(err&&err.code==="permission-denied"){dataOn=false;schedule();return;}$("#status").textContent="Lost connection. Reload to try again.";}));});
