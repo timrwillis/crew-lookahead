@@ -340,6 +340,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .focuslist{display:grid;gap:4px;max-height:46vh;overflow:auto}.focusrow{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
 .focusrow.on{border-color:var(--accent)}.focusrow span{display:grid}.focusrow input{width:20px;height:20px}
 .techtop{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px}.techq{flex:1 1 240px;min-width:0}
+.mandaybar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px}.mandaybar input[type=date]{width:auto}.mandaybar strong{min-width:7ch}
 .attb.rc{white-space:nowrap}@media (max-width:520px){.attb.rc .rcw{display:none}}.attb.rc[aria-pressed="true"]{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}
 .rollbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:var(--bg);margin-top:4px}
 .movehere{border:1px dashed var(--accent);background:transparent;color:var(--accent);border-radius:8px;padding:7px;font-weight:600;font-size:.85rem;width:100%}
@@ -4345,16 +4346,27 @@ function attHistory(){let ym=TODAY().slice(0,7);const box=h("div",{class:"full s
       box.append(h("div",{class:"mprow"+(out.length?" out":"")},h("span",{class:"nm"},t.name,h("small",{},[here+" here",out.length?out.length+" not here ("+out.map(s=>fmtS(s)).join(", ")+")":"",off?off+" off":"",unk?unk+" not checked":""].filter(Boolean).join(" · ")))));});
     if(!ts.length)box.append(h("p",{class:"status"},"No techs yet."));};
   draw();openView("Attendance",[box]);}
-function renderLeadDay(v){const d=TODAY();dayHead(v);hoursSuggest(v);flagPanel(v);
+/* day picker for the Manpower screen: ‹ prev / date / next › / Today (skips days with no work hours) */
+function manStep(d,n){let x=parseD(d);for(let i=0;i<14;i++){x=addDays(x,n);if(isWeekday(iso(x)))return iso(x);}return iso(addDays(parseD(d),n));}
+function manDayBar(d){const t=TODAY(),go=v=>{manDay=v&&v!==t?v:null;render();};
+  const inp=h("input",{type:"date",value:d,"aria-label":"Day to check",onchange:e=>{if(e.target.value)go(e.target.value);}});
+  return h("div",{class:"mandaybar"},h("button",{type:"button",class:"btn ghost small","aria-label":"Day before",onclick:()=>go(manStep(d,-1))},"‹"),
+    h("strong",{},d===t?"Today":fmtS(d,{weekday:"long",month:"short",day:"numeric"})),inp,
+    h("button",{type:"button",class:"btn ghost small","aria-label":"Next day",onclick:()=>go(manStep(d,1))},"›"),
+    d!==t?h("button",{type:"button",class:"btn small",onclick:()=>go(null)},"Back to today"):h("button",{type:"button",class:"btn ghost small",onclick:()=>go(manStep(t,1))},"Next workday"),
+    h("span",{class:"status"},hoursTxt(d)+(holidayOn(d)?" · "+holidayOn(d).name:"")));}
+function renderLeadDay(v){if(manDay&&manDay<iso(addDays(today(),-60)))manDay=null;const d=manDay||TODAY(),isT=d===TODAY(),fut=d>TODAY();
+  if(isT){dayHead(v);hoursSuggest(v);}flagPanel(v);v.append(manDayBar(d));
   const grid=h("div",{class:"dash"});v.append(grid);
   const techs=activeTechs(),rows=techs.map(tc=>Object.assign({tc},techToday(tc,d))).sort((a,b)=>({out:0,free:1,"":2}[a.cls]-{out:0,free:1,"":2}[b.cls])||natCmp(a.tc.name,b.tc.name));
   const nOut=rows.filter(r=>r.cls==="out").length,nFree=rows.filter(r=>r.cls==="free").length,info=dayInfo(d);
-  grid.append(panel("Manpower today",nav2("home",()=>{homeSeg="crew";}),[
+  grid.append(panel(isT?"Manpower today":"Manpower · "+fmtS(d,{weekday:"short",month:"short",day:"numeric"}),nav2("home",()=>{homeSeg="crew";}),[
     isWeekday(d)?h("div",{class:"mini"},h("div",{},h("b",{},techs.length-nOut),h("span",{},"In")),h("div",{class:nOut?"bad":""},h("b",{},nOut),h("span",{},"Out")),h("div",{class:nFree?"bad":""},h("b",{},nFree),h("span",{},"Free")),h("div",{},h("b",{},info.need),h("span",{},"Needed"))):h("div",{class:"status"},"No work scheduled today."),
-    isWeekday(d)?rollBar(d):null,
-    h("div",{},rows.map(r=>h("div",{class:"mprow "+r.cls},h("span",{class:"nm"},r.tc.name,h("small",{},r.txt,r.att?[" · ",h("button",{type:"button",class:"linkbtn",onclick:()=>callInForm(r.tc.id)},"Log call-in")]:null)),
-      r.cls==="out"&&!r.att?h("span",{class:"pill bad"},"Out"):isWeekday(d)?attBtns(r.tc,d):h("button",{type:"button",class:"btn ghost small",title:"Log a call-in or absence for "+r.tc.name,onclick:()=>callInForm(r.tc.id)},"Mark out")))),
-    h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"},h("button",{type:"button",class:"btn small",onclick:()=>{mode="live";setTab("board",true);}},"Move people on the board"))],{full:true,badge:nOut,calm:!nOut}));
+    isWeekday(d)&&!fut?rollBar(d):null,
+    fut?h("div",{class:"status"},"Planned: who's off and who's on what that day. Roll call opens on the day."):null,
+    h("div",{},rows.map(r=>h("div",{class:"mprow "+r.cls},h("span",{class:"nm"},r.tc.name,h("small",{},r.txt,r.att&&isT?[" · ",h("button",{type:"button",class:"linkbtn",onclick:()=>callInForm(r.tc.id)},"Log call-in")]:null)),
+      r.cls==="out"&&!r.att?h("span",{class:"pill bad"},"Out"):fut?(r.cls==="free"?h("span",{class:"pill plain"},"Free"):null):isWeekday(d)?attBtns(r.tc,d):isT?h("button",{type:"button",class:"btn ghost small",title:"Log a call-in or absence for "+r.tc.name,onclick:()=>callInForm(r.tc.id)},"Mark out"):null))),
+    h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"},isT?h("button",{type:"button",class:"btn small",onclick:()=>{mode="live";setTab("board",true);}},"Move people on the board"):h("button",{type:"button",class:"btn small",onclick:()=>{mode="day";cursor=parseD(d);setTab("board",true);}},"Plan this day on the schedule"))],{full:true,badge:nOut,calm:!nOut}));
   // work that needs people (new tasks from the super first)
   const need=[];const soon=iso(addDays(today(),7)),bossU=new Set(Object.keys(roles).filter(u=>roles[u]&&roles[u].role==="boss"));
   realJobs().filter(j=>j.start&&!j.doneOn&&j.start<=soon).sort(byPri).forEach(j=>{const tk=tasksOf(j).filter(t=>taskOpen(t,d));const gen=crewOn(j,d);
