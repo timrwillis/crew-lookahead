@@ -2568,6 +2568,14 @@ function liveTargets(d){const out=[];
     const gen=work.filter(x=>!taskFor(j,x,d));
     if(!tks.length||gen.length)out.push({job:j,task:null,ids:gen});});
   return out;}
+/* Who's on what: a job's crew works its tasks one after another, so the job's other empty tasks are "up next", not "needs crew".
+   Per job: staffed rows stay; empty task rows fold into the job's first staffed row, or (nobody on the job) into one row for the job's first open task. x.more = folded tasks. */
+function tgView(tg){const out=[],by=new Map();tg.forEach(x=>{const k=x.job.id;if(!by.has(k)){by.set(k,[]);out.push(k);}by.get(k).push(x);});
+  return out.flatMap(k=>{const xs=by.get(k),on=xs.filter(x=>x.ids.length||!x.task),emp=xs.filter(x=>x.task&&!x.ids.length);
+    if(emp.length<1||(emp.length===1&&!on.length))return xs;
+    if(on.length){const host=on.find(x=>x.task)||on[0];return on.map(x=>x===host?Object.assign({},x,{more:emp.map(e=>e.task)}):x);}
+    return [Object.assign({},emp[0],{more:emp.slice(1).map(e=>e.task)})];});}
+const tgNeed=(tg,ap)=>ap?[]:tgView(tg).filter(x=>x.task&&!x.ids.length);
 function waitingItems(d){const out=[];
   jobsOn(d).forEach(j=>{if(heldOn(j,d))return;tasksOf(j).forEach(t=>{if(taskOpen(t,d)&&!heldOn(t,d)&&blockedOn(j,t,d))out.push({job:j,task:t,waits:waitsOn(j,t,d),crew:crewOn(t,d)});});});
   return out;}
@@ -3959,7 +3967,7 @@ function flowCard(n,title,state,body,opts){opts=opts||{};
 /* ===== MY DAY as a bento board: glance tiles up top (tap = full section in a popup), then assignments + up next side by side ===== */
 function daySheet(title,build,wide){const box=h("div",{class:"full stack"});const draw=()=>{box.textContent="";const n=build();if(n)box.append(n);};draw();openView(title,[box]);liveSheet=draw;if(wide)$(".sheet").classList.add("wide");}
 function secRoll(d,all){const r=rollCall(d);return h("div",{class:"stack",style:"gap:8px"},rollBar(d),rollList(d,!all,0,true),sheetLine());}
-function secAssign(d){const r=rollCall(d),di=dayInfo(d),ap=activePush(),tg=liveTargets(d),outOn_=r.out.filter(t=>assignOn(t.id,d));
+function secAssign(d){const r=rollCall(d),di=dayInfo(d),ap=activePush(),tg=tgView(liveTargets(d)),outOn_=r.out.filter(t=>assignOn(t.id,d));
   const ab=h("div",{class:"stack",style:"gap:8px"});checkPushExpiry();applyClaims();applyAlso();sortCablePhotos();
   {const pb=pushBanner(d);if(pb)ab.append(pb);}
   {const pc=prioCard(d);if(pc)ab.append(h("details",{class:"priobox"},h("summary",{},ap?"Today's priorities":"Today's priorities · what to push"),pc));}
@@ -3979,7 +3987,7 @@ function assignRow(x,d,ap){const pr=taskProg(x.job,x.task),g=x.task&&needTotal(x
   const none=x.task&&!x.ids.length&&!ap;
   return h("div",{class:"brow"+(none?" noone":"")+(isPushTarget(ap,x)?" pushrow":"")},
     h("button",{type:"button",class:"bmain",title:"Open this task",onclick:()=>goTask(x)},
-      h("span",{class:"bname"},h("strong",{},x.task?x.task.name:x.job.name),h("small",{},x.task?x.job.name:"Whole job")),
+      h("span",{class:"bname"},h("strong",{},x.task?x.task.name:x.job.name),h("small",{},(x.task?x.job.name:"Whole job")+(x.more&&x.more.length?" · ＋"+x.more.length+" more task"+(x.more.length>1?"s":"")+" up next":""))),
       h("span",{class:"bwho"+(x.ids.length?"":" none")},x.ids.length?crewNames(x.ids):pausedFor(ap,x,d).length?"⏸ Paused for all hands":"No one on it",
         x.task&&needTotal(x.task)?h("small",{class:g.length?"needwarn":"needok"}," · 👥 "+x.ids.length+"/"+needTotal(x.task)+(g.length?" ⚠":" ✓")):null,
         stale?h("small",{class:"needwarn",title:lm?"No check-offs since "+fmtS(iso(new Date(lm)),{month:"short",day:"numeric"}):"Nothing checked off yet"}," · ⚠ no check-offs"):null),
@@ -4019,7 +4027,7 @@ function bcard(title,go,body,o){o=o||{};return h("section",{class:"bcard"+(o.cls
   h("button",{type:"button",class:"bhd",onclick:go},h("strong",{},title),o.chip?h("span",{class:"flowchip"},o.chip):h("span"),h("span",{class:"bgo","aria-hidden":"true"},"›")),body);}
 function renderDay(v){const d=TODAY(),att=ATT[d]||{},hd=att.huddle,wr=att.wrap,r=rollCall(d),di=dayInfo(d),t=today(),boss=myRole()==="boss";
   v.append(h("div",{class:"dayline"},h("strong",{},fmt(t,{weekday:"long",month:"short",day:"numeric"})),h("span",{class:"status"},hoursTxt(d)+(holidayOn(d)?" · "+holidayOn(d).name:""))));
-  const fl=myAlertFlags(),ap=activePush(),tg=liveTargets(d),empty=ap?[]:tg.filter(x=>x.task&&!x.ids.length),outOn_=r.out.filter(t=>assignOn(t.id,d));
+  const fl=myAlertFlags(),ap=activePush(),tg=tgView(liveTargets(d)),empty=tgNeed(tg,ap),outOn_=r.out.filter(t=>assignOn(t.id,d));
   const ml=meetList(d,4),P=planData(d),total=r.here.length+r.out.length+r.unk.length;
   const nextM=[...remsOn(d)].filter(m=>m.remindAt&&m.remindAt>=nowHM()).sort((a,b)=>a.remindAt<b.remindAt?-1:1)[0];
   // glance tiles
@@ -4558,10 +4566,10 @@ function renderDashboard(v){
         h("button",{type:"button",class:"btn ghost small",onclick:()=>setHoliday({date:x.date,name:x.name,type:"work"})},"Working")));}))],{full:true,badge:hp.length,calm:true}));
   const grid=h("div",{class:"dash"});v.append(grid);
   // right now
-  const tg=liveTargets(d),held=heldItems(d);
+  const tg=tgView(liveTargets(d)),held=heldItems(d);
   grid.append(panel("Right now",nav2("board",()=>{mode="live";}),[
     isWeekday(d)?h("div",{class:"mini"},h("div",{},h("b",{},info.avail),h("span",{},"In")),h("div",{},h("b",{},info.working),h("span",{},"Working")),h("div",{class:info.idle.length?"bad":""},h("b",{},info.idle.length),h("span",{},"Free")),h("div",{},h("b",{},info.off.length),h("span",{},"Off"))):null,
-    rowsOf(tg.map(x=>rowi(targetLabel(x.job,x.task),crewNames(x.ids)||"No one on it",x.ids.length,x.ids.length?"":"bad",priOf(x.job))),5,isWeekday(d)?"Nothing active today.":"Sunday. No work scheduled."),
+    rowsOf(tg.map(x=>rowi(targetLabel(x.job,x.task)+(x.more&&x.more.length?" (+"+x.more.length+" up next)":""),crewNames(x.ids)||"No one on it",x.ids.length,x.ids.length?"":"bad",priOf(x.job))),5,isWeekday(d)?"Nothing active today.":"Sunday. No work scheduled."),
     held.length?h("div",{class:"status",style:"color:var(--over)"},held.length+" on hold: "+held.map(x=>targetLabel(x.job,x.task)).join(", ")):null,
     (()=>{const qa=S.jobs.filter(quickActive),qw=S.jobs.filter(j=>isQuick(j)&&!doneDate(j)&&!quickActive(j));return qa.length||qw.length?h("div",{class:"status",style:"color:var(--quick)"},[qa.length?qa.length+" quick task"+(qa.length>1?"s":"")+" in progress":"",qw.length?qw.length+" waiting":""].filter(Boolean).join(" · ")):null;})(),
     (()=>{const w=waitingItems(d);return w.length?h("div",{class:"status"},"Up next: "+w.map(x=>targetLabel(x.job,x.task)+" ("+waitTxt(x).toLowerCase()+")").join("; ")):null;})()],{goLbl:"Board"}));
