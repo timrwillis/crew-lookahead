@@ -2254,6 +2254,7 @@ function jobPanel(j){
     h("div",{class:"acts"},
       m?h("button",{type:"button",class:"btn small",onclick:()=>jobEditMenu(j)},"Edit job"):h("button",{type:"button",class:"btn ghost small",onclick:()=>jobForm(j)},"Job details"),
       m?h("button",{type:"button",class:"btn ghost small",onclick:()=>jobForm(j,"crew")},"👷 Crew"):null,
+      m&&!j.doneOn&&cablesOf(j).length?h("button",{type:"button",class:"btn ghost small",title:"Pick the pull lead",onclick:()=>openView("⭐ Pull lead · "+j.name,[pullLeadBox(j)])},pullLeadsOf(j).length?"⭐ "+pullLeadsOf(j).map(x=>techName(x).split(" ")[0]).join(", "):"⭐ Pull lead"):null,
       m&&!j.doneOn&&heldOn(j,d)?h("button",{type:"button",class:"btn small",onclick:()=>resumeHold(j,null)},"Resume job"):null,
       m&&j.doneOn?h("button",{type:"button",class:"btn ghost small",onclick:()=>setDone(j,false)},"Reopen job"):null,
       /* phones: priority sits on this row instead of its own line up top */
@@ -5808,9 +5809,9 @@ function jobForm(j,sec){
 
   const S_=(sec2,el)=>{if(el)el.dataset.sec=sec2;return el;};
   const nodes=[
+    sec==="crew"&&j&&cablesOf(j).length?S_("crew",pullLeadBox(j)):null,
     sec==="crew"?S_("crew",h("div",{class:"field full"},h("span",{class:"flabel"},"Whole-job crew (works on any task)"),genWrap)):null,
     sec==="crew"?S_("crew",h("div",{class:"field full"},h("span",{class:"flabel"},"Crew by task"),crewTaskWrap)):null,
-    sec==="crew"&&j&&cablesOf(j).length?S_("crew",pullLeadBox(j)):null,
     S_("details",h("div",{class:"field full"},h("label",{for:"fProj"},"Project"),projSel)),
     S_("details",locWrap),
     S_("details",field({id:"fName",label:"Job name",value:j?.name||"",full:true,placeholder:"e.g. B Side torpedo pulls"})),
