@@ -339,6 +339,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .focusban.done{border-color:var(--line)}.focusacts{display:flex;gap:6px;flex-wrap:wrap}.focusbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .focuslist{display:grid;gap:4px;max-height:46vh;overflow:auto}.focusrow{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
 .focusrow.on{border-color:var(--accent)}.focusrow span{display:grid}.focusrow input{width:20px;height:20px}
+.techtop{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px}.techq{flex:1 1 240px;min-width:0}
 .attb.rc{white-space:nowrap}@media (max-width:520px){.attb.rc .rcw{display:none}}.attb.rc[aria-pressed="true"]{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}
 .rollbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:var(--bg);margin-top:4px}
 .movehere{border:1px dashed var(--accent);background:transparent;color:var(--accent);border-radius:8px;padding:7px;font-weight:600;font-size:.85rem;width:100%}
@@ -1549,7 +1550,7 @@ function checkAlerts(){if(!myId||!asksLoaded||!msgsLoaded||!teamLoaded||expiredU
 /* ---------- tabs / routing ---------- */
 const TABS=["home","board","jobs","tasks","crew","off","messages","chat","material"];
 const OLD_TABS={planner:"board",schedule:"board",manpower:"home"};
-let taskJob="",jobSeg="open",crewSeg="board",msgSeg="notes",manDay=null,picked=null;
+let techQ="",techTab="on";let taskJob="",jobSeg="open",crewSeg="board",msgSeg="notes",manDay=null,picked=null;
 let tabSeen={};try{tabSeen=JSON.parse(localStorage.getItem("cl_tabseen")||"{}");}catch(e){}
 function markTabSeen(t){tabSeen[t]=Date.now();try{localStorage.setItem("cl_tabseen",JSON.stringify(tabSeen));}catch(e){}}
 const offAt=o=>+(o.at||o.updatedAt||0);
@@ -4705,20 +4706,40 @@ function renderCrew(v){
       h("h3",{},techName(o.techId)," ",h("span",{class:"pill plain"},o.type||"Off")),
       h("div",{class:"meta"},fmtS(o.start,{weekday:"short",month:"short",day:"numeric"})+(o.end&&o.end!==o.start?" – "+fmtS(o.end,{weekday:"short",month:"short",day:"numeric"}):"")+(o.note?" · "+o.note:"")))));
     return;}
-  const info=dayInfo(t);
-  if(techs.length)v.append(h("p",{class:"status",style:"margin:0 0 8px"},techs.length+" techs · "+info.avail+" in today"+(info.off.length?" · "+info.off.length+" off":"")));
-  const box=h("div",{class:"stack crewgrid"});v.append(box);
-  if(!S.techs.length)box.append(h("div",{class:"empty"},h("strong",{},"No techs added yet"),MGR()?"Add each tech, or bring in your roster from the Team tab.":"The crew list is empty."));
-  [...techs,...S.techs.filter(x=>x.active===false||(x.active!==false&&helperDone(x)))].forEach(tc=>{
-    const offNow=isWeekday(t)?offRec(tc.id,t):null,a=offNow?null:assignOn(tc.id,t);
+  const info=dayInfo(t),gone=S.techs.filter(x=>!x.pending&&(x.active===false||helperDone(x))).sort((a,b)=>natCmp(a.name,b.name));
+  if(techTab==="off"&&!gone.length)techTab="on";
+  const tabsRow=h("div",{class:"techtop"}),box=h("div",{class:"stack crewgrid"}),note=h("div");
+  const qIn=h("input",{type:"search",class:"full-in techq",placeholder:"Search a name, trade, skill…","aria-label":"Search techs",autocomplete:"off",value:techQ});
+  tabsRow.append(qIn,gone.length?h("div",{class:"seg-ctl",role:"group","aria-label":"Show"},
+    h("button",{type:"button","aria-pressed":String(techTab==="on"),onclick:()=>{techTab="on";render();}},"On the crew ("+techs.length+")"),
+    h("button",{type:"button","aria-pressed":String(techTab==="off"),onclick:()=>{techTab="off";render();}},"Not active ("+gone.length+")")):null);
+  v.append(tabsRow,note,box);
+  const card=tc=>{const offNow=isWeekday(t)?offRec(tc.id,t):null,a=offNow?null:assignOn(tc.id,t);
     const status=tc.active===false?"Inactive":helperDone(tc)?"Helper · finished "+fmtS(tc.until):offNow?"Off today · "+(offNow.type||"off"):a?"On "+assignLabel(tc.id,t):"Not assigned today";
-    const card=h("button",{class:"card",type:"button",onclick:()=>techForm(tc)},h("div",{class:"rail "+(offNow?"bad":a?"p"+priOf(a):"plain")}),
+    const c=h("button",{class:"card",type:"button",onclick:()=>techForm(tc)},h("div",{class:"rail "+(offNow?"bad":a?"p"+priOf(a):"plain")}),
       h("h3",{},tc.name," ",tc.role?h("span",{class:"pill plain"},tc.role):null,tc.helper&&!helperDone(tc)?h("span",{class:"pill likely"},"Helper"+(tc.until?" thru "+fmtS(tc.until):"")):null),
-      h("div",{class:"side"},MGR()&&tc.active!==false&&!helperDone(tc)&&rechargeUsed(tc.id,TODAY().slice(0,7))>0?rechargeChip(tc.id):null),
+      h("div",{class:"side"},MGR()&&tc.active!==false&&!helperDone(tc)&&rechargeUsed(tc.id,TODAY().slice(0,7))>0?rechargeChip(tc.id):null,
+        MGR()&&(tc.active===false||helperDone(tc))?h("span",{class:"btn ghost small",role:"button",tabindex:"0",style:"text-transform:none;letter-spacing:0",onclick:e=>{e.stopPropagation();backOnCrew(tc);}},"↩ Back on the crew"):null),
       h("div",{class:"meta",style:offNow||!a?"":"color:var(--ink)"},status));
-    const sk=skillsOf(tc);if(sk.length)card.append(h("div",{class:"meta"},sk.slice(0,3).join(" · ")+(sk.length>3?" +"+(sk.length-3):"")));
-    box.append(card);});
-}
+    const sk=skillsOf(tc);if(sk.length)c.append(h("div",{class:"meta"},sk.slice(0,3).join(" · ")+(sk.length>3?" +"+(sk.length-3):"")));return c;};
+  const hay=tc=>[tc.name,tc.role,tc.phone,tc.notes,...skillsOf(tc)].join(" ").toLowerCase();
+  const drawList=()=>{box.textContent="";note.textContent="";const q=techQ.trim().toLowerCase();
+    if(!S.techs.length){box.append(h("div",{class:"empty"},h("strong",{},"No techs added yet"),MGR()?"Add each tech, or bring in your roster from the Team tab.":"The crew list is empty."));return;}
+    if(!q){note.append(h("p",{class:"status",style:"margin:0 0 8px"},techTab==="off"?gone.length+(gone.length===1?" person isn't":" people aren't")+" on the crew right now. Tap one to see their details, or bring them back.":techs.length+" techs · "+info.avail+" in today"+(info.off.length?" · "+info.off.length+" off":"")));
+      (techTab==="off"?gone:techs).forEach(tc=>box.append(card(tc)));return;}
+    const on=techs.filter(tc=>hay(tc).includes(q)),off=gone.filter(tc=>hay(tc).includes(q));
+    if(on.length)on.forEach(tc=>box.append(card(tc)));
+    if(off.length){box.append(h("div",{class:"flabel",style:"grid-column:1/-1;margin-top:6px"},"Not active"));off.forEach(tc=>box.append(card(tc)));}
+    if(!on.length&&!off.length)note.append(h("div",{class:"empty"},h("strong",{},"No one named “"+techQ.trim()+"”"),MGR()?h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:6px"},
+      h("button",{type:"button",class:"btn",onclick:()=>techForm(null,{name:techQ.trim()})},"＋ Add “"+techQ.trim()+"” as a tech"),
+      h("button",{type:"button",class:"btn ghost",onclick:()=>techForm(null,{name:techQ.trim(),helper:true})},"＋ Add as a helper")):"Ask your lead to add them."));
+    else note.append(h("p",{class:"status",style:"margin:0 0 8px"},(on.length+off.length)+" found"+(off.length?" ("+off.length+" not active)":"")));};
+  qIn.addEventListener("input",()=>{techQ=qIn.value;drawList();});drawList();}
+async function backOnCrew(tc){if(!MGR())return;
+  try{const patch={active:true,updatedAt:Date.now()};if(helperDone(tc))Object.assign(patch,{until:iso(addDays(parseD(TODAY()),13))});
+    await db.collection("techs").doc(tc.id).update(patch);toast(tc.name+" is back on the crew"+(patch.until?" (helper thru "+fmtS(patch.until)+")":""));}
+  catch(err){writeErr(err);}}
+
 
 /* ===== MESSAGES ===== */
 function jobSelect(id,val){return h("select",{id},h("option",{value:""},"No job"),S.jobs.filter(j=>j.start&&!j.doneOn||j.id===val).sort(byPri).map(j=>h("option",{value:j.id,selected:j.id===val},j.name)));}
@@ -9633,7 +9654,7 @@ function techForm(t,preset){preset=preset||{};
   const self=!!(t&&t.uid&&t.uid===myId&&canWrite);
   const ro=!(MGR()||self);
   const sp=skillPicker(skillsOf(t),ro);
-  const nodes=[field({id:"tName",label:"Name",value:t?.name||"",full:true}),
+  const nodes=[field({id:"tName",label:"Name",value:t?.name||preset.name||"",full:true}),
     field({id:"tRole",label:"Trade level",type:"select",value:t?.role||"",options:[["","—"],...ROLES]}),
     field({id:"tPhone",label:"Phone",type:"tel",value:t?.phone||""}),
     sp.node,
