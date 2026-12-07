@@ -1536,7 +1536,40 @@ async function showSys(title,body){try{if(notifState()!=="granted")return false;
 function notifyMe(title,body){toast(title+": "+body);beep();showSys(title,body);}
 let seenAlerts=null,asksLoaded=false,msgsLoaded=false;
 const myNotices=()=>S.messages.filter(m=>isEvent(m)&&Array.isArray(m.notify)&&m.notify.includes(myId));
-function checkAlerts(){if(!myId||!asksLoaded||!msgsLoaded||!teamLoaded||expiredUid(myId))return;
+/* ===== helpers about to lose access: warn managers, extend / keep / take off ===== */
+const HELPER_WARN_DAYS=3;
+function helpersEnding(){const d=TODAY(),lim=iso(addDays(parseD(d),HELPER_WARN_DAYS)),back=iso(addDays(parseD(d),-3));
+  return S.techs.filter(t=>t.helper&&t.until&&t.active!==false&&!t.pending&&t.until<=lim&&t.until>=back&&t.endOk!==t.until).sort((a,b)=>a.until<b.until?-1:1);}
+const helperEndTxt=t=>{const d=TODAY();return t.until>d?"loses access after "+fmtS(t.until,{weekday:"short",month:"short",day:"numeric"}):t.until===d?"last day is today":"lost access "+fmtS(t.until,{weekday:"short",month:"short",day:"numeric"});};
+async function saveHelperEnd(tc,patch,access){/* access: date string = new last day, "keep" = no end, "now" = cut today */
+  await db.collection("techs").doc(tc.id).update(Object.assign({},patch,{updatedAt:Date.now()}));
+  if(tc.uid&&crewDoc.members[tc.uid]){const m=Object.assign({},crewDoc.members),cur=Object.assign({},m[tc.uid]);
+    if(access==="keep")delete cur.until;else if(access==="now")cur.until=Date.now()-1000;else if(access)cur.until=endMs(access);
+    m[tc.uid]=cur;await saveCrew({members:m,declined:crewDoc.declined});}}
+function helperEndSheet(tc){if(!MGR())return;const box=h("div",{class:"stack full"}),d=TODAY();
+  const first=(tc.name||"").split(" ")[0]||"them";
+  const ext=n=>{const base=tc.until&&tc.until>=d?tc.until:d;return iso(addDays(parseD(base),n));};
+  const go=async(patch,access,msg)=>{try{await saveHelperEnd(tc,patch,access);toast(msg);closeSheet();render();}catch(err){writeErr(err);}};
+  const dIn=h("input",{type:"date",value:ext(7),min:d});
+  box.append(h("p",{class:"status",style:"margin:0"},tc.name+" is a helper and "+helperEndTxt(tc)+". After that the app stops letting "+first+" in and stops sending alerts."),
+    h("div",{class:"flabel"},"Keep "+first),
+    h("div",{class:"chips"},
+      h("button",{type:"button",class:"btn",onclick:()=>go({until:ext(7),endOk:""},ext(7),first+" is on thru "+fmtS(ext(7)))},"+1 week (thru "+fmtS(ext(7),{month:"short",day:"numeric"})+")"),
+      h("button",{type:"button",class:"btn ghost",onclick:()=>go({until:ext(14),endOk:""},ext(14),first+" is on thru "+fmtS(ext(14)))},"+2 weeks"),
+      h("button",{type:"button",class:"btn ghost",onclick:()=>go({helper:false,until:"",endOk:""},"keep",first+" is on the crew for good")},"Keep for good (not a helper)")),
+    h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("span",{class:"status"},"Or thru"),dIn,
+      h("button",{type:"button",class:"btn ghost small",onclick:()=>{const v=dIn.value;if(!v||v<d){toast("Pick a day from today on");return;}go({until:v,endOk:""},v,first+" is on thru "+fmtS(v));}},"Save date")),
+    h("div",{class:"flabel",style:"margin-top:6px"},"Let "+first+" go"),
+    h("div",{class:"chips"},
+      h("button",{type:"button",class:"btn ghost",style:"color:var(--over)",onclick:()=>go({active:false,until:tc.until&&tc.until<d?tc.until:iso(addDays(parseD(d),-1)),leftOn:d,endOk:""},"now",first+" is off the crew and can't get in anymore")},"Already left: take off now"),
+      tc.until>=d?h("button",{type:"button",class:"btn ghost",onclick:()=>go({endOk:tc.until},"",first+" ends "+fmtS(tc.until)+" as planned")},"End on "+fmtS(tc.until,{month:"short",day:"numeric"})+" as planned"):
+        h("button",{type:"button",class:"btn ghost",onclick:()=>go({endOk:tc.until},"","Got it")},"That's right, they're done")));
+  openView("⏳ "+tc.name+" · helper access",[box]);}
+/* one phone alert per helper per day */
+function helperAlerts(){if(!MGR()||!teamLoaded)return;const d=TODAY();
+  helpersEnding().forEach(t=>{const k="cl_hw_"+t.id+"_"+t.until+"_"+d;try{if(localStorage.getItem(k))return;localStorage.setItem(k,"1");}catch(_){return;}
+    notifyMe("Helper access ending",t.name+" "+helperEndTxt(t)+". Extend or take off?");});}
+function checkAlerts(){if(!myId||!asksLoaded||!msgsLoaded||!teamLoaded||expiredUid(myId))return;try{helperAlerts();}catch(_){}
   const mine=myAlertFlags().map(f=>({k:f.id+":"+f.to,t:f.to==="boss"?"Escalated to you":"New flag",b:(names[f.by]||"Someone")+": "+(f.reason||"Problem")+(f.jobId?" · "+jobName(f.jobId):"")}));
   const own=S.asks.filter(a=>isFlag(a)&&a.by===myId&&a.status==="done").map(f=>({k:f.id+":done",t:"Your flag was resolved",b:f.reply||f.reason||""}));
   const notes=myNotices().map(m=>({k:"e:"+m.id,t:m.title||"Update",b:m.text}));
@@ -3752,6 +3785,7 @@ function renderDay(v){const d=TODAY(),att=ATT[d]||{},hd=att.huddle,wr=att.wrap,r
   side.append(bcard("Today",()=>daySheet("Meetings & reminders",()=>secMeet(d)),ml.box,{chip:ml.n?String(ml.n):"Clear"}));
   const heads=h("div",{class:"stack",style:"gap:4px"});
   fl.forEach(f=>heads.append(h("button",{type:"button",class:"hline bad",onclick:()=>daySheet("Flags",()=>h("div",{class:"stack"},myAlertFlags().map(flagCard)))},"🚩 "+(f.reason||"Problem")+(f.jobId?" · "+jobName(f.jobId):""))));
+  if(MGR())helpersEnding().forEach(tc=>heads.append(h("button",{type:"button",class:"hline warn",onclick:()=>helperEndSheet(tc)},"⏳ "+tc.name+" (helper) "+helperEndTxt(tc)+" · extend?")));
   P.behind.forEach(([j,f])=>heads.append(h("button",{type:"button",class:"hline warn",onclick:()=>{crewSeg="stats";setTab("crew",true);}},"⏱ "+j.name+" · "+f.late+" days behind")));
   if(P.ndi.short)heads.append(h("button",{type:"button",class:"hline warn",onclick:()=>{mode="day";cursor=parseD(P.nd);setTab("board",true);}},"👥 "+fmtS(P.nd,{weekday:"long"})+": "+P.ndi.avail+" available, "+P.ndi.need+" needed"));
   P.soon.forEach(j=>{const n=prepItems(j).length;heads.append(h("button",{type:"button",class:"hline"+(n?" warn":""),onclick:()=>daySheet("Plan ahead",()=>secPlan(d))},"🚀 "+j.name+" starts "+fmtS(j.start,{weekday:"short",month:"short",day:"numeric"})+(n?" · "+n+" to prep":" · ready ✓")));});
@@ -4719,6 +4753,7 @@ function renderCrew(v){
     const c=h("button",{class:"card",type:"button",onclick:()=>techForm(tc)},h("div",{class:"rail "+(offNow?"bad":a?"p"+priOf(a):"plain")}),
       h("h3",{},tc.name," ",tc.role?h("span",{class:"pill plain"},tc.role):null,tc.helper&&!helperDone(tc)?h("span",{class:"pill likely"},"Helper"+(tc.until?" thru "+fmtS(tc.until):"")):null),
       h("div",{class:"side"},MGR()&&tc.active!==false&&!helperDone(tc)&&rechargeUsed(tc.id,TODAY().slice(0,7))>0?rechargeChip(tc.id):null,
+        MGR()&&helpersEnding().includes(tc)?h("span",{class:"btn small",role:"button",tabindex:"0",style:"text-transform:none;letter-spacing:0",onclick:e=>{e.stopPropagation();helperEndSheet(tc);}},"⏳ Ends "+fmtS(tc.until,{month:"short",day:"numeric"})+" · decide"):null,
         MGR()&&(tc.active===false||helperDone(tc))?h("span",{class:"btn ghost small",role:"button",tabindex:"0",style:"text-transform:none;letter-spacing:0",onclick:e=>{e.stopPropagation();backOnCrew(tc);}},"↩ Back on the crew"):null),
       h("div",{class:"meta",style:offNow||!a?"":"color:var(--ink)"},status));
     const sk=skillsOf(tc);if(sk.length)c.append(h("div",{class:"meta"},sk.slice(0,3).join(" · ")+(sk.length>3?" +"+(sk.length-3):"")));return c;};
