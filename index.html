@@ -1067,6 +1067,7 @@ button.mgall:hover{border-color:var(--accent);color:var(--accent)}.mgall.done{bo
 .mgt tr.rdone .mgname strong{color:var(--ok)}
 .mgkey{font-size:.74rem}
 @media(max-width:560px){.mgb{width:38px;height:38px}.mgt .mgc0{min-width:104px;max-width:130px}}
+@media(max-width:520px){.bhold .bt{display:none}}
 </style>
 <link rel="stylesheet" href="theme.css">
 </head>
@@ -4090,7 +4091,7 @@ function assignRow(x,d,ap){const pr=taskProg(x.job,x.task),g=x.task&&needTotal(x
         x.task&&needTotal(x.task)?h("small",{class:g.length?"needwarn":"needok"}," · 👥 "+x.ids.length+"/"+needTotal(x.task)+(g.length?" ⚠":" ✓")):null,
         stale?h("small",{class:"needwarn",title:lm?"No check-offs since "+fmtS(iso(new Date(lm)),{month:"short",day:"numeric"}):"Nothing checked off yet"}," · ⚠ no check-offs"):null),
       pr?h("span",{class:"mbar"},h("span",{class:"bar"},h("i",{style:"width:"+pr.pct+"%"})),h("b",{},pr.pct+"%")):h("span")),
-    h("span",{class:"bact"},x.ids.length?h("button",{type:"button",class:"btn ghost small",onclick:()=>pickTarget(x.ids[x.ids.length-1])},"Move"):null,h("button",{type:"button",class:"btn small"+(x.ids.length?" ghost":""),"aria-label":"Add people",onclick:()=>pickTech(x)},"＋")));}
+    h("span",{class:"bact"},MGR()&&!isQuick(x.job)?h("button",{type:"button",class:"btn ghost small bhold",title:"Put "+(x.task?"this task":"this job")+" on hold so other work comes first","aria-label":"Put on hold",onclick:()=>holdForm(x.job,x.task||null)},"⏸",h("span",{class:"bt"}," Hold")):null,x.ids.length?h("button",{type:"button",class:"btn ghost small",onclick:()=>pickTarget(x.ids[x.ids.length-1])},"Move"):null,h("button",{type:"button",class:"btn small"+(x.ids.length?" ghost":""),"aria-label":"Add people",onclick:()=>pickTech(x)},"＋")));}
 function meetList(d,max){const rs=remsOn(d),late=S.messages.filter(m=>isNote(m)&&m.remindOn&&m.remindOn<d&&!m.done),all=[...late,...rs];
   const mb=h("div",{class:"stack",style:"gap:6px"});
   all.slice(0,max||99).forEach(m=>mb.append(h("div",{class:"arow"+(m.kind==="meeting"?" meet":"")+(m.remindOn<d?" warn":"")},h("label",{class:"check",style:"align-items:flex-start;gap:10px"},h("input",{type:"checkbox","aria-label":"Done",onchange:async()=>{try{await db.collection("messages").doc(m.id).update({done:true,doneBy:myId||"",doneAt:Date.now()});}catch(e){writeErr(e);}}}),
