@@ -1413,7 +1413,7 @@ function taskCabs(j,t){const cs=cablesOf(j);if(!t||!cs.length)return cs;const sc
     const n=normT(p.name);if(n){let g=cs.filter(c=>normT(c.name)===n);if(g.length)return g;g=cs.filter(c=>normT(c.rack)===n);if(g.length)return g;}}
   return cs;}
 /* {cables, steps} a task stands for, or null when it isn't tied to cables. Its check-offs ARE those cable marks. */
-function taskLink(j,t){if(!t||!cablesOf(j).length)return null;const cabs=taskCabs(j,t),st=t.allSteps?null:stepForTask(j,t),sub=cabs.length<cablesOf(j).length;
+function taskLink(j,t){if(!t||t.noLink||!cablesOf(j).length)return null;const cabs=taskCabs(j,t),st=t.stepId?(stepsOf(j).find(x=>x.id===t.stepId)||null):t.allSteps?null:stepForTask(j,t),sub=cabs.length<cablesOf(j).length;
   if(!st&&!sub)return null;const steps=st?[st]:nonScan(j);if(!steps.length||!cabs.length)return null;return {cables:cabs,steps,step:st};}
 function linkLeft(j,L){return L?L.cables.filter(c=>!L.steps.every(st=>markOf(j,c.id,st.id))):[];}
 /* Done on a task = its cables' steps get marked too (asks first). Returns false if they cancel. */
@@ -4174,12 +4174,12 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
     cs=viewSort(j,cs,V);
     if(!ss.length){tableBox.append(h("div",{class:"status"},"This job has no steps yet. Edit the job to add them."));return;}
     const short=n=>{const w=String(n||"").replace(/enclosure/i,"encl.").replace(/scanned/i,"scan");return w.length>12?w.slice(0,11)+"…":w;};
-    const tbl=h("table",{class:"mgt"}),thr=h("tr",{},h("th",{class:"mgc0"},"Cable"),ss.map(st=>h("th",{class:st.id===focus?"focus":"",title:st.name},short(st.name))));
+    const tbl=h("table",{class:"mgt"}),thr=h("tr",{},h("th",{class:"mgc0"},isRackJob(j)?"Rack":"Cable"),ss.map(st=>h("th",{class:st.id===focus?"focus":"",title:st.name},short(st.name))));
     tbl.append(h("thead",{},thr));const tb=h("tbody");tbl.append(tb);
     const gcol=V.group==="none"?null:vcol(V.group)||(V.group==="rack"?{l:"cabinet",get:c=>c.rack||""}:null),gnone=gcol?"No "+gcol.l.toLowerCase():"";
     const groups=new Map();cs.forEach(c=>{const k=gcol?gcol.get(c)||"":"";if(!groups.has(k))groups.set(k,[]);groups.get(k).push(c);});
     if(gcol&&V.sort!==V.group){const ks=[...groups.keys()].sort((a,b)=>natCmp(a,b));const g2=new Map();ks.forEach(k=>g2.set(k,groups.get(k)));groups.clear();g2.forEach((v,k)=>groups.set(k,v));}
-    const subOf=c=>{const out=V.show.map(k=>{const col=vcol(k);let v=col?col.get(c):"";if(k==="pull"&&v)v=String(v).split(" · ").pop();if(k==="len"&&v&&/^\d+(\.\d+)?$/.test(v))v+=" ft";return v;}).filter(Boolean);return out.length?out.join(" · "):"";};
+    const subOf=c=>{if(isRackJob(j)&&c.label&&!V.show.includes("label"))return ["🏷 "+c.label].concat(V.show.map(k=>{const col=vcol(k);return col?col.get(c):"";}).filter(Boolean)).join(" · ");const out=V.show.map(k=>{const col=vcol(k);let v=col?col.get(c):"";if(k==="pull"&&v)v=String(v).split(" · ").pop();if(k==="len"&&v&&/^\d+(\.\d+)?$/.test(v))v+=" ft";return v;}).filter(Boolean);return out.length?out.join(" · "):"";};
     const who=m=>(m.by?realName(m.by):"someone")+(m.at?", "+fmt(new Date(m.at),{month:"short",day:"numeric"})+" "+fmtTime(m.at):"");
     const cell=(c,st)=>{const m=markOf(j,c.id,st.id),parts=partsOf(j,c.id,st.id),isScan=scanSet.has(st.id),isBulk=bulk.has(st.id)||isSplit(st);
       const cls="mgb"+(m?" done":parts.length?" part":"")+(isScan?" scan":"")+(st.id===focus?" focus":"");
@@ -5862,7 +5862,9 @@ function jobEditMenu(j){if(!j)return;if(!MGR()){jobForm(j);return;}const go=f=>(
     opt("👷","Crew","Add or move people · "+crewN+" on it now",()=>jobForm(j,"crew"),true),
     opt("📋","Tasks & phases",tk.length?nd+"/"+tk.length+" done · add, rename, reorder":"Add tasks",()=>jobForm(j,"tasks")),
     opt("📝","Details","Name, dates, how long, techs needed, priority, tools, notes",()=>jobForm(j,"details")),
-    cabsOf(j).length?opt("🗂","Set up by cabinet & system",phasesOf(j).some(p=>p.cab)?"Rebuild: each cabinet with its own systems":"Each cabinet gets its own BMS, Cameras, WAPs…",()=>organizeByCabinet(j),!phasesOf(j).some(p=>p.cab)):null,
+    isRackJob(j)?opt("🗄","Racks & labels",cn+" racks · "+stepsOf(j).map(x=>x.name).join(" / "),()=>rackSetupSheet(j.id),true):null,
+    !isRackJob(j)&&!cn&&cabsOf(j).length?opt("🗄","Make it a rack install","Racks + labels, and just Set / Label (/ Verify) tasks. No systems.",()=>rackSetupSheet(j.id)):null,
+    !isRackJob(j)&&cabsOf(j).length?opt("🗂","Set up by cabinet & system",phasesOf(j).some(p=>p.cab)?"Rebuild: each cabinet with its own systems":"Each cabinet gets its own BMS, Cameras, WAPs…",()=>organizeByCabinet(j),!phasesOf(j).some(p=>p.cab)):null,
     opt("🗄","Cabinets",cabsOf(j).length?cabsOf(j).join(", "):"IDFs, racks or rooms this job feeds",()=>cabinetsForm(j)),
     cabsOf(j).length>1?opt("🧩","Sections (A / B)",sectionsOf(j).length?sectionsOf(j).map(x=>x.name+(secHeld(j,x)?" (on hold)":"")).join(", "):"Split the job into areas that can go on hold by themselves",()=>sectionsSheet(j.id)):null,
     opt("🏷","Load label workbook",cn?"Add or update labels from the Excel file":"Excel file with a sheet per cabinet and system",()=>cableJobSetup(j),!cn),
@@ -9523,8 +9525,8 @@ function elevView(j,rid,s){const wrap=h("div",{class:"stack",style:"gap:8px"}),e
    → steps each rack goes through → crew → review.
    Saved as kind:"racks": each rack is an item in job.cables {name:label, rack:row name, pos, note}, rows are job.cabinets,
    one phase "Set racks" with a task per row (scope {rack:row}), so the cable tracker / checkoffs work as-is. */
-const RACK_STEPS_DEFAULT=["Set in place","Level & bolt down","Ground / bond","Label"];
-const RACK_STEP_SUGG=["Set in place","Level & bolt down","Ground / bond","Label","Ladder rack","Doors & panels","Power strips","Cable managers","Inspected"];
+const RACK_STEPS_DEFAULT=["Set rack","Label"];
+const RACK_STEP_SUGG=["Set rack","Label","Verify","Set in place","Level & bolt down","Ground / bond","Label","Ladder rack","Doors & panels","Power strips","Cable managers","Inspected"];
 function rackInit(){let st=RACK_STEPS_DEFAULT;try{const x=JSON.parse(localStorage.getItem("rackSteps")||"null");if(Array.isArray(x)&&x.length)st=x;}catch(e){}
   return {projId:"",locIdx:"",zone:"",count:0,prints:[],labels:[],labSrc:"",rowN:1,perRow:0,startNo:1,prefix:"Row ",rows:[],rowsEdited:false,types:[],steps:st.map(n=>({name:n}))};}
 /* labels from a sheet: first filled cell of each row is the label, the rest is kept as a note. A header row is skipped. */
@@ -9645,6 +9647,45 @@ function rackScreen(scr,W,body_,u){let body;const R=W.rk,{q,nav,next,draw}=u;
   if(scr==="rkSteps"){body.append(...q("What does each rack go through?","Every rack gets these steps. The crew checks them off rack by rack, or a whole row at once."),
       stepListEditor(R.steps,RACK_STEP_SUGG),
       nav("Next",()=>{if(!R.steps.length){toast("Add at least one step");return false;}}));return;}}
+/* rack install tasks: one per step ("Set racks", "Label racks", "Verify racks"), each covers every rack */
+const rackTaskName=n=>/rack/i.test(n)?n.replace(/\brack\b/i,"racks"):n+" racks";
+/* racks of a rack-install job (for copying into a pull job later): every rack item's name, in order */
+const rackNamesOf=j=>cablesOf(j).map(c=>c.name).filter(Boolean);
+/* Racks & labels: turn a job into (or edit) a rack install — racks with labels, steps Set / Label / (Verify), one task per step.
+   Cabinet/system tasks that aren't done are removed (version saved first); done tasks stay in history. */
+function rackSetupSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())return;const isR=isRackJob(j0);
+  const start=isR?cablesOf(j0).map(c=>c.name+(c.label?"\t"+c.label:"")):cabsOf(j0);
+  const ta=h("textarea",{rows:"10",placeholder:"One rack per line. Add its label after a tab (paste 2 columns from Excel), or a run: KNC3A-L1-43-G to 75",style:"font-family:var(--mono,monospace);font-size:.85rem"});ta.value=start.join("\n");
+  const cnt=h("div",{class:"status"});
+  const parse=()=>{const out=[],seen=new Set();ta.value.split(/\r?\n/).forEach(l=>{const cells=l.split(/\t|\s{2,}|\s*[|;]\s*/).map(x=>x.trim()).filter(Boolean);if(!cells.length)return;
+      const sr=cells.length===1?cabSeries(cells[0]):null;(sr||[cells[0]]).forEach(n=>{if(seen.has(n))return;seen.add(n);out.push({name:n,label:sr?"":(cells[1]||"")});});});return out;};
+  const upd=()=>{const r=parse();cnt.textContent=r.length+" rack"+(r.length===1?"":"s")+(r.some(x=>x.label)?" · "+r.filter(x=>x.label).length+" with a label":"");};ta.addEventListener("input",upd);upd();
+  const have=new Set(stepsOf(j0).map(x=>x.name.toLowerCase()));
+  const picks=[["Set rack",true],["Label",true],["Verify",have.has("verify")]].map(([n,on])=>{const cb=h("input",{type:"checkbox",checked:isR?have.has(n.toLowerCase())||(!stepsOf(j0).length&&on):on});return {n,cb};});
+  const sysT=tasksOf(j0).filter(t=>!t.doneOn&&t.scope&&t.scope.type).length;
+  openSheet(isR?"Racks & labels · "+j0.name:"Make it a rack install · "+j0.name,[
+    h("div",{class:"field full"},h("label",{},"Racks"),ta,cnt,h("div",{class:"status",style:"font-size:.8rem"},"The first column is the rack (where it sits), the second its label. Check-offs stay with a rack as long as its name doesn't change.")),
+    h("div",{class:"field full"},h("label",{},"Tasks (one per step, each covers every rack)"),h("div",{class:"chips",style:"gap:8px"},picks.map(x=>h("label",{class:"check"},x.cb,x.n==="Set rack"?" Set racks":" "+x.n+" racks")))),
+    !isR&&sysT?h("p",{class:"status full",style:"margin:0"},"The "+sysT+" open cabinet/system tasks (BMS, Cameras, WAPs…) come off this job. A copy is saved first, and done tasks stay in its history."):null,
+    h("p",{class:"status full",style:"margin:0"},"Later, a pull job can copy these racks: new job → cabinets → 📥 From a rack job.")],
+    async()=>{const j=S.jobs.find(x=>x.id===jid);if(!j)return;const racks=parse();if(!racks.length){toast("Add at least one rack");return false;}
+      const want=picks.filter(x=>x.cb.checked).map(x=>x.n);if(!want.length){toast("Pick at least one step");return false;}
+      const nid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+      await saveVersion(j,"Before: racks & labels");
+      const oldSt=stepsOf(j),steps=want.map(n=>oldSt.find(x=>x.name.toLowerCase()===n.toLowerCase())||{id:nid("s"),name:n});
+      if(isR)oldSt.forEach(x=>{if(!steps.includes(x)&&!["set rack","label","verify"].includes(x.name.toLowerCase()))steps.push(x);});
+      const oldC=cablesOf(j),cables=racks.map(r=>{const o=oldC.find(c=>c.name===r.name);const c=Object.assign({},o||{id:nid("c"),rack:""},{name:r.name});if(r.label)c.label=r.label;else delete c.label;return c;});
+      let tasks=tasksOf(j).filter(t=>t.doneOn||!(t.scope&&t.scope.type)),phases=phasesOf(j).filter(p=>!p.cab||tasks.some(t=>t.phase===p.id));
+      let ph=phases.find(p=>p.name==="Rack install");if(!ph){ph={id:nid("p"),name:"Rack install",afterPrev:false};phases=[ph].concat(phases);}
+      /* open tasks named like a step (Set, Label…) are replaced by the step tasks */
+      tasks=tasks.filter(t=>t.doneOn||t.stepId||!steps.some(st=>stem(st.name)===stem(t.name)));
+      /* old finished Set/Label tasks: kept as history in the Rack install phase, no longer tied to the racks */
+      tasks=tasks.map(t=>t.doneOn&&!t.stepId&&!t.noLink&&steps.some(st=>stem(st.name)===stem(t.name)||stem(t.name)===stem(st.name.split(" ")[0]))?Object.assign({},t,{phase:ph.id,noLink:true}):t);
+      steps.forEach(st=>{if(!tasks.some(t=>t.stepId===st.id&&!t.doneOn))tasks.push({id:nid("t"),name:rackTaskName(st.name),stepId:st.id,phase:ph.id,doneOn:"",after:[],startedOn:"",crew:[],crewLog:{},addedBy:myId||"",addedAt:Date.now()});});
+      tasks=tasks.filter(t=>!t.stepId||steps.some(st=>st.id===t.stepId)||t.doneOn);
+      phases=phases.filter(p=>p===ph||tasks.some(t=>t.phase===p.id));
+      try{await db.collection("jobs").doc(jid).update({kind:"racks",scope:j.scope||"Rack install",cables,steps,tasks,phases,cabinets:[],keepStepTasks:true,updatedAt:Date.now()});
+        logEvent("Racks & labels: "+j.name+" ("+cables.length+" racks, "+want.join(" / ")+")",{ev:"cables",jobId:jid});toast(cables.length+" racks · "+want.length+" task"+(want.length>1?"s":""));}catch(e){writeErr(e);return false;}});}
 function rackReview(W){const R=W.rk,pl=rackPlan(R),rows=R.rows.filter(r=>r.n>0);
   return h("div",{class:"panel stack",style:"gap:6px"},
     h("div",{},h("strong",{},W.name)," · starts "+fmtS(W.start)+" · about "+W.weeks+" week"+(W.weeks>1?"s":"")),
@@ -9659,8 +9700,8 @@ async function rackCreate(W){if(!db)return;const R=W.rk,pl=rackPlan(R);const nid
   const rows=R.rows.filter(r=>r.n>0).map(r=>r.name.trim());
   const steps=R.steps.map(x=>({id:nid("s"),name:x.name.trim()})).filter(x=>x.name);
   try{localStorage.setItem("rackSteps",JSON.stringify(steps.map(x=>x.name)));}catch(e){}
-  const ph={id:nid("p"),name:"Set racks",afterPrev:false};
-  const tasks=rows.map(rw=>({id:nid("t"),name:rw,phase:ph.id,scope:{rack:rw},doneOn:"",after:[],startedOn:"",crew:[],crewLog:{},addedBy:myId||"",addedAt:Date.now()}));
+  const ph={id:nid("p"),name:"Rack install",afterPrev:false};
+  const tasks=steps.map(st=>({id:nid("t"),name:rackTaskName(st.name),stepId:st.id,phase:ph.id,doneOn:"",after:[],startedOn:"",crew:[],crewLog:{},addedBy:myId||"",addedAt:Date.now()}));
   const cables=pl.racks.map(x=>{const o={id:nid("c"),name:x.name,rack:x.row,pos:x.pos};if(x.type)o.type=x.type;if(x.note)o.note=x.note;return o;});
   const p=projById(R.projId),locs=p&&Array.isArray(p.locs)?p.locs:[],loc=R.locIdx!==""&&locs[+R.locIdx]?locs[+R.locIdx]:null;
   const body_={name:W.name.trim(),start:W.start||TODAY(),days:0,weeks:W.weeks,phases:[ph],tasks,crew:[...W.crew],projectId:p?p.id:"",loc,site:loc?locLabel(loc):R.zone.trim(),zone:R.zone.trim(),
@@ -9699,7 +9740,12 @@ function cabinetEditor(list,onChange){const box=h("div",{class:"stack",style:"ga
       const go=()=>{const v=upto.value.trim();if(!v)return;inp.value=nx+" to "+v;add();};upto.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();go();}});
       tools.append(h("span",{class:"status"},"or fill to"),upto,h("button",{type:"button",class:"btn ghost small",onclick:go},"Fill"));}
     if(list.length>1)tools.append(h("button",{type:"button",class:"linkbtn",style:"margin-left:auto",onclick:()=>{if(confirm("Remove all "+list.length+" cabinets from this list?")){list.splice(0);draw();onChange&&onChange();}}},"Remove all"));}
-  box.append(chips,h("div",{style:"display:flex;gap:6px"},inp,h("button",{type:"button",class:"btn ghost small",onclick:add},"Add")),tools,
+  const rj=(S.jobs||[]).filter(x=>isRackJob(x)&&rackNamesOf(x).length);
+  const fromRack=rj.length?h("button",{type:"button",class:"btn ghost small",onclick:()=>{const pick=h("select",{"aria-label":"Rack job"},rj.sort((a,b)=>(a.doneOn?1:0)-(b.doneOn?1:0)).map(x=>h("option",{value:x.id},x.name+" · "+rackNamesOf(x).length+" racks"+(x.doneOn?" · done":""))));
+      const host=h("div",{class:"panel stack",style:"gap:6px;padding:10px"},h("strong",{},"Copy the racks from a rack install job"),pick,h("div",{style:"display:flex;gap:6px"},
+        h("button",{type:"button",class:"btn small",onclick:()=>{const x=rj.find(y=>y.id===pick.value);if(!x)return;let n=0;rackNamesOf(x).forEach(r=>{if(!list.includes(r)){list.push(r);n++;}});host.remove();draw();onChange&&onChange();toast(n+" rack"+(n===1?"":"s")+" added from "+x.name);}},"Add them"),
+        h("button",{type:"button",class:"btn ghost small",onclick:()=>host.remove()},"Cancel")));box.insertBefore(host,box.children[2]||null);}},"📥 From a rack job"):null;
+  box.append(chips,h("div",{style:"display:flex;gap:6px;flex-wrap:wrap"},inp,h("button",{type:"button",class:"btn ghost small",onclick:add},"Add"),fromRack),tools,
     h("div",{class:"status",style:"font-size:.8rem"},"Tip: type the first name and “to 75” (KNC3A-L1-43-G to 75) to add the whole run. After each Add the next number is filled in, so Enter keeps going."));draw();return box;}
 function cabinetsForm(j){const list=cabsOf(j);
   openSheet("Cabinets · "+j.name,[h("div",{class:"field full"},h("p",{class:"status",style:"margin:0"},"The IDFs, racks or rooms this job feeds. Cabinets that already have cables on them come back automatically."),cabinetEditor(list))],
