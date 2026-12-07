@@ -356,6 +356,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .cgb{width:38px;height:34px;border:1.5px solid var(--line);border-radius:8px;background:var(--panel);font-weight:800;color:#fff}
 .cgb.on{background:var(--accent);border-color:var(--accent)}
 .cgfloat{display:inline-block;width:26px;height:26px;line-height:26px;border-radius:50%;color:var(--muted)}.cgfloat.on{color:var(--ok);font-weight:800}
+.seccard{cursor:pointer}.seccard:hover{border-color:var(--accent)}
 .fvbar{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:0 0 10px;border:1px solid var(--accent);border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);font-size:.88rem;font-weight:600}
 .fvbar.off{border-style:dashed;background:none;font-weight:500}
 .fvhid{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:10px 0;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:.86rem}
@@ -2539,7 +2540,8 @@ function focusSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())retu
   openView("🎯 Pull just these cables · "+j0.name,[box]);draw();}
 async function endFocus(jid,why){const j=S.jobs.find(x=>x.id===jid);if(!j)return;
   try{const fo=j.focus,now=Date.now(),rel=focusHeldTasks(j).length;
-    const tasks=tasksOf(j).map(t=>t.hold&&t.hold.focus?Object.assign({},t,{hold:null,holdLog:[...(t.holdLog||[]),Object.assign({},t.hold,{resumedAt:now,resumedBy:myId||""})]}):t);
+    const tasks=tasksOf(j).map(t=>{if(!(t.hold&&t.hold.focus))return t;const sid=t.secHold||((secOfTask(j,t)||{}).id),sh=sid&&(j.secHolds||{})[sid];
+      return Object.assign({},t,{hold:sh?Object.assign({},sh,{sec:sid}):null,holdLog:[...(t.holdLog||[]),Object.assign({},t.hold,{resumedAt:now,resumedBy:myId||""})]});});
     await db.collection("jobs").doc(jid).update({focus:null,tasks,focusLog:[...(j.focusLog||[]),Object.assign({},fo||{},{endedAt:now,endedBy:myId||"",why:why||"lead"})],updatedAt:now});
     if(j.hold&&j.hold.focus)await resumeHold(Object.assign({},j,{focus:null,tasks}));else toast("Back to the whole job"+(rel?" · "+rel+" task"+(rel>1?"s":"")+" back on":""));
     if(!why)closeSheet();}
@@ -2839,28 +2841,56 @@ function taskRacks(j,t){const p=phasesOf(j).find(x=>x.id===t.phase),sc=scopeOfTa
   return [...r];}
 const secOfTask=(j,t)=>{const rs=taskRacks(j,t);if(!rs.length)return null;const ss=rs.map(r=>secOfCab(j,r));return ss[0]&&ss.every(s=>s&&s.id===ss[0].id)?ss[0]:null;};
 const secTasks=(j,sec)=>tasksOf(j).filter(t=>{const s=secOfTask(j,t);return s&&s.id===sec.id;});
-const secHeld=(j,sec)=>{const o=secTasks(j,sec).filter(t=>!t.doneOn);return o.length>0&&o.every(t=>heldOn(t,TODAY()));};
+const secHoldOf=(j,sec)=>(j.secHolds||{})[sec.id]||null;
+const secHeld=(j,sec)=>{if(secHoldOf(j,sec))return true;const o=secTasks(j,sec).filter(t=>!t.doneOn);return o.length>0&&o.every(t=>t.hold&&t.hold.sec===sec.id);};
 function secProg(j,sec){const cs=cablesOf(j).filter(c=>(sec.cabs||[]).map(String).includes(String(c.rack))),ss=stepsOf(j).filter(st=>!/^scan_/.test(st.id));
   if(cs.length&&ss.length){const tot=cs.length*ss.length,n=cs.reduce((a,c)=>a+ss.filter(st=>markOf(j,c.id,st.id)).length,0);return Math.round(n*100/tot);}
   const tk=secTasks(j,sec);return tk.length?Math.round(tk.filter(t=>t.doneOn).length*100/tk.length):0;}
 async function holdSection(jid,secId,hold,keepOnJob){const j=S.jobs.find(x=>x.id===jid);if(!j)return 0;const sec=sectionsOf(j).find(s=>s.id===secId);if(!sec)return 0;const d=TODAY();
   const ids=new Set(secTasks(j,sec).filter(t=>!t.doneOn&&!heldOn(t,d)).map(t=>t.id));
+  /* tasks already on a priority-cables hold keep it, marked with the section so they stay held when the priority cables end */
+  const fids=new Set(secTasks(j,sec).filter(t=>!t.doneOn&&t.hold&&t.hold.focus).map(t=>t.id));
   const affected=workingOn(j,d).filter(tid=>{const t=taskFor(j,tid,d);return t&&ids.has(t.id);});
   const before=workingOn(j,d).map(tid=>[tid,assignLabel(tid,d)]);
-  const tasks=tasksOf(j).map(t=>ids.has(t.id)?Object.assign({},t,{hold:Object.assign({},hold,{sec:sec.id})}):t);
-  const upd={tasks,updatedAt:Date.now()};
+  const tasks=tasksOf(j).map(t=>ids.has(t.id)?Object.assign({},t,{hold:Object.assign({},hold,{sec:sec.id})}):fids.has(t.id)?Object.assign({},t,{secHold:sec.id}):t);
+  const upd={tasks,["secHolds."+sec.id]:Object.assign({},hold,{sec:sec.id}),updatedAt:Date.now()};
   if(keepOnJob&&affected.length){const jc=crewOn(j,d),add=affected.filter(x=>!jc.includes(x));if(add.length)Object.assign(upd,logChange(j,j.start,endOf(j),d,[...jc,...add],false));}
   await db.collection("jobs").doc(j.id).update(upd);
   logEvent("On hold: "+sec.name+" on "+j.name+" — "+hold.reason+(hold.note?" ("+hold.note+")":""),{ev:"hold",jobId:j.id});
   const sim=Object.assign({},j,upd);
   const msgs=withJob(sim,()=>before.map(([tid,was])=>{const now=assignLabel(tid,d);return now!==was?[tid,sec.name+" on "+j.name+" is on hold. "+(now?"You're now on "+now+".":"You're free. Check with your lead.")]:null;}).filter(Boolean));
   if(msgs.length)notifyTechs(msgs,"On hold");return msgs.length;}
-async function resumeSection(jid,secId){const j=S.jobs.find(x=>x.id===jid);if(!j)return;const sec=sectionsOf(j).find(s=>s.id===secId);if(!sec)return;const now=Date.now(),ids=new Set(secTasks(j,sec).map(t=>t.id));
-  const tasks=tasksOf(j).map(t=>ids.has(t.id)&&!t.doneOn&&t.hold&&t.hold.at?Object.assign({},t,{hold:null,holdLog:[...(t.holdLog||[]),Object.assign({},t.hold,{resumedAt:now,resumedBy:myId||""})]}):t);
-  try{await db.collection("jobs").doc(j.id).update({tasks,updatedAt:now});logEvent("Resumed: "+sec.name+" on "+j.name,{ev:"resume",jobId:j.id});toast(sec.name+" is back on");}catch(e){writeErr(e);}}
+async function resumeSection(jid,secId){const j=S.jobs.find(x=>x.id===jid);if(!j)return;const sec=sectionsOf(j).find(s=>s.id===secId);if(!sec)return;const now=Date.now(),ids=new Set(secTasks(j,sec).map(t=>t.id)),fo=focusOf(j);
+  const tasks=tasksOf(j).map(t=>{if(!ids.has(t.id)||t.doneOn)return t;let x=t;if(x.secHold){x=Object.assign({},x);delete x.secHold;}
+    /* only the section's own hold comes off; priority-cable holds stay (and a task the priority cables don't need goes back to waiting on them) */
+    if(x.hold&&x.hold.at&&!x.hold.focus){const log=[...(x.holdLog||[]),Object.assign({},x.hold,{resumedAt:now,resumedBy:myId||""})];
+      x=Object.assign({},x,{holdLog:log,hold:fo&&!focusKeeps(j,x)?{reason:"Priority cables first",note:"Only the "+fo.ids.length+" priority cable"+(fo.ids.length>1?"s are":" is")+" being worked on this job",at:now,by:myId||"",focus:true}:null});}
+    return x;});
+  try{await db.collection("jobs").doc(j.id).update({tasks,["secHolds."+sec.id]:firebase.firestore.FieldValue.delete(),updatedAt:now});logEvent("Resumed: "+sec.name+" on "+j.name,{ev:"resume",jobId:j.id});toast(sec.name+" is back on");}catch(e){writeErr(e);}}
+/* tap a section card: its cabinets/racks, the cables being worked (some steps done, not all), and who's on its tasks */
+function secView(jid,secId){const draw=()=>{const j=S.jobs.find(x=>x.id===jid),sec=j&&sectionsOf(j).find(s=>s.id===secId);if(!sec)return [h("p",{class:"full"},"This section is gone.")];
+    const d=TODAY(),fv=fview(j),cabs=(sec.cabs||[]).map(String),ss=fv?fv.steps:nonScan(j),all=cablesOf(j).filter(c=>cabs.includes(String(c.rack))),cs=fv?all.filter(c=>fv.ids.has(c.id)):all;
+    const done=c=>ss.every(st=>markOf(j,c.id,st.id)),started=c=>ss.some(st=>markOf(j,c.id,st.id))&&!done(c);
+    const tk=secTasks(j,sec).filter(t=>!t.doneOn),held=secHeld(j,sec),hd=secHoldOf(j,sec),m=MGR();
+    const out=[h("div",{class:"full status"},(fv?"🎯 Priority cables only · ":"")+cs.filter(done).length+"/"+cs.length+" "+(isRackJob(j)?"racks":"cables")+" done · "+cs.filter(started).length+" in progress"+(held?" · ⏸ On hold"+(hd&&hd.reason?": "+hd.reason:""):""))];
+    out.push(h("div",{class:"flabel full"},"Who's on it"));
+    out.push(h("div",{class:"full stack",style:"gap:6px"},tk.length?tk.map(t=>{const who=workingOn(j,d).filter(x=>onTaskNow(j,t,x,d)),pr=taskProg(j,t),hl=heldOn(t,d);
+      return h("button",{type:"button",class:"moreitem",onclick:()=>{closeSheet();openJobTask(j.id,t.id);}},h("span",{},hl?"⏸":"▶"),h("span",{},h("strong",{},t.name),h("small",{},[who.length?"👷 "+crewNames(who):"No one on it",pr?pr.pct+"% · "+pr.left+" left":"",hl?(t.hold||{}).reason||"On hold":""].filter(Boolean).join(" · "))),h("span",{class:"status"},"›"));}):h("div",{class:"status"},"No open tasks in this section.")));
+    out.push(h("div",{class:"flabel full"},isRackJob(j)?"Rows":"Cabinets"));
+    cabs.forEach(cb=>{const g=cs.filter(c=>String(c.rack)===cb),inP=g.filter(started),nd=g.filter(done).length;
+      out.push(h("div",{class:"full panel",style:"padding:10px;display:grid;gap:6px"},
+        h("div",{style:"display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"},h("strong",{},cb),h("span",{class:"status"},nd+"/"+g.length+" done"+(inP.length?" · "+inP.length+" in progress":"")),
+          g.length?h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>markGrid(jid,{cab:cb}),60);}},"Open "+(isRackJob(j)?"racks":"cables")+" ›"):null),
+        inP.length?h("div",{class:"chips",style:"gap:6px"},inP.slice(0,16).map(c=>{const nx=ss.find(st=>!markOf(j,c.id,st.id));return h("button",{type:"button",class:"chipbtn",title:"Next: "+(nx?nx.name:""),onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,c.name),60);}},c.name+(nx?" · next "+nx.name:""));}),inP.length>16?h("span",{class:"status"},"+"+(inP.length-16)+" more"):null):h("div",{class:"status"},g.length?"Nothing in progress here right now.":"No "+(isRackJob(j)?"racks":"cables")+" in this one"+(fv?" for the priority cables":"")+".")));});
+    if(m&&!j.doneOn)out.push(h("div",{class:"full",style:"display:flex;gap:8px;flex-wrap:wrap"},held?h("button",{type:"button",class:"btn",onclick:()=>{closeSheet();resumeSection(jid,secId);}},"▶ Resume "+sec.name):h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(()=>secHoldForm(jid,secId),60);}},"⏸ Hold "+sec.name)));
+    return out;};
+  const j=S.jobs.find(x=>x.id===jid),sec=j&&sectionsOf(j).find(s=>s.id===secId);if(!sec)return;
+  const box=h("div",{class:"full stack",style:"gap:8px"}),fill=()=>{box.textContent="";draw().forEach(n=>box.append(n));};fill();
+  openView(sec.name+" · "+j.name,[box]);liveSheet=fill;}
 function secHoldForm(jid,secId){const j=S.jobs.find(x=>x.id===jid),sec=j&&sectionsOf(j).find(s=>s.id===secId);if(!sec)return;
+  const pri=focusOf(j)?secTasks(j,sec).filter(t=>!t.doneOn&&!heldOn(t,TODAY())&&focusKeeps(j,t)).length:0;
   const n=secTasks(j,sec).filter(t=>!t.doneOn).length,keep=h("input",{type:"checkbox",id:"shKeep"});keep.checked=true;
-  openSheet("Hold "+sec.name,[h("p",{class:"status full",style:"margin:0"},h("strong",{style:"color:var(--ink)"},sec.name+" · "+j.name),". "+n+" open task"+(n===1?"":"s")+" in "+(sec.cabs||[]).length+" cabinet"+((sec.cabs||[]).length===1?"":"s")+" go on hold. The rest of the job keeps going."),
+  openSheet("Hold "+sec.name,[h("p",{class:"status full",style:"margin:0"},h("strong",{style:"color:var(--ink)"},sec.name+" · "+j.name),". "+n+" open task"+(n===1?"":"s")+" in "+(sec.cabs||[]).length+" cabinet"+((sec.cabs||[]).length===1?"":"s")+" go on hold. The rest of the job keeps going."+(focusOf(j)?(pri?" ⚠ "+pri+" of them "+(pri>1?"are":"is")+" for the priority cables: they stop too.":" Tasks waiting on the priority cables stay on hold after the priority cables are done."):"")),
     field({id:"shReason",label:"Why",type:"select",value:"Area not ready",options:HOLD_REASONS,full:true}),
     field({id:"shNote",label:"Details (optional)",value:"",full:true,placeholder:"e.g. GC hasn't turned over this side yet"}),
     h("label",{class:"check full",for:"shKeep",style:"text-transform:none;letter-spacing:0"},keep,"Keep everyone on this job: they move to the other sections' work instead of going free")],
@@ -2893,8 +2923,9 @@ function sectionsSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0)return;co
 /* the strip on a job: each section with progress and hold / resume */
 function sectionStrip(j,d){const fv=fview(j),ss=sectionsOf(j).filter(s=>!fv||(s.cabs||[]).some(cb=>fv.racks.has(String(cb)))),m=MGR();if(fv&&!ss.length)return null;if(!ss.length){return m&&!j.doneOn&&cabsOf(j).length>1?h("div",{class:"phasehd",style:"display:flex;justify-content:flex-end"},h("button",{type:"button",class:"linkbtn",onclick:()=>sectionsSheet(j.id)},"🧩 Split into sections (A / B)")):null;}
   return h("div",{class:"secstrip"},h("div",{class:"phasehd",style:"display:flex;justify-content:space-between;align-items:center;gap:8px"},h("span",{},"Sections"),m&&!j.doneOn?h("button",{type:"button",class:"linkbtn",onclick:()=>sectionsSheet(j.id)},"✏️ Edit sections"):null),
-    h("div",{class:"secgrid"},ss.map(s=>{const held=secHeld(j,s),pct=fv?(()=>{const g=fv.cabs.filter(c=>(s.cabs||[]).map(String).includes(String(c.rack))),r=g.length?fvProg(j,Object.assign({},fv,{cabs:g})):null;return r?r.pct:secProg(j,s);})():secProg(j,s),hd=held?(secTasks(j,s).find(t=>t.hold&&t.hold.at)||{}).hold:null;
-      return h("div",{class:"seccard"+(held?" held":"")+(pct>=100?" fin":"")},
+    h("div",{class:"secgrid"},ss.map(s=>{const held=secHeld(j,s),pct=fv?(()=>{const g=fv.cabs.filter(c=>(s.cabs||[]).map(String).includes(String(c.rack))),r=g.length?fvProg(j,Object.assign({},fv,{cabs:g})):null;return r?r.pct:secProg(j,s);})():secProg(j,s),hd=held?(secHoldOf(j,s)||(secTasks(j,s).find(t=>t.hold&&t.hold.sec===s.id)||{}).hold):null;
+      return h("div",{class:"seccard"+(held?" held":"")+(pct>=100?" fin":""),role:"button",tabindex:"0",title:"See what's being worked on in "+s.name,
+          onclick:e=>{if(e.target.closest("button"))return;secView(j.id,s.id);},onkeydown:e=>{if(e.key==="Enter"&&!e.target.closest("button"))secView(j.id,s.id);}},
         h("div",{class:"sectop"},h("strong",{},s.name),h("span",{class:"cabpct"},held?"⏸ On hold":pct>=100?"✓ Done":pct+"%")),
         h("span",{class:"bar"},h("i",{style:"width:"+pct+"%"})),
         h("small",{class:"status"},(s.cabs||[]).join(", ")+(hd&&hd.reason?" · "+hd.reason:"")),
