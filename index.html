@@ -341,6 +341,10 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .focusrow.on{border-color:var(--accent)}.focusrow span{display:grid}.focusrow input{width:20px;height:20px}
 .techtop{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px}.techq{flex:1 1 240px;min-width:0}
 .mandaybar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px}.mandaybar input[type=date]{width:auto}.mandaybar strong{min-width:7ch}
+.jrow .rankno{display:inline-block;min-width:2.2em;margin-right:6px;font:600 .78rem var(--f-mono,monospace);color:var(--muted);vertical-align:1px}
+.jrow.held{border-color:color-mix(in srgb,var(--over) 45%,var(--line))}.jrow.held .bar i{opacity:.5}
+.jrow .holdnote{grid-column:2/-1;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:4px;padding:6px 10px;border-radius:8px;background:var(--over-soft);border-left:3px solid var(--over);font-size:.86rem}
+.jrow .holdnote small{color:var(--muted)}.heldsep{margin:10px 0 2px;font-size:.78rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .attb.rc{white-space:nowrap}@media (max-width:520px){.attb.rc .rcw{display:none}}.attb.rc[aria-pressed="true"]{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}
 .rollbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:var(--bg);margin-top:4px}
 .movehere{border:1px dashed var(--accent);background:transparent;color:var(--accent);border-radius:8px;padding:7px;font-weight:600;font-size:.85rem;width:100%}
@@ -2082,18 +2086,34 @@ function renderJobs(v){
     v.append(h("h2",{style:"margin:4px 0 6px"},"Jobs"));}
   let list=realJobs().filter(j=>j.start&&(done?!!j.doneOn:!j.doneOn));
   if(done)list.sort((a,b)=>a.doneOn<b.doneOn?1:-1);else list.sort(byPri);
+  /* on hold = whole job held, or every open task held. Held jobs drop below working ones but keep their priority number. */
+  const holdOf=j=>{if(done)return null;if(heldOn(j,t))return {h:j.hold,whole:true};const op=tasksOf(j).filter(x=>taskOpen(x,t));
+    if(op.length&&op.every(x=>heldOn(x,t))){const hs=op.map(x=>x.hold).sort((a,b)=>(b.at||0)-(a.at||0));return {h:hs[0],whole:false,tasks:op};}return null;};
+  const rankNo=new Map();if(!done){list.forEach((j,i)=>rankNo.set(j.id,i+1));const on=list.filter(j=>!holdOf(j)),off=list.filter(j=>holdOf(j));list=[...on,...off];}
   if(done){const qd=quickArchList();if(qd.length)v.append(h("div",{style:"margin-bottom:12px"},quickArchive(qd)));}
   if(!list.length){v.append(h("div",{class:"empty"},h("strong",{},done?"No finished jobs yet":"No open jobs"),done?"Jobs land here when they're marked done.":(MGR()?"Tap “Add job” to put the next one on the board.":"Nothing's on the board yet.")));return;}
   // group by project
   const groups=[],byP={};list.forEach(j=>{const k=j.projectId||"";if(!byP[k]){byP[k]=[];groups.push(k);}byP[k].push(j);});
   groups.forEach(k=>{const pj=projById(k);if(groups.length>1||pj)v.append(h("div",{class:"month",style:"margin-top:10px"},pj?pj.name:"No project"));
-    v.append(h("div",{class:"jlist"},byP[k].map(j=>{const pct=jobPct(j);
+    const firstHeld=byP[k].find(j=>holdOf(j));
+    v.append(h("div",{class:"jlist"},byP[k].map(j=>{const pct=jobPct(j),ho=holdOf(j);
+      if(ho){const x=ho.h||{},by=x.by&&names[x.by]?names[x.by].split(" ")[0]:"";
+        const why=[x.reason||"On hold",x.note].filter(Boolean).join(" — "),when=[x.at?"since "+fmtS(iso(new Date(x.at)),{month:"short",day:"numeric"}):"",by?"by "+by:"",x.resumeOn?"back on "+fmtS(x.resumeOn,{weekday:"short",month:"short",day:"numeric"}):"",ho.whole?"":"all "+ho.tasks.length+" open task"+(ho.tasks.length>1?"s":"")+" held"].filter(Boolean).join(" · ");
+        const resume=async e=>{e.stopPropagation();if(!MGR())return;if(ho.whole)await resumeHold(j);else for(const tk of ho.tasks)await resumeHold(S.jobs.find(y=>y.id===j.id)||j,tk);};
+        return [j===firstHeld&&byP[k].some(y=>!holdOf(y))?h("div",{class:"heldsep"},"⏸ On hold · still in your priority order"):null,
+          h("button",{type:"button",class:"jrow held",onclick:()=>{taskJob=j.id;setTab("tasks",true);}},
+          h("span",{class:"rail p"+priOf(j)}),
+          h("span",{class:"nm"},h("span",{class:"rankno"},"#"+rankNo.get(j.id)),j.name||"Untitled job",h("small",{},[j.scope,j.site].filter(Boolean).join(" · ")||PRI[priOf(j)]+" priority")),
+          h("span",{class:"bar"},h("i",{style:"width:"+(pct||0)+"%"})),
+          h("span",{class:"pct"+(pct==null?" na":"")},pct==null?"—":pct+"%"),
+          h("span",{class:"holdnote"},h("span",{},h("b",{},"⏸ On hold: "),why,when?h("small",{}," · "+when):null),
+            MGR()?h("span",{class:"linkbtn",role:"button",tabindex:"0",onclick:resume},"▶ Resume"):null))];}
       const tags=[readyToClose(j)?(jobFin(j)?"✓ Crew says done":"✓ All tasks done"):"",heldOn(j,t)?"On hold":"",runningLong(j)?"Running long":"",!done&&j.start>t?"Starts "+fmtS(j.start):"",done?"Finished "+fmtS(j.doneOn):""].filter(Boolean).join(" · ");
       return h("button",{type:"button",class:"jrow",onclick:()=>{taskJob=j.id;setTab("tasks",true);}},
         h("span",{class:"rail p"+priOf(j)}),
-        h("span",{class:"nm"},j.name||"Untitled job",h("small",{},tags||[j.scope,j.site].filter(Boolean).join(" · ")||PRI[priOf(j)]+" priority")),
+        h("span",{class:"nm"},!done?h("span",{class:"rankno"},"#"+rankNo.get(j.id)):null,j.name||"Untitled job",h("small",{},tags||[j.scope,j.site].filter(Boolean).join(" · ")||PRI[priOf(j)]+" priority")),
         h("span",{class:"bar"},h("i",{style:"width:"+(pct||0)+"%"})),
-        h("span",{class:"pct"+(pct==null?" na":"")},pct==null?"—":pct+"%"));})));});
+        h("span",{class:"pct"+(pct==null?" na":"")},pct==null?"—":pct+"%"));}).flat().filter(Boolean)));});
 }
 
 /* ===== TASKS (one job at a time, or all open) ===== */
