@@ -335,6 +335,9 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .shortban{font-weight:600}.shorthd{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}.shorthd>div{border:1px solid var(--line);border-radius:10px;padding:8px}.shorthd .big{font-size:1.8rem;font-weight:700}.shorthd .bad{border-color:var(--over);color:var(--over)}.shortrow{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}.shortrow .nm{display:grid}.shortrow select{max-width:220px}@media (max-width:520px){.shortrow{grid-template-columns:auto 1fr}.shortrow select{grid-column:1/-1;max-width:none}}
 .srow{display:flex;gap:10px;align-items:center;text-align:left;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink);cursor:pointer}.srow:hover{border-color:var(--accent)}.srow small{display:block;color:var(--muted)}
 .pageback{display:none;margin-right:8px}.scrim.page{align-items:stretch;background:var(--bg)}.sheet.page{max-width:1400px;max-height:none;height:100%;border-radius:0;margin:0 auto;border:0}.sheet.page .pageback{display:inline-flex}.sheet.page #sheetX{display:none}.sheet.page #sheetTitle{flex:1}
+.fvbar{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:0 0 10px;border:1px solid var(--accent);border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);font-size:.88rem;font-weight:600}
+.fvbar.off{border-style:dashed;background:none;font-weight:500}
+.fvhid{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:10px 0;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:.86rem}
 .focusban{display:grid;gap:8px;padding:10px 12px;border:1px solid var(--accent);border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);margin:6px 0}
 .focusban.done{border-color:var(--line)}.focusacts{display:flex;gap:6px;flex-wrap:wrap}.focusbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .focuslist{display:grid;gap:4px;max-height:46vh;overflow:auto}.focusrow{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
@@ -2142,6 +2145,7 @@ function taskStatus(j,t,d){
   if(!jobOn(j,d))return["planned",j.start>d?"Planned":"Open"];
   return["active","Active"];}
 function cablePill(j,t){const pg=jobProgress(j);if(!pg)return null;const L=t?taskLink(j,t):null;
+  if(!t){const fv=fview(j),fp=fv&&fvProg(j,fv);if(fp)return h("button",{type:"button",class:"tpill cab"+(fp.pct===100?" done":""),title:"Open the priority cables",onclick:e=>{e.stopPropagation();markGrid(j.id);}},"🎯 Priority "+fp.pct+"%");}
   if(L){const n=L.cables.length-linkLeft(j,L).length,done=n===L.cables.length,nm=isRackJob(j)?"Racks ":L.step?L.step.name+" ":"Cables ";
     return h("button",{type:"button",class:"tpill cab"+(done?" done":""),title:"Open these cables",onclick:e=>{e.stopPropagation();markGrid(j.id,{tid:t.id});}},(done?"✓ ":"")+nm+n+"/"+L.cables.length);}
   const lbl=(isRackJob(j)?"Racks ":"Cables ")+pg.pct+"%",done=pg.pct===100;
@@ -2201,7 +2205,8 @@ function taskRow(j,t,d){
       m&&st==="done"?btn("Reopen",()=>reopenTask(j,t)):null,
       m&&st!=="done"?moreBtn(t.name,[st==="active"||st==="planned"?["⚠","Done, leave something open…",()=>doneLeftOpen(j,t)]:null,["✏️","Rename",()=>renameTask(j.id,t.id)],st==="active"&&stepsOf(j).length?["🧩","Who does what",()=>dutySheet(j.id,t.id)]:null,st==="active"?["👷","Change crew",()=>crewForm(j,d)]:null,st==="active"?["⏸","Put on hold",()=>holdForm(j,t)]:null,st==="wait"?["✓","Mark done",()=>taskDone(j,t)]:null]):null));}
 function jobPanel(j){
-  const d=TODAY(),pct=jobPct(j),m=MGR(),pj=projById(j.projectId),pg=jobProgress(j);
+  const fv=fview(j),fpg=fv&&fvProg(j,fv);
+  const d=TODAY(),pct=fpg?fpg.pct:jobPct(j),m=MGR(),pj=projById(j.projectId),pg=fpg?null:jobProgress(j);
   const box=h("div",{class:"dpanel"});
   box.append(h("div",{class:"jhead"},
     h("div",{class:"ttl"},h("div",{},h("h3",{},j.name),h("div",{class:"status"},[pj?pj.name:"",j.site,j.scope,fmtS(j.start)+" – "+fmtS(jobEnd(j)),CONF[j.conf||"likely"]].filter(Boolean).join(" · ")),
@@ -2212,7 +2217,7 @@ function jobPanel(j){
       h("div",{class:"acts"},h("span",{class:"pri-top"},m&&!j.doneOn?priControl(j):h("span",{class:"pill pri"+priOf(j)},PRI[priOf(j)]+" priority")),heldOn(j,d)?h("span",{class:"pill bad"},"Job on hold"):null,runningLong(j)?h("span",{class:"pill bad"},"Running long"):null)),
     pg?h("button",{type:"button",class:"pr prbtn","aria-expanded":String(openSteps.has(j.id)),title:"Show each step",onclick:()=>{openSteps.has(j.id)?openSteps.delete(j.id):openSteps.add(j.id);render();}},
         h("span",{class:"n"},(openSteps.has(j.id)?"▾ ":"▸ ")+"Progress"),h("span",{class:"bar"},h("i",{style:"width:"+(pct||0)+"%"})),h("span",{class:"c"},pct==null?"—":pct+"%"),h("span"))
-      :h("div",{class:"pr"},h("span",{class:"n"},"Progress"),h("span",{class:"bar"},h("i",{style:"width:"+(pct||0)+"%"})),h("span",{class:"c"},pct==null?"—":pct+"%"),h("span")),
+      :h("div",{class:"pr"},h("span",{class:"n"},fpg?"🎯 Priority":"Progress"),h("span",{class:"bar"},h("i",{style:"width:"+(pct||0)+"%"})),h("span",{class:"c"},pct==null?"—":pct+"%"),h("span")),
     pg&&openSteps.has(j.id)?h("div",{class:"prog"},stepsOf(j).map(st=>{const n=stepCount(j,st.id);return h("div",{class:"pr"},h("span",{class:"n",style:"font-weight:400"},st.name),h("span",{class:"bar"},h("i",{style:"width:"+Math.round(n*100/cablesOf(j).length)+"%"})),h("span",{class:"c"},n+"/"+cablesOf(j).length),h("span"));})):null,
     h("div",{class:"acts"},
       m?h("button",{type:"button",class:"btn small",onclick:()=>jobEditMenu(j)},"Edit job"):h("button",{type:"button",class:"btn ghost small",onclick:()=>jobForm(j)},"Job details"),
@@ -2221,12 +2226,14 @@ function jobPanel(j){
       m&&j.doneOn?h("button",{type:"button",class:"btn ghost small",onclick:()=>setDone(j,false)},"Reopen job"):null,
       /* phones: priority sits on this row instead of its own line up top */
       h("span",{class:"pri-bot"},m&&!j.doneOn?(x=>{x.querySelectorAll("[id]").forEach(e=>e.removeAttribute("id"));if(x.id)x.removeAttribute("id");return x;})(priControl(j)):h("span",{class:"pill pri"+priOf(j)},PRI[priOf(j)]+" priority")))));
-  const tk=tasksOf(j),ph=phasesOf(j);
+  const tkAll=tasksOf(j),tk=fv?tkAll.filter(t=>t.doneOn||fvTask(j,t)):tkAll,ph=phasesOf(j);
+  {const fb=fvToggle(j);if(fb)box.insertBefore(fb,box.children[1]||null);}
   if(readyToClose(j))box.append(closePrompt(j));
   {const sst=sectionStrip(j,d);if(sst)box.append(sst);}
   if(MGR()&&isCat6Job(j)&&!dropScanBusy.has(j.id)&&(j.scanCk||j.scanSteps||stepsOf(j).some(st=>/^scan_/.test(st.id)))){dropScanBusy.add(j.id);setTimeout(()=>dropScanSteps(j.id),0);}
   if(needsScan(j)){box.prepend(scanBar(j));if(MGR()&&missingScanSteps(j))setTimeout(()=>ensureScanSteps(S.jobs.find(x=>x.id===j.id)),0);else setTimeout(()=>healScanSteps(S.jobs.find(x=>x.id===j.id)),0);}
   {const cst=ph.some(p=>p.cab)?null:cabinetStrip(j);if(cst)box.append(cst);}
+  const fvHid=fv?tkAll.filter(t=>!t.doneOn&&!tk.includes(t)):[];
   if(!tk.length){box.append(h("div",{class:"empty"},h("strong",{},"No tasks yet"),m?"Edit the job to add tasks, or tap “Standard cable run” in the job form.":"A lead hasn't broken this job into tasks yet."));}
   else{
     const isDone=t=>!!t.doneOn;
@@ -2235,10 +2242,10 @@ function jobPanel(j){
           pc?h("button",{type:"button",class:"linkbtn",style:"color:"+(pc.n===pc.of?"var(--ok)":"var(--muted)"),onclick:()=>cableTracker(j.id,"",pc.cab?{cab:pc.cab}:undefined)},pc.n+"/"+pc.of+" "+itemNoun(j)+(pc.cab?" done":"")+(pc.n===pc.of?" ✓":" ›")):h("span",{style:"color:var(--muted)"},nd+"/"+list.length+" done")),
         open.length?h("div",{class:"tlist"},open.map(t=>taskRow(j,t,d))):h("div",{class:"status",style:"padding:6px 0 10px"},"All done ✓"));};
     /* cabinets: one compact card each (name, progress bar, systems); tap to open its tasks */
-    const cabPh=ph.filter(p=>p.cab&&tk.some(t=>t.phase===p.id));
+    const cabPh=ph.filter(p=>p.cab&&tk.some(t=>t.phase===p.id)&&(!fv||fv.racks.has(String(p.cab))));
     if(cabPh.length){const grid=h("div",{class:"cabgrid"});
       cabPh.forEach(p=>{const list=tk.filter(t=>t.phase===p.id),nd=list.filter(isDone).length,pc=phaseCables(j,p),key=j.id+"|"+p.id,isOpen=openCabs.has(key);
-        const _cg=scopeCables(j,{rack:p.cab}),_ss=stepsOf(j).filter(st=>!/^scan_/.test(st.id)),_tot=_cg.length*_ss.length,pctC=_tot?Math.round(_cg.reduce((a,c)=>a+_ss.filter(st=>markOf(j,c.id,st.id)).length,0)*100/_tot):pc&&pc.of?Math.round(pc.n*100/pc.of):Math.round(nd*100/list.length),all=nd===list.length;
+        const _cg=scopeCables(j,{rack:p.cab}).filter(c=>!fv||fv.ids.has(c.id)),_ss=fv?fv.steps:stepsOf(j).filter(st=>!/^scan_/.test(st.id)),_tot=_cg.length*_ss.length,pctC=_tot?Math.round(_cg.reduce((a,c)=>a+_ss.filter(st=>markOf(j,c.id,st.id)).length,0)*100/_tot):pc&&pc.of?Math.round(pc.n*100/pc.of):Math.round(nd*100/list.length),all=nd===list.length;
         const cHeld=!all&&list.filter(t=>!isDone(t)).every(t=>heldOn(t,d));
         const card=h("div",{class:"cabcard"+(isOpen?" open":"")+(all?" fin":"")+(cHeld?" held":"")});
         card.append(h("button",{type:"button",class:"cabhd","aria-expanded":String(isOpen),onclick:()=>{isOpen?openCabs.delete(key):openCabs.add(key);render();}},
@@ -2257,7 +2264,7 @@ function jobPanel(j){
       if(m&&ph.length>1&&!j.doneOn)box.append(h("div",{class:"phasehd",style:"display:flex;justify-content:space-between;align-items:center;gap:8px"},h("span",{},"Cabinets · in work order"),h("button",{type:"button",class:"linkbtn",onclick:()=>phaseOrder(j.id)},"⇅ Reorder / hold")));
       if(!(m&&ph.length>1&&!j.doneOn))box.append(h("div",{class:"phasehd"},"Cabinets · tap one to open"));box.append(grid);}
     /* phases: one short line each, in work order; tap to open its tasks */
-    const genPh=ph.filter(p=>!cabPh.includes(p)&&!(p.cab&&!tk.some(t=>t.phase===p.id)&&cabPh.some(q=>q.cab===p.cab)));
+    const genPh=ph.filter(p=>!cabPh.includes(p)&&!(p.cab&&!tk.some(t=>t.phase===p.id)&&cabPh.some(q=>q.cab===p.cab))&&(!fv||(p.cab?fv.racks.has(String(p.cab))&&tk.some(t=>t.phase===p.id):tk.some(t=>t.phase===p.id&&!t.doneOn))));
     {const lost=lostPhaseTasks(j);if(m&&lost.length&&!j.doneOn){const pn=[...new Set(lost.map(t=>(ph.find(p=>p.id===t.phase)||{}).name).filter(Boolean))];
       box.append(h("div",{class:"note",style:"border-color:var(--over)"},h("strong",{},"⚠ "+lost.length+" task"+(lost.length===1?"":"s")+" went missing from "+(pn.length===1?"phase ":"phases ")+pn.join(", ")+". "),
         "The app turned tasks named like Pull / Dress / Label into cable steps and took them off the phases. ",
@@ -2296,6 +2303,7 @@ function jobPanel(j){
         pl.append(row);});
       box.append(pl);}
     sect(ph.length?"Other tasks":"Tasks",tk.filter(t=>!ph.some(p=>p.id===t.phase)));
+    if(fvHid.length)box.append(h("div",{class:"fvhid"},h("span",{},"⏸ "+fvHid.length+" other task"+(fvHid.length>1?"s":"")+" on this job "+(fvHid.length>1?"are":"is")+" hidden and on hold until the priority cables are done."),h("button",{type:"button",class:"linkbtn",onclick:()=>{focusAllJob.add(j.id);render();}},"Show them")));
     const done=tk.filter(isDone).sort((a,b)=>(b.doneAt||parseD(b.doneOn).getTime())-(a.doneAt||parseD(a.doneOn).getTime()));
     if(done.length){const nr=done.filter(t=>!t.reviewedAt).length,isOpen=openDoneJobs.has(j.id);
       box.append(h("button",{type:"button",class:"donehd","aria-expanded":String(isOpen),onclick:()=>{isOpen?openDoneJobs.delete(j.id):openDoneJobs.add(j.id);render();}},
@@ -2381,12 +2389,14 @@ async function tbMove(j,t,from,to){const d=TODAY(),jj=S.jobs.find(x=>x.id===j.id
   if(to==="prog"){const who=workingOn(jj,d).filter(x=>onTaskNow(jj,tt,x,d));pickTech({job:jj,task:tt,ids:who});return;}
   if(to==="ready"&&from==="prog"){toast("Move its people with the crew board to free it up");return;}}
 /* Dec 6: job page = two columns. Left: big Cables button + "Now" (active tasks, who's on them, step boxes, next up). Right: the full job panel as before. */
-function cablesBigBtn(j){const cs=cablesOf(j);if(!cs.length)return null;const pg=jobProgress(j),rack=isRackJob(j);
+function cablesBigBtn(j){const cs=cablesOf(j);if(!cs.length)return null;const rack=isRackJob(j),fv=fview(j);
+  if(fv){const pg=fvProg(j,fv);return h("button",{type:"button",class:"bigcab",onclick:()=>markGrid(j.id)},h("span",{class:"bc1"},"🎯 Priority "+(rack?"racks":"cables")+" ("+fv.cabs.length+")"),h("span",{class:"bc2"},pg?pg.pct+"% done through "+focusStepName(j)+" · "+pg.left+" left · open the grid":"Open the grid"),pg?h("span",{class:"bar"},h("i",{style:"width:"+pg.pct+"%"})):null);}
+  const pg=jobProgress(j);
   return h("button",{type:"button",class:"bigcab",onclick:()=>markGrid(j.id)},h("span",{class:"bc1"},(rack?"🗄 Racks":"🧵 Cables")+" ("+cs.length+")"),h("span",{class:"bc2"},pg?pg.pct+"% of steps done · open the grid":"Open the grid"),pg?h("span",{class:"bar"},h("i",{style:"width:"+pg.pct+"%"})):null);}
 function nowCard(j){const d=TODAY(),m=MGR(),tk=tasksOf(j),ph=phasesOf(j);
   let act=tk.filter(t=>taskStatus(j,t,d)[0]==="active");
   if(!act.length&&!j.doneOn){const okT=t=>taskOpen(t,d)&&!heldOn(t,d),cp=ph.find(p=>tk.some(t=>t.phase===p.id&&okT(t)));act=cp?tk.filter(t=>t.phase===cp.id&&okT(t)):tk.filter(okT).slice(0,1);}
-  const next=tk.filter(t=>!act.includes(t)&&taskOpen(t,d)&&!heldOn(t,d)).slice(0,3),held=tk.filter(t=>taskStatus(j,t,d)[0]==="hold");
+  const next=tk.filter(t=>!act.includes(t)&&taskOpen(t,d)&&!heldOn(t,d)).slice(0,3),held0=tk.filter(t=>taskStatus(j,t,d)[0]==="hold"),fv=fview(j),held=fv?held0.filter(t=>!(t.hold&&t.hold.focus)):held0,fHeld=held0.length-held.length;
   const card=h("div",{class:"panel nowcard"},h("div",{class:"nowhd"},h("h2",{},"Now"),h("span",{class:"status"},j.doneOn?"Job closed":act.length?act.length+" active":"Nothing active")));
   {const fb=focusBanner(j);if(fb)card.append(fb);else if(m&&!j.doneOn&&cablesOf(j).length>1)card.append(h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>focusSheet(j.id)},"🎯 Pull just a few cables now, hold the rest…"));}
   if(!act.length)card.append(h("div",{class:"status"},j.doneOn?"This job is done.":"No task is active right now."+(next.length?" Next up is below.":"")));
@@ -2404,6 +2414,7 @@ function nowCard(j){const d=TODAY(),m=MGR(),tk=tasksOf(j),ph=phasesOf(j);
     card.append(row);});
   if(act.length>4)card.append(h("div",{class:"status"},"+"+(act.length-4)+" more active, see the phases on the right"));
   if(next.length)card.append(h("div",{class:"flabel",style:"margin-top:10px"},"Next up"),h("div",{class:"stack",style:"gap:4px"},next.map(t=>{const p=ph.find(x=>x.id===t.phase);return h("div",{class:"nextrow"},h("span",{},t.name),h("span",{class:"status"},p?p.name:""));})));
+  if(fHeld)card.append(h("div",{class:"status",style:"margin-top:8px"},"⏸ "+fHeld+" other task"+(fHeld>1?"s":"")+" waiting for the priority cables (hidden)"));
   if(held.length)card.append(h("div",{class:"flabel",style:"margin-top:10px"},"On hold"),h("div",{class:"stack",style:"gap:4px"},held.map(t=>h("div",{class:"nextrow"},h("span",{},"⏸ "+t.name),h("span",{class:"status"},(t.hold&&t.hold.reason)||""),m?h("button",{type:"button",class:"linkbtn",onclick:()=>resumeHold(j,t)},"Resume"):null))));
   const lo=leftOpenNotes(j),urg=openNotesOf(j).filter(n=>n.sev==="urgent"&&n.kind!=="leftopen");
   if(lo.length||urg.length)card.append(h("button",{type:"button",class:"nowalert",onclick:()=>notesSheet(j.id)},"⚠ "+[lo.length?lo.length+" left open":"",urg.length?urg.length+" urgent note"+(urg.length>1?"s":""):""].filter(Boolean).join(" · ")+" ›"));
@@ -2416,6 +2427,17 @@ function focusSteps(j){const fo=focusOf(j),ss=nonScan(j);if(!fo||!fo.step)return
 function focusLeft(j){const cs=focusCabs(j),ss=focusSteps(j);if(!cs.length||!ss.length)return 0;return cs.reduce((a,c)=>a+ss.filter(st=>!markOf(j,c.id,st.id)).length,0);}
 const focusStepName=j=>{const fo=focusOf(j),st=fo&&fo.step&&stepsOf(j).find(x=>x.id===fo.step);return st?st.name:"all steps";};
 const prioCols=j=>cableCols(j,true).filter(c=>/prio/i.test(c.l)&&c.k!=="name");
+/* job page "priority view": while focus is on, the job page shows only the priority cables, their cabinets, sections, phases and tasks (toggle per job) */
+const focusAllJob=new Set();
+function fview(j){const fo=focusOf(j);if(!fo||focusAllJob.has(j.id)||j.doneOn)return null;const ids=new Set(fo.ids),cabs=focusCabs(j);
+  return {ids,cabs,racks:new Set(cabs.map(c=>String(c.rack||""))),steps:focusSteps(j),has:cs=>cs.some(c=>ids.has(c.id))};}
+function fvProg(j,fv){const ss=fv.steps;if(!fv.cabs.length||!ss.length)return null;const tot=fv.cabs.length*ss.length,done=fv.cabs.reduce((a,c)=>a+ss.filter(st=>markOf(j,c.id,st.id)).length,0);
+  return {done,total:tot,pct:Math.round(done*100/tot),left:fv.cabs.filter(c=>!ss.every(st=>markOf(j,c.id,st.id))).length};}
+/* a task belongs in the priority view when it covers a priority cable on a priority step, or it isn't tied to cables and isn't on a focus hold */
+const fvTask=(j,t)=>!(t.hold&&t.hold.focus)&&focusKeeps(j,t);
+function fvToggle(j){const fo=focusOf(j);if(!fo||j.doneOn)return null;const on=!focusAllJob.has(j.id),fv=fview(j);
+  return h("div",{class:"fvbar"+(on?"":" off")},h("span",{},on?"🎯 Priority view: only the "+fo.ids.length+" priority cable"+(fo.ids.length>1?"s":"")+(fv&&fv.racks.size?" and "+(fv.racks.size===1?"their cabinet":"their "+fv.racks.size+" cabinets"):"")+" are showing.":"Showing the whole job. The priority cables are still the plan."),
+    h("button",{type:"button",class:"linkbtn",onclick:()=>{on?focusAllJob.add(j.id):focusAllJob.delete(j.id);render();}},on?"Show the whole job":"🎯 Back to priority view"));}
 function focusBanner(j){const fo=focusOf(j);if(!fo&&!(j.hold&&j.hold.focus))return null;const m=MGR();
   if(!fo)return h("div",{class:"focusban done"},h("div",{},h("strong",{},"⏸ Rest of the cables on hold"),h("div",{class:"status"},"The priority cables are done. The job isn't counted as behind while it waits.")),
     m?h("button",{type:"button",class:"btn small",onclick:()=>resumeHold(j)},"▶ Back on it"):null);
@@ -2805,9 +2827,9 @@ function sectionsSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0)return;co
     catch(e){writeErr(e);return false;}});
   if(!secs.length&&cabs.length>1)split(2);else draw();}
 /* the strip on a job: each section with progress and hold / resume */
-function sectionStrip(j,d){const ss=sectionsOf(j),m=MGR();if(!ss.length){return m&&!j.doneOn&&cabsOf(j).length>1?h("div",{class:"phasehd",style:"display:flex;justify-content:flex-end"},h("button",{type:"button",class:"linkbtn",onclick:()=>sectionsSheet(j.id)},"🧩 Split into sections (A / B)")):null;}
+function sectionStrip(j,d){const fv=fview(j),ss=sectionsOf(j).filter(s=>!fv||(s.cabs||[]).some(cb=>fv.racks.has(String(cb)))),m=MGR();if(fv&&!ss.length)return null;if(!ss.length){return m&&!j.doneOn&&cabsOf(j).length>1?h("div",{class:"phasehd",style:"display:flex;justify-content:flex-end"},h("button",{type:"button",class:"linkbtn",onclick:()=>sectionsSheet(j.id)},"🧩 Split into sections (A / B)")):null;}
   return h("div",{class:"secstrip"},h("div",{class:"phasehd",style:"display:flex;justify-content:space-between;align-items:center;gap:8px"},h("span",{},"Sections"),m&&!j.doneOn?h("button",{type:"button",class:"linkbtn",onclick:()=>sectionsSheet(j.id)},"✏️ Edit sections"):null),
-    h("div",{class:"secgrid"},ss.map(s=>{const held=secHeld(j,s),pct=secProg(j,s),hd=held?(secTasks(j,s).find(t=>t.hold&&t.hold.at)||{}).hold:null;
+    h("div",{class:"secgrid"},ss.map(s=>{const held=secHeld(j,s),pct=fv?(()=>{const g=fv.cabs.filter(c=>(s.cabs||[]).map(String).includes(String(c.rack))),r=g.length?fvProg(j,Object.assign({},fv,{cabs:g})):null;return r?r.pct:secProg(j,s);})():secProg(j,s),hd=held?(secTasks(j,s).find(t=>t.hold&&t.hold.at)||{}).hold:null;
       return h("div",{class:"seccard"+(held?" held":"")+(pct>=100?" fin":"")},
         h("div",{class:"sectop"},h("strong",{},s.name),h("span",{class:"cabpct"},held?"⏸ On hold":pct>=100?"✓ Done":pct+"%")),
         h("span",{class:"bar"},h("i",{style:"width:"+pct+"%"})),
@@ -3847,7 +3869,7 @@ async function moveMany(pairs){const d=TODAY();let n=0;
   return n;}
 /* how far along a task is, from its own cables (cabinet + system) */
 function taskProg(j,t){if(!t)return null;const L=taskLink(j,t);if(!L)return null;
-  const gl=L.cables,ss=L.steps;if(!gl.length||!ss.length)return null;
+  let gl=L.cables,ss=L.steps;{const fo=focusOf(j);if(fo){const ids=new Set(fo.ids),g2=gl.filter(c=>ids.has(c.id));if(g2.length){gl=g2;const fs=new Set(focusSteps(j).map(x=>x.id)),s2=ss.filter(st=>fs.has(st.id));if(s2.length)ss=s2;}}}if(!gl.length||!ss.length)return null;
   const tot=gl.length*ss.length,done=gl.reduce((a,c)=>a+ss.filter(st=>markOf(j,c.id,st.id)).length,0),left=gl.filter(c=>!ss.every(st=>markOf(j,c.id,st.id))).length;
   return {pct:Math.round(done*100/tot),left,n:gl.length};}
 function suggestAssign(d){const ap=activePush(),di=dayInfo(d),tg=liveTargets(d).filter(x=>x.task||!tasksOf(x.job).length),cnt=new Map(tg.map(x=>[x,x.ids.length])),out=[];
@@ -4093,7 +4115,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
         h("button",{type:"button",class:"linkbtn",style:"margin-left:6px",onclick:()=>{o.tid="";o.tids=null;drawHead();drawTable();}},"Show whole job")):null,
       mySS?h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;align-items:center"},h("button",{type:"button",class:"chipbtn","aria-pressed":String(mgF.mine!==false),onclick:()=>{mgF.mine=mgF.mine===false;drawHead();drawTable();}},"🧩 Only my steps: "+dutyNames(j,[...mySS]).join(", ")),
         dutyT?h("button",{type:"button",class:"linkbtn",onclick:()=>dutySheet(j.id,dutyT.id)},"Change"):null):null,
-      focusOf(j)&&!tl.length?h("div",{class:"focusbar"},h("button",{type:"button",class:"chipbtn","aria-pressed":String(!mgF.focusAll),onclick:()=>{mgF.focusAll=!mgF.focusAll;drawHead();drawTable();}},"🎯 Priority cables only ("+focusOf(j).ids.length+")"),
+      focusOf(j)&&(!tl.length||cabsFor(j,tl).some(c=>focusOf(j).ids.includes(c.id)))?h("div",{class:"focusbar"},h("button",{type:"button",class:"chipbtn","aria-pressed":String(!mgF.focusAll),onclick:()=>{mgF.focusAll=!mgF.focusAll;drawHead();drawTable();}},"🎯 Priority cables only ("+focusOf(j).ids.length+")"),
         MGR()?h("button",{type:"button",class:"linkbtn",onclick:()=>{closeSheet();setTimeout(()=>focusSheet(jid),60);}},"Change"):null):null,
       h("div",{class:"mgbar"},q,
         h("button",{type:"button",class:"chipbtn","aria-pressed":String(myView(j).hideDone),onclick:()=>{const V=myView(j);V.hideDone=!V.hideDone;saveMyView(j,V);drawHead();drawTable();}},"Not done only"),
@@ -4113,7 +4135,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
     const tl=tks(j),t=tl[0]||null,me=myTech(),mySS=me?myStepIds(j,me.id,tl.length?tl:tasksOf(j)):null,ss=mySS&&mgF.mine!==false?stepsOf(j).filter(st=>mySS.has(st.id)):stepsOf(j),can=CAN_POST(),scanSet=needsScan(j)?scanIdsOf(j):new Set(),bulk=new Set(bulkSteps(j).map(x=>x.id));
     const L=t?taskLink(j,t):null,focus=L&&L.step?L.step.id:"";
     let cs=cabsFor(j,tl);
-    {const fo=focusOf(j);if(fo&&!mgF.focusAll&&!tl.length){const ids=new Set(fo.ids);cs=cs.filter(c=>ids.has(c.id));}}
+    {const fo=focusOf(j);if(fo&&!mgF.focusAll){const ids=new Set(fo.ids);if(!tl.length||cs.some(c=>ids.has(c.id)))cs=cs.filter(c=>ids.has(c.id));}}
     if(mgF.cab)cs=cs.filter(c=>(c.rack||"")===mgF.cab);
     const qq=mgF.q.trim().toLowerCase();if(qq)cs=cs.filter(c=>[c.name,c.rack,c.type,c.pull,c.from,c.to,c.label].some(v=>String(v||"").toLowerCase().includes(qq)));
     const V=myView(j),vcols=cableCols(j,true),vcol=k=>vcols.find(x=>x.k===k);
@@ -6609,10 +6631,10 @@ function uploadScans(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0)return;
 function uploadScansAny(){const js=scanJobs();if(!js.length){toast("No jobs need cable scanning right now.");return;}if(js.length===1){uploadScans(js[0].id);return;}
   openView("Which job are the photos for?",[h("div",{class:"full stack"},js.map(j=>h("button",{type:"button",class:"moreitem",onclick:()=>{closeSheet();setTimeout(()=>uploadScans(j.id),60);}},h("span",{},"📤"),h("span",{},h("strong",{},j.name),h("small",{},j.site||"")),h("span",{class:"status"},"›"))))]);}
 function scanAnyThen(code){const js=scanJobs();openView("Which job is this cable on?",[h("div",{class:"full stack"},h("div",{class:"mono status"},code),js.map(j=>h("button",{type:"button",class:"moreitem",onclick:()=>{closeSheet();setTimeout(()=>scanFindCable(j.id,code),60);}},h("span",{},"🧵"),h("span",{},h("strong",{},j.name),h("small",{},j.site||"")),h("span",{class:"status"},"›"))))]);}
-function scanBar(j){const cs=cablesOf(j),sc=cs.filter(c=>ckScanN(ckOf(j,c.id))===4).length,ckd=cs.filter(c=>ckItemN(ckOf(j,c.id))===5).length,bad=cs.filter(c=>ckProblems(ckOf(j,c.id)).length).length;
+function scanBar(j){const fv=fview(j),cs=fv?fv.cabs:cablesOf(j),sc=cs.filter(c=>ckScanN(ckOf(j,c.id))===4).length,ckd=cs.filter(c=>ckItemN(ckOf(j,c.id))===5).length,bad=cs.filter(c=>ckProblems(ckOf(j,c.id)).length).length;
   return h("div",{class:"scanbar"},h("button",{type:"button",class:"btn",onclick:()=>scanFindCable(j.id)},(isLaptop()?"⌨ Scan a cable":"📷 Scan a cable")),
     h("button",{type:"button",class:"btn ghost",title:"Photos someone sent you",onclick:()=>uploadScans(j.id)},"📤 Upload photos"),
-    h("span",{class:"status"},sc+"/"+cs.length+" fully scanned · "+ckd+"/"+cs.length+" check lists done"+(bad?" · ":"")),
+    h("span",{class:"status"},(fv?"Priority: ":"")+sc+"/"+cs.length+" fully scanned · "+ckd+"/"+cs.length+" check lists done"+(bad?" · ":"")),
     hasKeyboardScanner()?h("span",{class:"status",title:"USB or Bluetooth barcode scanners work on this page: just scan"},"⌨ Handheld scanner ready"):null,bad?h("span",{style:"color:var(--over);font-weight:600;font-size:.82rem"},"⚠ "+bad+" to fix"):null);}
 /* scan with the cable picked first: pick it (same finder as everywhere, your last way of finding is remembered), then the camera opens for that cable */
 /* the 2nd photo when the S/N and QR took two photos: saved with the cable too */
@@ -9631,7 +9653,7 @@ function cabinetEditor(list,onChange){const box=h("div",{class:"stack",style:"ga
 function cabinetsForm(j){const list=cabsOf(j);
   openSheet("Cabinets · "+j.name,[h("div",{class:"field full"},h("p",{class:"status",style:"margin:0"},"The IDFs, racks or rooms this job feeds. Cabinets that already have cables on them come back automatically."),cabinetEditor(list))],
     async()=>{await db.collection("jobs").doc(j.id).update({cabinets:list,updatedAt:Date.now()});});}
-function cabinetStrip(j){const cabs=cabsOf(j);if(!cabs.length)return null;const ss=stepsOf(j),cs=cablesOf(j);
+function cabinetStrip(j){const fv=fview(j),cabs=cabsOf(j).filter(cb=>!fv||fv.racks.has(String(cb)));if(!cabs.length)return null;const ss=fv?fv.steps:stepsOf(j),cs=fv?fv.cabs:cablesOf(j);
   return h("div",{class:"chips",style:"gap:6px;margin:4px 0 10px"},h("span",{class:"status",style:"align-self:center"},isRackJob(j)?"Rows":"Cabinets"),cabs.map(cb=>{const gl=cs.filter(c=>c.rack===cb);
     const dn=ss.length?gl.filter(c=>ss.every(st=>markOf(j,c.id,st.id))).length:0,all=gl.length&&dn===gl.length;
     return h("button",{type:"button",class:"chipbtn",style:all?"border-color:var(--ok);color:var(--ok)":"",title:"Open "+cb+"'s cables",onclick:()=>gl.length?cableTracker(j.id,"",{cab:cb}):(MGR()&&cabinetsForm(j))},
