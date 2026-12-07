@@ -1791,9 +1791,14 @@ function sheetTick(){const ss=crewDoc.sheetSync;
   if(!MGR()||!ss||!ss.key||ss.off){if(sheetUnsub){try{sheetUnsub();}catch(_){}sheetUnsub=null;sheetKeyOn="";SHEETFROM=null;SHEETFEED=null;}return;}
   if(sheetKeyOn!==ss.key){if(sheetUnsub){try{sheetUnsub();}catch(_){}}sheetKeyOn=ss.key;
     const u=db.collection("feeds").doc(ss.key).onSnapshot(sn=>{SHEETFEED=sn.exists?sn.data():null;let f=null;try{f=JSON.parse((SHEETFEED&&SHEETFEED.fromSheet)||"null");}catch(_){}
-      SHEETFROM=f&&f.codes||null;memo={};schedule();},()=>{});sheetUnsub=u;unsubs.push(()=>{try{u();}catch(_){}if(sheetUnsub===u){sheetUnsub=null;sheetKeyOn="";}});}
+      SHEETFROM=f&&f.codes||null;try{sheetAutoEmp(f);}catch(_){}memo={};schedule();},()=>{});sheetUnsub=u;unsubs.push(()=>{try{u();}catch(_){}if(sheetUnsub===u){sheetUnsub=null;sheetKeyOn="";}});}
   const p=JSON.stringify(sheetPayload());
   if(p!==lastSheetPayload){lastSheetPayload=p;db.collection("feeds").doc(ss.key).set({kind:"att",payload:p,at:Date.now()},{merge:true}).catch(()=>{lastSheetPayload="";});}}
+const sheetEmpTried=new Set();
+async function sheetAutoEmp(f){if(!MGR()||!f||!f.found)return;const used=new Set(S.techs.map(empOf).filter(Boolean)),n=[];
+  for(const [id,e] of Object.entries(f.found)){const t=techById(id),k=id+"|"+e;if(!t||empOf(t)||used.has(String(e))||sheetEmpTried.has(k))continue;sheetEmpTried.add(k);used.add(String(e));
+    try{await db.collection("techs").doc(id).update({empNo:String(e),empFrom:"sheet",updatedAt:Date.now()});n.push(t.name);}catch(_){}}
+  if(n.length)toast("📋 Got employee #s from the sheet for "+n.length+": "+n.slice(0,3).join(", ")+(n.length>3?"…":""));}
 function sheetInfo(){let f=null;try{f=JSON.parse((SHEETFEED&&SHEETFEED.fromSheet)||"null");}catch(_){}return f;}
 function sheetLine(){const ss=crewDoc.sheetSync;if(!MGR()||!ss||!ss.key||ss.off)return null;const f=sheetInfo(),at=SHEETFEED&&+SHEETFEED.sheetAt;
   return h("button",{type:"button",class:"hline"+(f&&f.err?" bad":!at||Date.now()-at>45*6e4?" warn":""),onclick:()=>sheetSyncSheet()},
@@ -1811,14 +1816,17 @@ function sheetSyncSheet(){if(!MGR())return;const box=h("div",{class:"stack full"
         on?h("button",{type:"button",class:"btn ghost",onclick:()=>{if(!confirm("Stop sending to the sheet? Nothing already on the sheet changes."))return;saveCrew({sheetSync:Object.assign({},ss,{off:true})});setTimeout(()=>{sheetTick();draw();},200);}},"Turn off"):null));
     if(!on)return;
     const crew=activeTechs(),missing=crew.filter(t=>!empOf(t)),f=sheetInfo(),at=SHEETFEED&&+SHEETFEED.sheetAt;
-    const found=f&&f.found?missing.filter(t=>f.found[t.id]):[];
+    const maybe=f&&f.maybe?missing.filter(t=>f.maybe[t.id]):[],used=new Set(S.techs.map(empOf).filter(Boolean));
     box.append(...[h("div",{class:"flabel",style:"margin-top:8px"},"Status"),
       h("div",{class:"status"},at?"Last checked the sheet "+ago(at)+(f&&f.wrote?" · filled "+f.wrote+" cell"+(f.wrote>1?"s":""):""):"The script hasn't run yet. Do the setup below."),
       f&&f.err?h("div",{class:"alert"},"⚠ "+f.err):null,
       ...(f&&f.notes||[]).slice(0,5).map(n=>h("div",{class:"status"},"• "+n)),
-      h("div",{class:"status"},(crew.length-missing.length)+" of "+crew.length+" on the crew have an Employee #."+(missing.length?" Missing: ":"")),
-      missing.length?h("div",{class:"chips"},missing.map(t=>h("button",{type:"button",class:"chipbtn",onclick:()=>techForm(t)},t.name+(f&&f.found&&f.found[t.id]?" → "+f.found[t.id]:"")))):null,
-      found.length?h("button",{type:"button",class:"btn small",onclick:async()=>{try{for(const t of found)await db.collection("techs").doc(t.id).update({empNo:String(f.found[t.id]),updatedAt:Date.now()});toast("Filled "+found.length+" employee #s");setTimeout(draw,400);}catch(err){writeErr(err);}}},"✓ Fill "+found.length+" from the sheet (matched by name)"):null].filter(Boolean));
+      h("div",{class:"status"},(crew.length-missing.length)+" of "+crew.length+" on the crew have an Employee #. The script picks them up from the sheet by name on its own."),
+      ...maybe.map(t=>h("div",{class:"panel",style:"padding:8px 10px;display:grid;gap:6px"},h("div",{},"Which one is ",h("strong",{},t.name),"?"),
+        h("div",{class:"chips"},f.maybe[t.id].filter(c=>!used.has(String(c.e))).map(c=>h("button",{type:"button",class:"chipbtn",onclick:async()=>{try{await db.collection("techs").doc(t.id).update({empNo:String(c.e),empFrom:"sheet",updatedAt:Date.now()});toast(t.name+" = "+c.n);setTimeout(draw,400);}catch(err){writeErr(err);}}},c.n+" · #"+c.e)),
+          h("button",{type:"button",class:"linkbtn",onclick:()=>techForm(t)},"None of these, type it")))),
+      missing.filter(t=>!maybe.includes(t)).length?h("div",{class:"status"},at?"Not found on the sheet yet (check the name, or tap to type the number): ":"Waiting for the script to look them up: "):null,
+      missing.filter(t=>!maybe.includes(t)).length?h("div",{class:"chips"},missing.filter(t=>!maybe.includes(t)).map(t=>h("button",{type:"button",class:"chipbtn",onclick:()=>techForm(t)},t.name))):null].filter(Boolean));
     box.append(h("div",{class:"flabel",style:"margin-top:8px"},"One-time setup (about 3 minutes, on a computer)"),
       h("ol",{class:"steps",style:"margin:0;padding-left:20px;display:grid;gap:6px"},
         h("li",{},"Paste the new rules into Firebase (Claude sent them with this update)."),
@@ -1878,7 +1886,12 @@ function work(p, out) {
   var emps = sh.getRange(first, empCol + 1, n, 1).getDisplayValues().map(function (r) { return String(r[0]).trim(); });
   var names = nameCol >= 0 ? sh.getRange(first, nameCol + 1, n, 1).getDisplayValues().map(function (r) { return String(r[0]).trim(); }) : [];
   var rowOf = {}; emps.forEach(function (e, i) { if (e && rowOf[e] == null) rowOf[e] = first + i; });
-  (p.find || []).forEach(function (x) { for (var i = 0; i < names.length; i++) if (emps[i] && sameName(names[i], x.name)) { out.found[x.id] = emps[i]; break; } });
+  out.maybe = {};
+  (p.find || []).forEach(function (x) { var hits = [], near = [];
+    for (var i = 0; i < names.length; i++) { if (!emps[i] || (p.emps || []).indexOf(emps[i]) >= 0) continue;
+      if (sameName(names[i], x.name)) hits.push(i); else if (sameLast(names[i], x.name)) near.push(i); }
+    if (hits.length === 1) out.found[x.id] = emps[hits[0]];
+    else { var c = (hits.length ? hits : near).slice(0, 4); if (c.length) out.maybe[x.id] = c.map(function (i) { return { n: names[i], e: emps[i] }; }); } });
   (p.emps || []).forEach(function (e) { if (!rowOf[e]) out.notes.push("Employee # " + e + " isn't on the sheet"); });
   var crew = (p.emps || []).filter(function (e) { return rowOf[e]; }); if (!crew.length) return;
   var rows = crew.map(function (e) { return rowOf[e]; }), r0 = Math.min.apply(null, rows), r1 = Math.max.apply(null, rows);
@@ -1910,6 +1923,8 @@ function toISO(v, s, today) { var m, d, y;
     if (!y) { y = today.getFullYear(); var c = new Date(y, m - 1, d); if (c - today > 183 * 864e5) y--; else if (today - c > 183 * 864e5) y++; } }
   if (m < 1 || m > 12 || d < 1 || d > 31) return "";
   return y + "-" + ("0" + m).slice(-2) + "-" + ("0" + d).slice(-2); }
+function lastOf(a) { a = String(a).toLowerCase().replace(/[^a-z, ]/g, "").trim(); return (a.indexOf(",") >= 0 ? a.split(",")[0] : a.split(/\s+/).pop()).trim().split(/\s+/).pop(); }
+function sameLast(a, b) { var l = lastOf(a); return !!l && String(b).toLowerCase().replace(/[^a-z ]/g, "").split(/\s+/).indexOf(l) >= 0; }
 function sameName(a, b) { var n = function (s) { return String(s).toLowerCase().replace(/[^a-z, ]/g, "").trim(); }; a = n(a); b = n(b); if (!a || !b) return false;
   var last, firstN; if (a.indexOf(",") >= 0) { var parts = a.split(","); last = parts[0].trim(); firstN = (parts[1] || "").trim(); } else { var t = a.split(/\s+/); firstN = t[0]; last = t[t.length - 1]; }
   var bt = b.replace(/,/g, " ").split(/\s+/).filter(String); firstN = firstN.split(/\s+/)[0]; last = last.split(/\s+/).pop();
