@@ -133,6 +133,8 @@ service cloud.firestore {
       allow get: if true;
       allow list: if isMgr();
       allow create, update: if signedIn();
+      // the attendance-sheet script (no login) may only write back what it read from the sheet
+      allow update: if resource.data.kind == "att" && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["fromSheet", "sheetAt"]);
       allow delete: if signedIn();
     }
     match /fileparts/{id} {

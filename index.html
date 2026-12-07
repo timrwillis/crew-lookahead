@@ -1291,7 +1291,7 @@ const activeTechs=()=>S.techs.filter(t=>t.active!==false&&!t.pending&&!helperDon
 const techById=id=>S.techs.find(t=>t.id===id);
 const techName=id=>(techById(id)||{}).name||"Removed tech";
 const isPart=o=>+o.hours>0; // a few hours, not the whole day
-const offRec=(tid,d)=>S.timeoff.find(o=>o.techId===tid&&!isPart(o)&&o.start<=d&&d<=(o.end||o.start));
+const offRec=(tid,d)=>S.timeoff.find(o=>o.techId===tid&&!isPart(o)&&o.start<=d&&d<=(o.end||o.start))||sheetOffRec(tid,d);
 const offOn=d=>S.timeoff.filter(o=>o.start<=d&&d<=(o.end||o.start));
 /* daily roll call: attendance/<date> {date, marks:{techId:{s:"here"|"out",at,by}}}. Leads and the super only. */
 let ATT={},attErr=false;
@@ -1569,7 +1569,7 @@ function helperEndSheet(tc){if(!MGR())return;const box=h("div",{class:"stack ful
 function helperAlerts(){if(!MGR()||!teamLoaded)return;const d=TODAY();
   helpersEnding().forEach(t=>{const k="cl_hw_"+t.id+"_"+t.until+"_"+d;try{if(localStorage.getItem(k))return;localStorage.setItem(k,"1");}catch(_){return;}
     notifyMe("Helper access ending",t.name+" "+helperEndTxt(t)+". Extend or take off?");});}
-function checkAlerts(){if(!myId||!asksLoaded||!msgsLoaded||!teamLoaded||expiredUid(myId))return;try{helperAlerts();}catch(_){}
+function checkAlerts(){if(!myId||!asksLoaded||!msgsLoaded||!teamLoaded||expiredUid(myId))return;try{helperAlerts();}catch(_){}try{sheetTick();}catch(_){}
   const mine=myAlertFlags().map(f=>({k:f.id+":"+f.to,t:f.to==="boss"?"Escalated to you":"New flag",b:(names[f.by]||"Someone")+": "+(f.reason||"Problem")+(f.jobId?" · "+jobName(f.jobId):"")}));
   const own=S.asks.filter(a=>isFlag(a)&&a.by===myId&&a.status==="done").map(f=>({k:f.id+":done",t:"Your flag was resolved",b:f.reply||f.reason||""}));
   const notes=myNotices().map(m=>({k:"e:"+m.id,t:m.title||"Update",b:m.text}));
@@ -1702,6 +1702,7 @@ function feedbackList(){const box=h("div",{class:"full stack",style:"gap:8px"});
 function acctSheet(){
   const fbN=S.messages.filter(m=>isFeedback(m)&&!m.done).length;
   openView("You",[h("div",{class:"full stack"},h("div",{class:"status"},"Signed in as "+meName()),boardsBlock(),alertsToggle(),
+    MGR()?h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(sheetSyncSheet,60);}},"📋 Attendance sheet (Google)"+(crewDoc.sheetSync&&crewDoc.sheetSync.key&&!crewDoc.sheetSync.off?" · on":"")):null,
     h("button",{type:"button",class:"btn ghost",onclick:()=>feedbackForm()},"💬 Send feedback"),
     MGR()?h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(feedbackList,60);}},"📥 Crew feedback"+(fbN?" ("+fbN+" new)":"")):null,
     h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(()=>setupSheet(false),60);}},"📲 Set up this "+(isPhone()?"phone":"device")+(needInstall()||needAlerts()?" · not done":"")),
@@ -1749,7 +1750,7 @@ function quickAdd(){const can=CAN_POST(),m=MGR(),go=fn=>()=>{closeSheet();setTim
   q.addEventListener("input",draw);draw();openView("Add",[box]);}
 /* screens and tools to jump to by name (used by the + menu search and 🔍 search) */
 function FEATURES(){const m=MGR(),go=(t,pre)=>()=>{if(pre)pre();setTab(t,true);};
-  return [["🏷","Labels from screenshots","EZ-Mark label files from run sheets",()=>shotLabels(),"labels ezmark"],
+  return [m?["📋","Attendance sheet","Send roll call + recharge to the Google attendance sheet",()=>sheetSyncSheet(),"timesheet attendance google sheet labor tracker"]:null,["🏷","Labels from screenshots","EZ-Mark label files from run sheets",()=>shotLabels(),"labels ezmark"],
     ["🧵","Spools","Spool list (Material → Spools)",()=>openSpools(""),"spool fiber reel"],["📦","Material","Stock list",go("material",()=>{matSeg="stock";}),"stock parts"],
     m?["↕","Priorities","Order jobs and tasks",()=>openPrioBoard(),"priority order"]:null,m?["🧲","Crew board","Drag people onto tasks",go("crew",()=>{crewSeg="board";}),"assign move people"]:null,
     ["▦","Tasks board","Ready / In progress / On hold / Done today",go("tasks",()=>{taskJob="";try{localStorage.setItem("cl_taskview","board");}catch(e){}}),"status"],
@@ -1767,6 +1768,153 @@ function FEATURES(){const m=MGR(),go=(t,pre)=>()=>{if(pre)pre();setTab(t,true);}
       if(!t)return;key.tops.forEach(([x,top])=>{if(x.isConnected)x.scrollTop=top;});
       try{t.focus({preventScroll:true});const n=Math.min(key.pos==null?t.value.length:key.pos,t.value.length);t.setSelectionRange(n,n);}catch(_){}};
     setTimeout(fix,0);requestAnimationFrame(()=>setTimeout(fix,0));setTimeout(fix,150);setTimeout(fix,600);},true);})();
+/* ===== ATTENDANCE SHEET (Google): roll call + time off + recharge go to the company sheet; sheet codes come back as time off =====
+   feeds/<key> {kind:"att", payload: JSON (app → sheet), fromSheet: JSON (sheet → app), sheetAt}. A script in the lead's own Drive does the work. */
+let SHEETFROM=null,SHEETFEED=null,sheetUnsub=null,sheetKeyOn="",lastSheetPayload="";
+const SHEET_OFF={E:"Sheet: Excused",SCH:"Sheet: School",C:"Sheet: Call-in",NM:"Sheet: Non-mandatory"};
+const SHEET_CODE_OF={"Call-in":"C",Sick:"C",Class:"SCH",School:"SCH",Training:"SCH",PTO:"E",Excused:"E",Unpaid:"E",Other:"E"};
+const empOf=t=>String((t&&t.empNo)||"").trim();
+function sheetCode(tid,d){if(!SHEETFROM)return "";const e=empOf(techById(tid));return e?String((SHEETFROM[e]||{})[d]||"").toUpperCase().trim():"";}
+function sheetOffRec(tid,d){const c=sheetCode(tid,d);if(!SHEET_OFF[c])return null;const a=attOf(tid,d);if(a&&a.s==="here")return null;
+  return {id:"sheet:"+tid+":"+d,techId:tid,start:d,end:d,type:SHEET_OFF[c],note:"From the attendance sheet",fromSheet:true};}
+function sheetPayload(){const ss=crewDoc.sheetSync||{},d=TODAY(),from=iso(addDays(parseD(d),-14)),to=iso(addDays(parseD(d),30)),rcFrom=iso(addDays(parseD(d),-45));
+  const crew=S.techs.filter(t=>t.active!==false&&!t.pending&&!helperDone(t)),withNo=crew.filter(empOf),att={},rc={};
+  for(let x=parseD(from);iso(x)<=to;x=addDays(x,1)){const k=iso(x);
+    withNo.forEach(t=>{const e=empOf(t),rec=S.timeoff.find(o=>o.techId===t.id&&!isPart(o)&&o.start<=k&&k<=(o.end||o.start));let c="";
+      if(rec){if(rec.type!=="Recharge"&&rec.type!=="Holiday"&&isWeekday(k))c=SHEET_CODE_OF[rec.type]||"E";}
+      else if(k<=d){const a=attOf(t.id,k);if(a)c=a.s==="here"?"P":a.s==="out"?"C":"";}
+      if(c)(att[k]=att[k]||{})[e]=c;});}
+  withNo.forEach(t=>{const e=empOf(t);S.timeoff.filter(o=>o.techId===t.id&&o.type==="Recharge"&&o.start>=rcFrom&&o.start<=d).sort((a,b)=>a.start<b.start?-1:1).forEach(o=>{
+    const hrs=+o.hours>0?+o.hours:rechargeCap(),[,m,dd]=o.start.split("-"),md=(+m)+"/"+(+dd);(rc[e]=rc[e]||[]).push({md,t:hrs+" hr "+md});});});
+  return {v:1,tab:ss.tab||"",from,to,emps:withNo.map(empOf),att,rc,find:crew.filter(t=>!empOf(t)).map(t=>({id:t.id,name:t.name}))};}
+function sheetTick(){const ss=crewDoc.sheetSync;
+  if(!MGR()||!ss||!ss.key||ss.off){if(sheetUnsub){try{sheetUnsub();}catch(_){}sheetUnsub=null;sheetKeyOn="";SHEETFROM=null;SHEETFEED=null;}return;}
+  if(sheetKeyOn!==ss.key){if(sheetUnsub){try{sheetUnsub();}catch(_){}}sheetKeyOn=ss.key;
+    const u=db.collection("feeds").doc(ss.key).onSnapshot(sn=>{SHEETFEED=sn.exists?sn.data():null;let f=null;try{f=JSON.parse((SHEETFEED&&SHEETFEED.fromSheet)||"null");}catch(_){}
+      SHEETFROM=f&&f.codes||null;memo={};schedule();},()=>{});sheetUnsub=u;unsubs.push(()=>{try{u();}catch(_){}if(sheetUnsub===u){sheetUnsub=null;sheetKeyOn="";}});}
+  const p=JSON.stringify(sheetPayload());
+  if(p!==lastSheetPayload){lastSheetPayload=p;db.collection("feeds").doc(ss.key).set({kind:"att",payload:p,at:Date.now()},{merge:true}).catch(()=>{lastSheetPayload="";});}}
+function sheetInfo(){let f=null;try{f=JSON.parse((SHEETFEED&&SHEETFEED.fromSheet)||"null");}catch(_){}return f;}
+function sheetLine(){const ss=crewDoc.sheetSync;if(!MGR()||!ss||!ss.key||ss.off)return null;const f=sheetInfo(),at=SHEETFEED&&+SHEETFEED.sheetAt;
+  return h("button",{type:"button",class:"hline"+(f&&f.err?" bad":!at||Date.now()-at>45*6e4?" warn":""),onclick:()=>sheetSyncSheet()},
+    "📋 Attendance sheet: "+(f&&f.err?"problem, tap to see":at?"checked "+ago(at):"waiting for the script, tap to finish setup"));}
+function sheetSyncSheet(){if(!MGR())return;const box=h("div",{class:"stack full"});
+  const draw=()=>{box.textContent="";const ss=crewDoc.sheetSync||{},on=ss.key&&!ss.off;
+    const link=h("input",{type:"text",placeholder:"Paste the Google Sheet link","aria-label":"Sheet link",value:ss.sheetId?"https://docs.google.com/spreadsheets/d/"+ss.sheetId+"/edit":""});
+    const tab=h("input",{type:"text","aria-label":"Tab name",value:ss.tab||"Current Year Attendance Sheet"});
+    const save=async()=>{const m=link.value.match(/\/d\/([a-zA-Z0-9_-]{20,})/);if(!m){toast("That doesn't look like a Google Sheet link");return;}
+      saveCrew({sheetSync:Object.assign({},ss,{key:ss.key||feedKey(),sheetId:m[1],tab:tab.value.trim()||"Current Year Attendance Sheet",off:false,at:Date.now(),by:myId||""})});
+      lastSheetPayload="";setTimeout(()=>{sheetTick();draw();},300);toast(on?"Saved":"Turned on. Now do the one-time setup below.");};
+    box.append(h("p",{class:"status",style:"margin:0"},"Your crew's roll call (P, C), time off (E, SCH, C) and recharge hours go onto the company attendance sheet, and whatever the office puts on the sheet (E, SCH, C, NM) shows up here as time off. It only writes into blank cells or cells it filled itself, never changes colors or comments, and only touches the rows with your crew's employee numbers. Recharge is added to column A like “1 hr 12/2, 2 hr 12/5”."),
+      h("label",{class:"flabel"},"Google Sheet link"),link,h("label",{class:"flabel"},"Tab name"),tab,
+      h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},h("button",{type:"button",class:"btn",onclick:save},on?"Save":"Turn it on"),
+        on?h("button",{type:"button",class:"btn ghost",onclick:()=>{if(!confirm("Stop sending to the sheet? Nothing already on the sheet changes."))return;saveCrew({sheetSync:Object.assign({},ss,{off:true})});setTimeout(()=>{sheetTick();draw();},200);}},"Turn off"):null));
+    if(!on)return;
+    const crew=activeTechs(),missing=crew.filter(t=>!empOf(t)),f=sheetInfo(),at=SHEETFEED&&+SHEETFEED.sheetAt;
+    const found=f&&f.found?missing.filter(t=>f.found[t.id]):[];
+    box.append(...[h("div",{class:"flabel",style:"margin-top:8px"},"Status"),
+      h("div",{class:"status"},at?"Last checked the sheet "+ago(at)+(f&&f.wrote?" · filled "+f.wrote+" cell"+(f.wrote>1?"s":""):""):"The script hasn't run yet. Do the setup below."),
+      f&&f.err?h("div",{class:"alert"},"⚠ "+f.err):null,
+      ...(f&&f.notes||[]).slice(0,5).map(n=>h("div",{class:"status"},"• "+n)),
+      h("div",{class:"status"},(crew.length-missing.length)+" of "+crew.length+" on the crew have an Employee #."+(missing.length?" Missing: ":"")),
+      missing.length?h("div",{class:"chips"},missing.map(t=>h("button",{type:"button",class:"chipbtn",onclick:()=>techForm(t)},t.name+(f&&f.found&&f.found[t.id]?" → "+f.found[t.id]:"")))):null,
+      found.length?h("button",{type:"button",class:"btn small",onclick:async()=>{try{for(const t of found)await db.collection("techs").doc(t.id).update({empNo:String(f.found[t.id]),updatedAt:Date.now()});toast("Filled "+found.length+" employee #s");setTimeout(draw,400);}catch(err){writeErr(err);}}},"✓ Fill "+found.length+" from the sheet (matched by name)"):null].filter(Boolean));
+    box.append(h("div",{class:"flabel",style:"margin-top:8px"},"One-time setup (about 3 minutes, on a computer)"),
+      h("ol",{class:"steps",style:"margin:0;padding-left:20px;display:grid;gap:6px"},
+        h("li",{},"Paste the new rules into Firebase (Claude sent them with this update)."),
+        h("li",{},"Tap ",h("button",{type:"button",class:"btn small",onclick:()=>{const txt=attScript(crewDoc.sheetSync);(navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>toast("Script copied")).catch(()=>{openView("Script",[h("textarea",{class:"full",style:"min-height:50vh;font:12px var(--f-mono)",readonly:true},txt)]);});}},"📋 Copy the script")),
+        h("li",{},"Open ",h("a",{href:"https://script.google.com/home/projects/create",target:"_blank",rel:"noopener"},"script.google.com → New project")," signed in with your work account. Delete what's there and paste. Name it “Crew Lookahead attendance”."),
+        h("li",{},"At the top, pick ",h("b",{},"setup")," in the function list and press ▶ Run. Google asks to allow it to see and edit your spreadsheets and connect to an outside service: allow it."),
+        h("li",{},"Done. It checks every 10 minutes. This screen says “Last checked the sheet …” once it works.")),
+      h("p",{class:"status",style:"margin:0"},"The script lives in your Google Drive, not in the sheet. People who open the sheet only see the cells change; version history shows them as your edits."));};
+  openView("📋 Attendance sheet",[box]);liveSheet=draw;draw();}
+function attScript(ss){const C=window.FIREBASE_CONFIG||{},q=v=>JSON.stringify(String(v||""));
+  return String.raw`// Crew Lookahead → attendance sheet. Lives in your own Drive; nothing is added to the sheet.
+// Run "setup" once. It then runs "sync" every 10 minutes. Run "stop" to turn it off.
+const FEED_KEY = ${q(ss.key)};
+const SHEET_ID = ${q(ss.sheetId)};
+const TAB = ${q(ss.tab||"Current Year Attendance Sheet")};
+const DOC = "https://firestore.googleapis.com/v1/projects/" + ${q(C.projectId)} + "/databases/(default)/documents/feeds/" + FEED_KEY;
+const API_KEY = ${q(C.apiKey)};
+
+function setup() {
+  stop();
+  ScriptApp.newTrigger("sync").timeBased().everyMinutes(10).create();
+  sync();
+}
+function stop() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === "sync") ScriptApp.deleteTrigger(t); });
+}
+function sync() {
+  var res = UrlFetchApp.fetch(DOC + "?key=" + API_KEY, { muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw new Error("Couldn't read the app (" + res.getResponseCode() + "): " + res.getContentText().slice(0, 200));
+  var f = JSON.parse(res.getContentText()).fields || {};
+  var p = JSON.parse((f.payload || {}).stringValue || "{}");
+  var out = { at: Date.now(), codes: {}, found: {}, wrote: 0, notes: [] };
+  try { work(p, out); } catch (e) { out.err = String((e && e.message) || e); }
+  var body = { fields: { fromSheet: { stringValue: JSON.stringify(out) }, sheetAt: { integerValue: String(Date.now()) } } };
+  var w = UrlFetchApp.fetch(DOC + "?key=" + API_KEY + "&updateMask.fieldPaths=fromSheet&updateMask.fieldPaths=sheetAt",
+    { method: "patch", contentType: "application/json", payload: JSON.stringify(body), muteHttpExceptions: true });
+  if (w.getResponseCode() !== 200) throw new Error("Couldn't send back to the app (" + w.getResponseCode() + "). Were the new Firebase rules pasted? " + w.getContentText().slice(0, 200));
+  if (out.err) throw new Error(out.err);
+}
+function work(p, out) {
+  var sh = SpreadsheetApp.openById(SHEET_ID).getSheetByName(p.tab || TAB);
+  if (!sh) throw new Error('No tab named "' + (p.tab || TAB) + '"');
+  var lastCol = sh.getLastColumn(), lastRow = sh.getLastRow(), nTop = Math.min(6, lastRow);
+  var topR = sh.getRange(1, 1, nTop, lastCol), top = topR.getDisplayValues(), topV = topR.getValues();
+  var empCol = -1, nameCol = -1, rcCol = -1, hdr = 0;
+  top.forEach(function (r, i) { r.forEach(function (c, j) { var s = String(c).toLowerCase().trim();
+    if (empCol < 0 && /emp(loyee)?\.?\s*(number|num|no\.?|#)/.test(s)) { empCol = j; hdr = Math.max(hdr, i); }
+    if (nameCol < 0 && /employee\s*name|^name$/.test(s)) { nameCol = j; hdr = Math.max(hdr, i); }
+    if (rcCol < 0 && /recharge/.test(s)) { rcCol = j; hdr = Math.max(hdr, i); } }); });
+  if (empCol < 0) throw new Error("Couldn't find the Emp Number column in the top rows");
+  var today = new Date(), best = -1, bestN = 0, dates = null;
+  top.forEach(function (r, i) { var ds = r.map(function (c, j) { return toISO(topV[i][j], c, today); });
+    var n = ds.filter(String).length; if (n > bestN) { bestN = n; best = i; dates = ds; } });
+  if (!dates || bestN < 5) throw new Error("Couldn't find the row of dates");
+  var colOf = {}; dates.forEach(function (d, j) { if (d && colOf[d] == null) colOf[d] = j; });
+  var first = hdr + 2, n = lastRow - first + 1; if (n < 1) return;
+  var emps = sh.getRange(first, empCol + 1, n, 1).getDisplayValues().map(function (r) { return String(r[0]).trim(); });
+  var names = nameCol >= 0 ? sh.getRange(first, nameCol + 1, n, 1).getDisplayValues().map(function (r) { return String(r[0]).trim(); }) : [];
+  var rowOf = {}; emps.forEach(function (e, i) { if (e && rowOf[e] == null) rowOf[e] = first + i; });
+  (p.find || []).forEach(function (x) { for (var i = 0; i < names.length; i++) if (emps[i] && sameName(names[i], x.name)) { out.found[x.id] = emps[i]; break; } });
+  (p.emps || []).forEach(function (e) { if (!rowOf[e]) out.notes.push("Employee # " + e + " isn't on the sheet"); });
+  var crew = (p.emps || []).filter(function (e) { return rowOf[e]; }); if (!crew.length) return;
+  var rows = crew.map(function (e) { return rowOf[e]; }), r0 = Math.min.apply(null, rows), r1 = Math.max.apply(null, rows);
+  var win = Object.keys(colOf).filter(function (d) { return d >= p.from && d <= p.to; });
+  var props = PropertiesService.getScriptProperties(), before = JSON.parse(props.getProperty("wrote") || "{}"), now = {};
+  Object.keys(before).forEach(function (k) { var d = k.split("|")[1]; if (d < p.from || d > p.to) now[k] = before[k]; });
+  if (win.length) {
+    var cols = win.map(function (d) { return colOf[d]; }), c0 = Math.min.apply(null, cols), c1 = Math.max.apply(null, cols);
+    var block = sh.getRange(r0, c0 + 1, r1 - r0 + 1, c1 - c0 + 1).getDisplayValues();
+    crew.forEach(function (e) { var r = rowOf[e]; out.codes[e] = {};
+      win.forEach(function (d) { var c = colOf[d], cur = String(block[r - r0][c - c0] || "").trim(), want = ((p.att || {})[d] || {})[e] || "", k = e + "|" + d, mine = before[k];
+        if (want) {
+          if (cur === want) { if (mine) now[k] = want; }
+          else if (!cur || cur === mine) { sh.getRange(r, c + 1).setValue(want); cur = want; now[k] = want; out.wrote++; }
+        } else if (mine && cur === mine) { sh.getRange(r, c + 1).setValue(""); cur = ""; out.wrote++; }
+        if (cur) out.codes[e][d] = cur; }); });
+  }
+  props.setProperty("wrote", JSON.stringify(now));
+  if (rcCol >= 0) crew.forEach(function (e) { var list = (p.rc || {})[e] || []; if (!list.length) return;
+    var cell = sh.getRange(rowOf[e], rcCol + 1), txt = String(cell.getDisplayValue() || "").trim(), changed = false;
+    list.forEach(function (x) { var re = new RegExp("(^|[^0-9/])" + x.md.replace("/", "\\/") + "([^0-9/]|$)");
+      if (!re.test(txt)) { txt = txt ? txt + ", " + x.t : x.t; changed = true; } });
+    if (changed) { cell.setValue(txt); out.wrote++; } });
+}
+function toISO(v, s, today) { var m, d, y;
+  if (Object.prototype.toString.call(v) === "[object Date]" && !isNaN(v)) { m = v.getMonth() + 1; d = v.getDate(); y = v.getFullYear(); }
+  else { var t = String(s).trim().match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/); if (!t) return "";
+    m = +t[1]; d = +t[2]; y = t[3] ? (+t[3] < 100 ? 2000 + +t[3] : +t[3]) : 0;
+    if (!y) { y = today.getFullYear(); var c = new Date(y, m - 1, d); if (c - today > 183 * 864e5) y--; else if (today - c > 183 * 864e5) y++; } }
+  if (m < 1 || m > 12 || d < 1 || d > 31) return "";
+  return y + "-" + ("0" + m).slice(-2) + "-" + ("0" + d).slice(-2); }
+function sameName(a, b) { var n = function (s) { return String(s).toLowerCase().replace(/[^a-z, ]/g, "").trim(); }; a = n(a); b = n(b); if (!a || !b) return false;
+  var last, firstN; if (a.indexOf(",") >= 0) { var parts = a.split(","); last = parts[0].trim(); firstN = (parts[1] || "").trim(); } else { var t = a.split(/\s+/); firstN = t[0]; last = t[t.length - 1]; }
+  var bt = b.replace(/,/g, " ").split(/\s+/).filter(String); firstN = firstN.split(/\s+/)[0]; last = last.split(/\s+/).pop();
+  return bt.indexOf(last) >= 0 && bt[0] === firstN; }
+`;}
 function searchSheet(){const box=h("div",{class:"full stack",style:"gap:8px"}),q=h("input",{type:"search",placeholder:"Job, task, cable, person, or a screen like “labels”","aria-label":"Search everything",style:"width:100%;font-size:1.05rem"}),res=h("div",{class:"stack",style:"gap:4px"});
   const go=fn=>()=>{closeSheet();setTimeout(fn,60);};const openJob=j=>()=>{closeSheet();taskJob=j.id;setTab("tasks",true);};
   const row=(ic,l,sub,fn)=>h("button",{type:"button",class:"srow",onclick:fn},h("span",{class:"mi qi","aria-hidden":"true"},ic),h("span",{},h("strong",{},l),sub?h("small",{},sub):null));
@@ -1793,7 +1941,7 @@ function segStrip(cur,opts,set,label){const el=h("div",{class:"gstrip",role:"tab
 function subnav(cur,opts,set){return h("div",{class:"subnav",role:"group"},opts.filter(Boolean).map(([k,l,n,calm])=>h("button",{type:"button","aria-pressed":String(cur===k),onclick:()=>{set(k);render();}},l,n?h("span",{class:"badge"+(calm?" calm":"")},n):null)));}
 
 /* ---------- render ---------- */
-function render(){memo={};navTrack();renderTabs();renderNotifPill();const v=$("#view");
+function render(){memo={};navTrack();renderTabs();renderNotifPill();if(teamLoaded&&myId){try{sheetTick();}catch(e){console.error("sheetTick",e);}}const v=$("#view");
   if(tab==="chat"&&chatEl&&v.contains(chatEl)&&teamLoaded&&myId&&!expiredUid(myId)){markTabSeen("chat");drawChat();return;}document.querySelector(".wrap").classList.toggle("wide",tab!=="chat");const y=window.scrollY;v.textContent="";
   const tabsEl=$("#tabs");
   if(!myId){tabsEl.hidden=true;return;}
@@ -3698,7 +3846,7 @@ function flowCard(n,title,state,body,opts){opts=opts||{};
     h("div",{class:"flowhd"},h("span",{class:"flown"},state==="done"?"✓":String(n)),h("strong",{},title),opts.chip?h("span",{class:"flowchip"},opts.chip):null),body);}
 /* ===== MY DAY as a bento board: glance tiles up top (tap = full section in a popup), then assignments + up next side by side ===== */
 function daySheet(title,build,wide){const box=h("div",{class:"full stack"});const draw=()=>{box.textContent="";const n=build();if(n)box.append(n);};draw();openView(title,[box]);liveSheet=draw;if(wide)$(".sheet").classList.add("wide");}
-function secRoll(d,all){const r=rollCall(d);return h("div",{class:"stack",style:"gap:8px"},rollBar(d),rollList(d,!all,0,true));}
+function secRoll(d,all){const r=rollCall(d);return h("div",{class:"stack",style:"gap:8px"},rollBar(d),rollList(d,!all,0,true),sheetLine());}
 function secAssign(d){const r=rollCall(d),di=dayInfo(d),ap=activePush(),tg=liveTargets(d),outOn_=r.out.filter(t=>assignOn(t.id,d));
   const ab=h("div",{class:"stack",style:"gap:8px"});checkPushExpiry();applyClaims();applyAlso();sortCablePhotos();
   {const pb=pushBanner(d);if(pb)ab.append(pb);}
@@ -9692,6 +9840,7 @@ function techForm(t,preset){preset=preset||{};
   const nodes=[field({id:"tName",label:"Name",value:t?.name||preset.name||"",full:true}),
     field({id:"tRole",label:"Trade level",type:"select",value:t?.role||"",options:[["","—"],...ROLES]}),
     field({id:"tPhone",label:"Phone",type:"tel",value:t?.phone||""}),
+    MGR()?field({id:"tEmp",label:"Employee # (for the attendance sheet)",value:t?.empNo||""}):null,
     sp.node,
     field({id:"tNotes",label:"Notes",type:"textarea",value:t?.notes||"",full:true,placeholder:"e.g. Traveler, has own truck, prefers nights"}),
     MGR()?field({id:"tActive",label:"Active on the crew",type:"checkbox",value:t?t.active!==false:true,full:true}):null,
@@ -9706,7 +9855,7 @@ function techForm(t,preset){preset=preset||{};
   openSheet(t?(ro?"Tech details":(self&&!MGR()?"My profile":"Edit tech")):(preset.helper?"Add helper":"Add tech"),nodes,
     async()=>{const name=val("tName");if(!name){formErr("Add a name.");return false;}
       const body={name,role:val("tRole"),phone:val("tPhone"),skills:sp.get(),certs:"",notes:val("tNotes"),updatedAt:Date.now()};
-      if(MGR()){body.active=val("tActive");body.helper=!!val("tHelper");body.until=body.helper?(val("tUntil")||TODAY()):"";body.agency=val("tFrom");
+      if(MGR()){body.empNo=String(val("tEmp")||"").trim();body.active=val("tActive");body.helper=!!val("tHelper");body.until=body.helper?(val("tUntil")||TODAY()):"";body.agency=val("tFrom");
         if(t&&t.uid&&crewDoc.members[t.uid]){const m=Object.assign({},crewDoc.members),cur=Object.assign({},m[t.uid]);if(body.helper)cur.until=endMs(body.until);else delete cur.until;m[t.uid]=cur;saveCrew({members:m,declined:crewDoc.declined});}}
       if(t)await db.collection("techs").doc(t.id).update(body);else await db.collection("techs").add(Object.assign(body,{active:body.active!==false}));},
     t&&MGR()?()=>softDelete("techs",t.id,t.name):null,ro);
@@ -9743,7 +9892,7 @@ function profileForm(){
   });
   if(claim){const sel=document.getElementById("pClaim");sel.addEventListener("change",()=>{const t=S.techs.find(x=>x.id===sel.value);if(t){document.getElementById("pName").value=t.name||"";document.getElementById("pPhone").value=t.phone||"";document.getElementById("pRole").value=t.role||"";}});}
 }
-function offForm(o){
+function offForm(o){if(o&&o.fromSheet){toast("That's from the attendance sheet. Change it there.");return;}
   const techs=activeTechs();if(!techs.length&&!o){toast("Add a tech first.");return;}
   openSheet(o?"Edit time off":"Add time off",[field({id:"oTech",label:"Tech",type:"select",value:o?.techId||"",full:true,options:techs.map(t=>[t.id,t.name])}),
     field({id:"oStart",label:"First day off",type:"date",value:o?.start||TODAY()}),
@@ -10018,7 +10167,7 @@ async function startSession(u){
   const sid=myId,retry=(ref,ok,denied)=>{const go=()=>{if(myId!==sid)return;unsubs.push(ref.onSnapshot(ok,err=>{denied();if(err&&err.code==="permission-denied")setTimeout(go,20000);}));};go();};
   retry(db.doc("team/roles"),s=>{roles=s.exists?((s.data()||{}).roles||{}):{};gotRoles=true;
     if(!s.metadata.fromCache&&isOwner&&!roles[myId])saveRole(myId,{role:"lead",techId:""});ready();},()=>{gotRoles=true;ready();});
-  retry(db.doc("team/crew"),s=>{const d=s.exists?(s.data()||{}):{};crewDoc={members:d.members||{},declined:d.declined||{},hours:d.hours||null,holidays:Array.isArray(d.holidays)?d.holidays:[],hoursPlan:Array.isArray(d.hoursPlan)?d.hoursPlan:[],dismissedPlans:d.dismissedPlans||[],links:d.links||{},rechargeHrs:d.rechargeHrs||2,tools:Array.isArray(d.tools)?d.tools:[],stepTools:d.stepTools&&typeof d.stepTools==="object"?d.stepTools:{},crewKits:Array.isArray(d.crewKits)?d.crewKits:[],toolsHidden:Array.isArray(d.toolsHidden)?d.toolsHidden:[],order:Array.isArray(d.order)?d.order:[],jobOrder:Array.isArray(d.jobOrder)?d.jobOrder:[],gcSched:Array.isArray(d.gcSched)?d.gcSched:[],gcName:d.gcName||"",gcFilter:d.gcFilter||"",gcAt:d.gcAt||0};gotCrew=true;ready();},()=>{gotCrew=true;ready();});
+  retry(db.doc("team/crew"),s=>{const d=s.exists?(s.data()||{}):{};crewDoc={members:d.members||{},declined:d.declined||{},hours:d.hours||null,holidays:Array.isArray(d.holidays)?d.holidays:[],hoursPlan:Array.isArray(d.hoursPlan)?d.hoursPlan:[],dismissedPlans:d.dismissedPlans||[],links:d.links||{},rechargeHrs:d.rechargeHrs||2,tools:Array.isArray(d.tools)?d.tools:[],stepTools:d.stepTools&&typeof d.stepTools==="object"?d.stepTools:{},crewKits:Array.isArray(d.crewKits)?d.crewKits:[],toolsHidden:Array.isArray(d.toolsHidden)?d.toolsHidden:[],order:Array.isArray(d.order)?d.order:[],jobOrder:Array.isArray(d.jobOrder)?d.jobOrder:[],gcSched:Array.isArray(d.gcSched)?d.gcSched:[],gcName:d.gcName||"",gcFilter:d.gcFilter||"",gcAt:d.gcAt||0,...(d.sheetSync&&typeof d.sheetSync==="object"?{sheetSync:d.sheetSync}:{})};gotCrew=true;ready();},()=>{gotCrew=true;ready();});
   unsubs.push(pr.onSnapshot(s=>{me_=s.exists?(s.data()||{}):{};if(me_.name)$("#whoMe").textContent=me_.name;schedule();},()=>{}));
 }
 
