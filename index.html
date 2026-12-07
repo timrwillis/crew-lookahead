@@ -2404,7 +2404,7 @@ function focusBanner(j){const fo=focusOf(j);if(!fo&&!(j.hold&&j.hold.focus))retu
   const left=focusLeft(j),n=fo.ids.length,cs=focusCabs(j);
   return h("div",{class:"focusban"+(left?"":" done")},
     h("div",{},h("strong",{},left?"🎯 Pulling "+n+" priority cable"+(n>1?"s":"")+" now":"🎯 Priority cables done"),
-      h("div",{class:"status"},left?"Done when they're through "+focusStepName(j)+" · "+left+" step"+(left>1?"s":"")+" left. "+(fo.holdRest!==false?"Then the rest of the job goes on hold.":"The rest waits."):(j.hold&&j.hold.focus?"Rest of the job is on hold.":"")),
+      h("div",{class:"status"},left?"Done when they're through "+focusStepName(j)+" · "+left+" step"+(left>1?"s":"")+" left. "+"Everything else on this job is on hold"+(focusHeldTasks(j).length?" ("+focusHeldTasks(j).length+" task"+(focusHeldTasks(j).length>1?"s":"")+")":"")+" until you bring it back, or nothing else is going.":(j.hold&&j.hold.focus?"Rest of the job is on hold.":"")),
       h("div",{class:"chips",style:"margin-top:4px"},cs.slice(0,6).map(c=>h("span",{class:"pill plain"},c.name)),cs.length>6?h("span",{class:"status"},"+"+(cs.length-6)):null),
       fo.note?h("div",{class:"status"},fo.note):null),
     h("div",{class:"focusacts"},h("button",{type:"button",class:"btn small",onclick:()=>markGrid(j.id)},"✓ Check off"),
@@ -2425,7 +2425,7 @@ function focusSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())retu
   pc.forEach(col=>{const vals={};cablesOf(j).forEach(c=>{const v=String(col.get(c)||"").trim();if(v)(vals[v]=vals[v]||[]).push(c.id);});
     Object.keys(vals).sort().slice(0,8).forEach(v=>quick.push(h("button",{type:"button",class:"chipbtn",onclick:()=>{const all=vals[v].every(id=>pick.has(id));vals[v].forEach(id=>all?pick.delete(id):pick.add(id));draw();}},col.l+": "+v+" ("+vals[v].length+")")));});
   const stepSel=h("select",{onchange:e=>{step=e.target.value;}},nonScan(j).map(st=>h("option",{value:st.id,selected:st.id===step},"…they're "+st.name.toLowerCase()+(/ed$/i.test(st.name)?"":"ed"))),h("option",{value:"",selected:step===""},"…every step is done"));
-  box.append(...[h("p",{class:"status",style:"margin:0"},"Pick the cables that have to go in now. The job's schedule only counts these, so it won't show as behind for the rest. When they're done the rest of the job goes on hold and the crew moves to the next job."),
+  box.append(...[h("p",{class:"status",style:"margin:0"},"Pick the cables that have to go in now. Only the tasks for these cables stay open; every other task on this job goes on hold right away (people on them move to a priority task). The schedule only counts these cables, so the job won't show as behind. The rest comes back when you tap “Back to the whole job”, or by itself on a workday when no other job has work going."),
     quick.length?h("div",{},h("div",{class:"flabel"},"Pick by priority"),h("div",{class:"chips"},quick)):null,
     h("input",{type:"search",placeholder:"Find a cable…",oninput:e=>{q=e.target.value.toLowerCase().trim();draw();}}),
     h("div",{style:"display:flex;gap:8px;align-items:center"},cnt,h("button",{type:"button",class:"linkbtn",onclick:()=>{pick.clear();draw();}},"Clear")),list,
@@ -2436,19 +2436,55 @@ function focusSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())retu
   save.onclick=async()=>{const jj=S.jobs.find(x=>x.id===jid);if(!jj||!pick.size)return;
     const ids=cablesOf(jj).filter(c=>pick.has(c.id)).map(c=>c.id);
     try{await db.collection("jobs").doc(jid).update({focus:{ids,step,holdRest,note:note.trim(),at:Date.now(),by:myId||""},updatedAt:Date.now()});
+      await waitFor(()=>{const x=S.jobs.find(y=>y.id===jid);return x&&focusOf(x)&&focusOf(x).ids.join()===ids.join();},30);
+      await applyFocusHolds(jid);
       logEvent("Priority cables on "+jj.name+": "+ids.length+" now, rest waits",{ev:"focus",jobId:jid});toast("Pulling "+ids.length+" cable"+(ids.length>1?"s":"")+" now");closeSheet();}
     catch(err){writeErr(err);}};
   openView("🎯 Pull just these cables · "+j0.name,[box]);draw();}
-async function endFocus(jid){const j=S.jobs.find(x=>x.id===jid);if(!j)return;
-  try{const fo=j.focus;await db.collection("jobs").doc(jid).update({focus:null,focusLog:[...(j.focusLog||[]),Object.assign({},fo||{},{endedAt:Date.now(),endedBy:myId||""})],updatedAt:Date.now()});
-    if(j.hold&&j.hold.focus)await resumeHold(Object.assign({},j,{focus:null}));else toast("Back to the whole job");closeSheet();}
+async function endFocus(jid,why){const j=S.jobs.find(x=>x.id===jid);if(!j)return;
+  try{const fo=j.focus,now=Date.now(),rel=focusHeldTasks(j).length;
+    const tasks=tasksOf(j).map(t=>t.hold&&t.hold.focus?Object.assign({},t,{hold:null,holdLog:[...(t.holdLog||[]),Object.assign({},t.hold,{resumedAt:now,resumedBy:myId||""})]}):t);
+    await db.collection("jobs").doc(jid).update({focus:null,tasks,focusLog:[...(j.focusLog||[]),Object.assign({},fo||{},{endedAt:now,endedBy:myId||"",why:why||"lead"})],updatedAt:now});
+    if(j.hold&&j.hold.focus)await resumeHold(Object.assign({},j,{focus:null,tasks}));else toast("Back to the whole job"+(rel?" · "+rel+" task"+(rel>1?"s":"")+" back on":""));
+    if(!why)closeSheet();}
   catch(err){writeErr(err);}}
+/* a task belongs to the priority cables when its cables include one of them and its step is one the priority cables still need */
+function focusKeeps(j,t){const fo=focusOf(j);if(!fo)return true;const L=taskLink(j,t);if(!L)return false;const ids=new Set(fo.ids);
+  if(!L.cables.some(c=>ids.has(c.id)))return false;if(L.step){const fs=focusSteps(j).map(x=>x.id);if(!fs.includes(L.step.id))return false;}return true;}
+const focusHeldTasks=j=>tasksOf(j).filter(t=>t.hold&&t.hold.focus);
+/* hold every other open task on the job (reason "Priority cables first"), un-hold ones that now belong to them; people on held tasks move to a priority task */
+async function applyFocusHolds(jid){const j=S.jobs.find(x=>x.id===jid);if(!j||!focusOf(j))return;const d=TODAY(),now=Date.now(),fo=focusOf(j);
+  const hold={reason:"Priority cables first",note:"Only the "+fo.ids.length+" priority cable"+(fo.ids.length>1?"s are":" is")+" being worked on this job",at:now,by:myId||"",focus:true};
+  let tasks=tasksOf(j).map(t=>Object.assign({},t)),nH=0,nR=0;
+  tasks.forEach(t=>{const keep=focusKeeps(j,t);
+    if(keep&&t.hold&&t.hold.focus){t.holdLog=[...(t.holdLog||[]),Object.assign({},t.hold,{resumedAt:now,resumedBy:myId||""})];t.hold=null;nR++;}
+    else if(!keep&&taskOpen(t,d)&&!t.hold){t.hold=Object.assign({},hold);nH++;}});
+  const keepT=tasks.find(t=>taskOpen(t,d)&&!t.hold&&!blockedOn(Object.assign({},j,{tasks}),t,d))||tasks.find(t=>taskOpen(t,d)&&!t.hold);const moved=[];
+  if(keepT)withJob(Object.assign({},j,{tasks}),()=>{workingOn(j,d).forEach(tid=>{const was=(withJob(j,()=>taskFor(j,tid,d))||{}).id,wt=tasks.find(x=>x.id===was);
+    if(wt&&wt.hold&&wt.hold.focus&&!crewOn(keepT,d).includes(tid)){Object.assign(keepT,logChange(keepT,j.start,endOf(j),d,[...new Set([...crewOn(keepT,d),tid])],false));moved.push(tid);}});});
+  if(!nH&&!nR&&!moved.length)return;
+  await db.collection("jobs").doc(jid).update({tasks,updatedAt:now});
+  if(moved.length)notifyTechs(moved.map(tid=>[tid,"Priority cables first on "+j.name+". You're on "+keepT.name+"."]),"Moved");
+  toast((nH?nH+" other task"+(nH>1?"s":"")+" on hold":"")+(nH&&nR?" · ":"")+(nR?nR+" back on":"")+(moved.length?" · "+moved.length+" moved to "+keepT.name:""));}
+/* is there other work going today (another job with an open task nobody held, or an active quick task)? */
+function otherWorkGoing(j,d){return S.jobs.some(x=>{if(x.id===j.id||x.doneOn)return false;if(isQuick(x))return quickActive(x);
+  if(!jobOn(x,d)||heldOn(x,d))return false;const tk=tasksOf(x);
+  return tk.length?tk.some(t=>taskOpen(t,d)&&!heldOn(t,d)&&!blockedOn(x,t,d)):(+x.techs||0)>0;});}
 /* managers' app: when the priority cables are through their step, hold the rest of the job */
-const focusBusy=new Set();function focusCheck(){if(!MGR())return;
-  S.jobs.forEach(j=>{const fo=focusOf(j);if(!fo||j.doneOn||focusBusy.has(j.id)||focusLeft(j))return;focusBusy.add(j.id);
-    const after=fo.holdRest!==false&&!heldOn(j,TODAY());
-    db.collection("jobs").doc(j.id).update({focus:null,focusLog:[...(j.focusLog||[]),Object.assign({},fo,{doneAt:Date.now()})],updatedAt:Date.now()})
-      .then(()=>after?holdAndRelease(Object.assign({},j,{focus:null}),null,{reason:"Rest of cables on hold",note:"Priority cables done ("+fo.ids.length+")",at:Date.now(),by:myId||"",focus:true}):null)
+const focusBusy=new Set();function focusCheck(){if(!MGR())return;const d=TODAY();
+  /* nothing else going on a workday → the rest of a priority-cables job comes back on (not in the first 2 hours after setting it) */
+  if(isWeekday(d))S.jobs.forEach(j=>{if(j.doneOn||focusBusy.has(j.id))return;const fo=focusOf(j),wh=j.hold&&j.hold.focus;
+    const sinceAt=fo?fo.at:wh?j.hold.at:0;if(!(fo&&focusHeldTasks(j).length)&&!wh)return;if(!sinceAt||Date.now()-sinceAt<2*36e5)return;
+    if(otherWorkGoing(j,d))return;focusBusy.add(j.id);
+    endFocus(j.id,"auto").then(()=>{const ms=mgrUids();logEvent("Nothing else is going, so all of "+j.name+" is back on (it was waiting on priority cables).",{ev:"notice",notify:ms,title:"Job back on",jobId:j.id});})
+      .catch(()=>{}).finally(()=>setTimeout(()=>focusBusy.delete(j.id),5000));});
+  S.jobs.forEach(j=>{const fo=focusOf(j);if(!fo||j.doneOn||focusBusy.has(j.id))return;
+    if(focusLeft(j)){if(tasksOf(j).some(t=>taskOpen(t,d)&&!t.hold&&!focusKeeps(j,t))&&!focusBusy.has(j.id+"h")){focusBusy.add(j.id+"h");applyFocusHolds(j.id).catch(()=>{}).finally(()=>setTimeout(()=>focusBusy.delete(j.id+"h"),5000));}return;}
+    focusBusy.add(j.id);
+    const after=fo.holdRest!==false&&!heldOn(j,TODAY()),now=Date.now();
+    const tasks=tasksOf(j).map(t=>t.hold&&t.hold.focus?Object.assign({},t,{hold:null,holdLog:[...(t.holdLog||[]),Object.assign({},t.hold,{resumedAt:now,resumedBy:myId||""})]}):t);
+    db.collection("jobs").doc(j.id).update({focus:null,tasks,focusLog:[...(j.focusLog||[]),Object.assign({},fo,{doneAt:now})],updatedAt:now})
+      .then(()=>after?holdAndRelease(Object.assign({},j,{focus:null,tasks}),null,{reason:"Rest of cables on hold",note:"Priority cables done ("+fo.ids.length+")",at:Date.now(),by:myId||"",focus:true}):null)
       .then(()=>{logEvent("Priority cables done on "+j.name+(after?", rest on hold":""),{ev:"focus",jobId:j.id});toast("🎯 Priority cables done on "+j.name+(after?" · rest on hold":""));})
       .catch(()=>{}).finally(()=>setTimeout(()=>focusBusy.delete(j.id),5000));});}
 function renderProjects(v){
