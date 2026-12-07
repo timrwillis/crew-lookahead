@@ -336,6 +336,8 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .srow{display:flex;gap:10px;align-items:center;text-align:left;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink);cursor:pointer}.srow:hover{border-color:var(--accent)}.srow small{display:block;color:var(--muted)}
 .pageback{display:none;margin-right:8px}.scrim.page{align-items:stretch;background:var(--bg)}.sheet.page{max-width:1400px;max-height:none;height:100%;border-radius:0;margin:0 auto;border:0}.sheet.page .pageback{display:inline-flex}.sheet.page #sheetX{display:none}.sheet.page #sheetTitle{flex:1}
 .closebar.openbar{border-color:var(--over);background:color-mix(in srgb,var(--over) 10%,transparent)}
+.pendtag{display:inline-block;font-size:.75rem;font-weight:700;color:#fff;background:var(--warn,#d97706);border-radius:999px;padding:2px 9px;margin:2px 0}
+.titem.pend{border-left:3px solid var(--warn,#d97706)}
 .fvbar{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:0 0 10px;border:1px solid var(--accent);border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);font-size:.88rem;font-weight:600}
 .fvbar.off{border-style:dashed;background:none;font-weight:500}
 .fvhid{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:10px 0;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:.86rem}
@@ -2209,6 +2211,10 @@ function whereCrew(j,t,d){const ids=[...new Set([...crewOn(t,d),...crewOn(j,d)])
   const out=ids.map(x=>{const n=(techById(x)||{}).name||"";if(!n)return "";if(offRec(x,d))return n+" (off today)";const a=assignOn(x,d);
     if(a&&a!==j)return n+" (on "+a.name+" today)";if(a===j){const o=taskFor(j,x,d);return o&&o.id!==t.id?n+" (on "+o.name+")":"";}return n+" (not on today's board)";}).filter(Boolean);
   return out.length?"Crew elsewhere: "+out.join(", "):"No crew yet";}
+/* every cable/rack of the task is checked: it waits for the lead to close it (Pending close · further action required) */
+const pendingOf=(j,t)=>{const s=tstate(j,t);return s&&s.state==="pending"&&!t.doneOn?s:null;};
+const pendTag=()=>h("span",{class:"pendtag",title:"Everything is checked off. The lead closes it, or sends it back if there's more to do."},"⏳ Pending close · further action required");
+async function morePending(j,t){try{await setTaskState(j,t,{state:"working",at:Date.now(),by:myId||"",note:"More work needed"});}catch(e){writeErr(e);return;}toast(t.name+" stays open");notesSheet(j.id);}
 function taskRow(j,t,d){
   const [st,lbl]=taskStatus(j,t,d);
   const crew=st==="active"?workingOn(j,d).filter(x=>onTaskNow(j,t,x,d)):crewOn(t,d);
@@ -2218,13 +2224,15 @@ function taskRow(j,t,d){
   const sub=[csTxt,st==="wait"?waitTxt({job:j,task:t,waits:waitsOn(j,t,d)}):"",st==="hold"?(t.hold||j.hold||{}).reason||"":"",st==="done"&&t.doneOn?"Done "+fmtS(t.doneOn)+(t.crewDone&&t.doneBy?" by "+(names[t.doneBy]||"crew"):""):"",
     crew.length?(st==="active"?"On it: ":"Crew: ")+crewNames(crew):(st==="done"||elsewhere.length?"":whereCrew(j,t,d)),elsewhere.length?"Also on it: "+elsewhere.join(", "):"",st==="active"?dutyLine(j,t):"",TL&&cablePill(j,t)?"":sp].filter(Boolean).join(" · ");
   const m=MGR(),btn=(l,f,pri)=>h("button",{type:"button",class:"btn "+(pri?"":"ghost ")+"small",onclick:f},l);
-  return h("div",{class:"titem"+(st==="done"?" done":""),"data-tid":t.id},
-    h("span",{class:"st "+st},lbl),
+  return h("div",{class:"titem"+(st==="done"?" done":"")+(pendingOf(j,t)?" pend":""),"data-tid":t.id},
+    h("span",{class:"st "+st},lbl),pendingOf(j,t)?pendTag():null,
     h("span",{class:"nm"},t.name,(()=>{const ps=[t.scope&&cablesOf(j).some(c=>c.pull&&c.rack===t.scope.rack&&c.type===t.scope.type)?h("button",{type:"button",class:"tpill",style:"background:var(--accent);color:#fff",onclick:e=>{e.stopPropagation();pullView(j.id,{cab:t.scope.rack,sys:t.scope.type});}},"🧵 Rows"):null,t.scope?urgentPill(j,{cab:t.scope.rack,sys:t.scope.type,sysOnly:true}):null,t.scope?scopePill(j,t):TL?cablePill(j,t):null,st==="done"&&TL&&tLeft?h("button",{type:"button",class:"tpill",style:"background:var(--likely);color:#1a1300",title:"Marked done, but some of its cables aren't checked off",onclick:e=>{e.stopPropagation();linkFinish(j,t);}},"⚠ "+tLeft+" not checked · Fix"):null,docPill(j,t,false)].filter(Boolean);return ps.length?h("span",{class:"pills"},ps):null;})(),h("small",{},sub)),
     h("span",{class:"ac"},
       m&&st==="hold"&&t.hold?btn("Resume",()=>resumeHold(j,t),true):null,
       m&&st==="wait"?btn("Start now",()=>startEarly(j,t)):null,
-      m&&(st==="active"||st==="planned")?btn("Done",()=>taskDone(j,t),st==="active"):null,
+      m&&(st==="active"||st==="planned")&&pendingOf(j,t)?btn("✓ Close task",()=>taskDone(j,t),true):null,
+      m&&(st==="active"||st==="planned")&&pendingOf(j,t)?btn("More work",()=>morePending(j,t)):null,
+      m&&(st==="active"||st==="planned")&&!pendingOf(j,t)?btn("Done",()=>taskDone(j,t),st==="active"):null,
       m&&st==="done"?btn("Reopen",()=>reopenTask(j,t)):null,
       m&&st!=="done"?moreBtn(t.name,[st==="active"||st==="planned"?["⚠","Done, leave something open…",()=>doneLeftOpen(j,t)]:null,["✏️","Rename",()=>renameTask(j.id,t.id)],st==="active"&&stepsOf(j).length?["🧩","Who does what",()=>dutySheet(j.id,t.id)]:null,st==="active"?["👷","Change crew",()=>crewForm(j,d)]:null,st==="active"?["⏸","Put on hold",()=>holdForm(j,t)]:null,st==="wait"?["✓","Mark done",()=>taskDone(j,t)]:null]):null));}
 function jobPanel(j){
@@ -2384,7 +2392,7 @@ let tbDragging=false;
 function tbCard(j,t,d,k){const who=workingOn(j,d).filter(x=>onTaskNow(j,t,x,d)),gap=k==="done"?[]:needGap(t,who),pr=taskProg(j,t),late=t.due&&t.due<d&&k!=="done";
   const notes=openNotesOf(j).filter(n=>n.taskId===t.id||(n.sev==="urgent"&&!n.taskId&&false)),lo=notes.filter(n=>n.kind==="leftopen"),urg=notes.filter(n=>n.sev==="urgent"&&n.kind!=="leftopen");
   const el=h("div",{class:"tbcard",role:"button",tabindex:"0"},
-    h("div",{class:"status",style:"font-size:.8rem"},j.name),h("strong",{},t.name),
+    h("div",{class:"status",style:"font-size:.8rem"},j.name),h("strong",{},t.name),k!=="done"&&pendingOf(j,t)?pendTag():null,
     h("div",{class:"tbwho"},who.length?who.map(x=>h("span",{class:"pill plain"},techName(x).split(" ")[0])):k==="prog"||k==="ready"?h("span",{class:"status"},"No one on it"):null,gap.length?h("span",{class:"pill bad"},"⚠ "+gap.join(", ")):null),
     pr?h("div",{class:"tbprog"},h("span",{class:"bar"},h("i",{style:"width:"+pr.pct+"%"})),h("span",{class:"status"},pr.pct+"%")):null,
     t.due||k==="done"?h("div",{class:"status",style:late?"color:var(--over);font-weight:600":""},k==="done"?"✓ Done"+(t.doneAt?" "+fmtTime(t.doneAt):""):(late?"⚠ Late · was due ":"Due ")+fmtS(t.due)):null,
@@ -2426,7 +2434,8 @@ function nowCard(j){const d=TODAY(),m=MGR(),tk=tasksOf(j),ph=phasesOf(j);
   act.slice(0,4).forEach(t=>{const p=ph.find(x=>x.id===t.phase),who=workingOn(j,d).filter(x=>onTaskNow(j,t,x,d)),pr=taskProg(j,t),gap=needGap(t,who),L=taskLink(j,t);
     const row=h("div",{class:"nowtask","data-tid":t.id},
       h("div",{class:"nowtop"},h("div",{},h("strong",{},t.name),h("div",{class:"status"},[p?p.name:"",t.due?"due "+fmtS(t.due):"",pr?pr.pct+"% · "+pr.left+" left":""].filter(Boolean).join(" · "))),
-        m?h("button",{type:"button",class:"btn small",onclick:()=>taskDone(j,t)},"Done"):null),
+        m?h("button",{type:"button",class:"btn small",onclick:()=>taskDone(j,t)},pendingOf(j,t)?"✓ Close task":"Done"):null),
+      pendingOf(j,t)?h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},pendTag(),m?h("button",{type:"button",class:"linkbtn",onclick:()=>morePending(j,t)},"More work needed"):null):null,
       h("div",{class:"nowwho"},who.length?who.map(x=>h("span",{class:"pill plain"},"👷 "+techName(x))):h("span",{class:"status"},"No one on it"),gap.length?h("span",{class:"pill bad"},"⚠ "+gap.join(", ")):null,
         m?h("button",{type:"button",class:"linkbtn",onclick:()=>pickTech({job:j,task:t,ids:who})},"＋ People"):null),
       pr?h("span",{class:"bar"},h("i",{style:"width:"+pr.pct+"%"})):null);
@@ -4194,10 +4203,10 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
           else await setMarks(jj,[[c.id,st.id]],true);}},
         m?(isScan?"✓":"✓"):parts.length?"½":isScan?"📷":""));};
     groups.forEach((list,rack)=>{
-      if(gcol&&(groups.size>1||rack)){const tr=h("tr",{class:"mggrp"},h("th",{class:"mgc0"},h("span",{},rack||gnone),h("small",{},list.filter(c=>ss.every(st=>markOf(j,c.id,st.id))).length+"/"+list.length+" done")));
+      if((gcol&&(groups.size>1||rack))||groups.size===1){const tr=h("tr",{class:"mggrp"},h("th",{class:"mgc0"},h("span",{},rack||gnone||("All "+(isRackJob(j)?"racks":"cables"))),h("small",{},list.filter(c=>ss.every(st=>markOf(j,c.id,st.id))).length+"/"+list.length+" done")));
         ss.forEach(st=>{const left=list.filter(c=>!markOf(j,c.id,st.id));const plain=!scanSet.has(st.id)&&!bulk.has(st.id)&&!isSplit(st);
           tr.append(h("td",{},!left.length?h("span",{class:"mgall done",title:"All "+st.name},"✓"):can&&plain?h("button",{type:"button",class:"mgall",title:"Check off "+st.name+" on all "+left.length+" left in "+(rack||"this group"),onclick:async()=>{
-            if(left.length>1&&!confirm("Check off "+st.name+" on "+left.length+" cables in "+(rack||"this group")+"?\n\n"+left.slice(0,12).map(c=>c.name).join(", ")+(left.length>12?" +"+(left.length-12)+" more":"")))return;
+            if(left.length>1&&!confirm("Check off "+st.name+" on "+left.length+(isRackJob(j)?" racks":" cables")+" in "+(rack||"this list")+"?\n\nTap any one after to uncheck it.\n\n"+left.slice(0,12).map(c=>c.name).join(", ")+(left.length>12?" +"+(left.length-12)+" more":"")))return;
             await setMarks(job(),left.map(c=>[c.id,st.id]),true);}},"all"):h("span",{class:"mgall"},left.length)));});
         tb.append(tr);}
       list.slice(0,400).forEach(c=>{const all=ss.every(st=>markOf(j,c.id,st.id));
@@ -6014,8 +6023,8 @@ async function setMarks(j,pairs,on,byUid){if(!pairs.length)return;const by=byUid
     j.marks[cid]=Object.assign({},j.marks[cid]||{},{[sid]:val});upd["marks."+cid+"."+sid]=val;});
   {const hit=new Set(pairs.map(p=>p[0]+"|"+p[1]));tasksOf(j).forEach(t=>{const L=taskLink(j,t);if(!L||!L.cables.some(c=>L.steps.some(st=>hit.has(c.id+"|"+st.id))))return;
     const full=!linkLeft(j,L).length,ts=(j.marks||{})["_task_"+t.id];
-    if(on&&full&&!t.doneOn&&!(ts&&ts.state==="done"))upd["marks._task_"+t.id]={state:"done",on:TODAY(),at:Date.now(),by,auto:true};
-    else if(!on&&!full&&ts&&ts.state==="done"&&ts.auto)upd["marks._task_"+t.id]=null;});}
+    if(on&&full&&!t.doneOn&&!(ts&&(ts.state==="done"||ts.state==="pending")))upd["marks._task_"+t.id]={state:"pending",on:TODAY(),at:Date.now(),by,auto:true};
+    else if(!on&&!full&&ts&&(ts.state==="done"||ts.state==="pending")&&ts.auto)upd["marks._task_"+t.id]=null;});}
   try{await db.collection("jobs").doc(j.id).update(upd);
     {const bySid={};pairs.forEach(([cid,sid])=>{(bySid[sid]=bySid[sid]||[]).push(cid);});
       Object.entries(bySid).forEach(([sid,cids])=>{const st=stepsOf(j).find(x=>x.id===sid);if(!st)return;const nm=cids.map(cid=>(cablesOf(j).find(c=>c.id===cid)||{}).name).filter(Boolean);
