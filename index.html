@@ -1707,7 +1707,7 @@ function quickAdd(){const can=CAN_POST(),m=MGR(),go=fn=>()=>{closeSheet();setTim
   const top=(ctx.length?ctx:items).slice(0,4),topL=new Set(top.map(x=>x[1]));
   const card=([ic,l,sub,fn])=>h("button",{type:"button",class:"moreitem",onclick:go(fn)},h("span",{class:"mi qi","aria-hidden":"true"},ic),h("span",{},h("strong",{},l),h("small",{},sub)));
   const box=h("div",{class:"full stack",style:"gap:10px"}),q=h("input",{type:"search",placeholder:"Search: labels, time off, spools…","aria-label":"Search the menu",style:"width:100%"});
-  const draw=()=>{const v=q.value.trim().toLowerCase();box.textContent="";box.append(q);
+  const draw=()=>{const v=q.value.trim().toLowerCase();[...box.childNodes].forEach(n=>{if(n!==q)n.remove();});if(q.parentNode!==box)box.append(q);
     if(v){const pool=[...items,...ctx.filter(x=>!items.some(y=>y[1]===x[1])),...FEATURES().map(f=>[f[0],f[1],f[2],f[3]])],seen=new Set(),hits=pool.filter(x=>(x[1]+" "+x[2]).toLowerCase().includes(v)&&!seen.has(x[1])&&seen.add(x[1]));
       box.append(hits.length?h("div",{class:"moregrid qagrid"},hits.map(card)):h("div",{class:"status"},"Nothing matches. Try the 🔍 search at the top for jobs, cables and people."));return;}
     box.append(h("div",{class:"flabel"},ctx.length?"For this screen":"Most used"),h("div",{class:"moregrid qagrid"},top.map(card)));
@@ -1723,6 +1723,16 @@ function FEATURES(){const m=MGR(),go=(t,pre)=>()=>{if(pre)pre();setTab(t,true);}
     m?["⚠","Short today","Plan the day with the people here",()=>shortSheet(TODAY()),"manpower short"]:null,m?["📦","Job packet","Print + run sheets → cable list",()=>jobPacket(),"import"]:null,
     ["💬","Inbox","Chat and messages",go("chat"),"chat messages"],["🧰","Tool list","Tools per step",()=>toolLibSheet(),"tools"]].filter(Boolean);}
 /* Dec 6: search everything (🔍 in the header): jobs, tasks, cables, people, screens */
+/* typing safety net: if a redraw knocks the cursor out of a search/text box, put it back where it was and keep the screen still */
+(function(){let last=null;document.addEventListener("pointerdown",e=>{if(last&&e.target!==last.el)last=null;},true);const scr=()=>[document.scrollingElement,document.getElementById("form"),document.querySelector(".sheet")].filter(Boolean);
+  document.addEventListener("input",e=>{const el=e.target;if(!(el instanceof HTMLInputElement)||!/^(search|text)$/.test(el.type))return;
+    const key={el,type:el.type,ph:el.placeholder,al:el.getAttribute("aria-label"),id:el.id,cls:el.className,pos:el.selectionStart,tops:scr().map(x=>[x,x.scrollTop])};last=key;
+    const fix=()=>{if(last!==key)return;const a=document.activeElement;if(a===el&&el.isConnected)return;
+      if(a&&a!==document.body&&a.matches&&a.matches("input,textarea,select,[contenteditable]"))return;
+      const t=el.isConnected?el:[...document.querySelectorAll("input")].find(x=>x.type===key.type&&x.offsetParent&&(key.id?x.id===key.id:(x.placeholder===key.ph&&x.getAttribute("aria-label")===key.al&&x.className===key.cls)));
+      if(!t)return;key.tops.forEach(([x,top])=>{if(x.isConnected)x.scrollTop=top;});
+      try{t.focus({preventScroll:true});const n=Math.min(key.pos==null?t.value.length:key.pos,t.value.length);t.setSelectionRange(n,n);}catch(_){}};
+    setTimeout(fix,0);requestAnimationFrame(()=>setTimeout(fix,0));setTimeout(fix,150);setTimeout(fix,600);},true);})();
 function searchSheet(){const box=h("div",{class:"full stack",style:"gap:8px"}),q=h("input",{type:"search",placeholder:"Job, task, cable, person, or a screen like “labels”","aria-label":"Search everything",style:"width:100%;font-size:1.05rem"}),res=h("div",{class:"stack",style:"gap:4px"});
   const go=fn=>()=>{closeSheet();setTimeout(fn,60);};const openJob=j=>()=>{closeSheet();taskJob=j.id;setTab("tasks",true);};
   const row=(ic,l,sub,fn)=>h("button",{type:"button",class:"srow",onclick:fn},h("span",{class:"mi qi","aria-hidden":"true"},ic),h("span",{},h("strong",{},l),sub?h("small",{},sub):null));
