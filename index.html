@@ -338,6 +338,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .closebar.openbar{border-color:var(--over);background:color-mix(in srgb,var(--over) 10%,transparent)}
 .pendtag{display:inline-block;font-size:.75rem;font-weight:700;color:#fff;background:var(--warn,#d97706);border-radius:999px;padding:2px 9px;margin:2px 0}
 .titem.pend{border-left:3px solid var(--warn,#d97706)}
+.plbox .chipbtn.on{background:var(--accent);color:#fff;border-color:var(--accent)}
 .fvbar{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:0 0 10px;border:1px solid var(--accent);border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);font-size:.88rem;font-weight:600}
 .fvbar.off{border-style:dashed;background:none;font-weight:500}
 .fvhid{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:10px 0;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:.86rem}
@@ -2888,6 +2889,15 @@ const pullLeadsOf=j=>Array.isArray(j&&j.pullLeads)?j.pullLeads:[];
 const isPullLead=(j,tid)=>!!tid&&pullLeadsOf(j).includes(tid);
 const roamOK=(j,a,b,tid)=>!!(a&&b&&a.id!==b.id)&&(isPullLead(j,tid)||sameArea(j,a,b));
 const plSteps=j=>stepsOf(j).filter(st=>!/term|splice|test|vfl|light|cert/i.test(st.name)||/scan/i.test(st.name)).map(st=>st.id);
+/* "⭐ Pull lead" picker for the job's crew screen: everyone on the job (whole-job crew + task crews, today), tap to make / unmake pull lead. Saves right away. */
+function pullLeadBox(j0){const box=h("div",{class:"field full plbox"});
+  const draw=()=>{const j=S.jobs.find(x=>x.id===j0.id)||j0,d=refDay(j),pl=pullLeadsOf(j);
+    const ids=[...new Set([...pl,...crewOn(j,d),...tasksOf(j).filter(t=>!t.doneOn).flatMap(t=>crewOn(t,d))])].filter(id=>techById(id));
+    box.textContent="";box.append(h("span",{class:"flabel"},"⭐ Pull lead (can work any task on this job, checks off the whole job)"),
+      ids.length?h("div",{class:"chips",style:"gap:6px"},ids.map(id=>{const on=pl.includes(id);return h("button",{type:"button",class:"chipbtn"+(on?" on":""),"aria-pressed":String(on),
+        onclick:async()=>{await setPullLead(S.jobs.find(x=>x.id===j0.id)||j,id,!on);setTimeout(draw,300);}},(on?"⭐ ":"☆ ")+techName(id));})):h("div",{class:"status"},"Put people on the job first, then pick the pull lead here."),
+      h("div",{class:"status",style:"font-size:.8rem"},pl.length?"Saves right away. Tap a ⭐ name again to take them off.":"Tap a name to make them pull lead. Saves right away. Just added someone above? Save first, then pick them."));};
+  draw();return box;}
 async function setPullLead(j,tid,on){const cur=pullLeadsOf(j),next=on?[...new Set([...cur,tid])]:cur.filter(x=>x!==tid);
   try{await db.collection("jobs").doc(j.id).update({pullLeads:next,updatedAt:Date.now()});logEvent(techName(tid)+(on?" is pull lead on ":" is no longer pull lead on ")+j.name,{ev:"edit",jobId:j.id});
     const u=(techById(tid)||{}).uid;if(on&&u)logEvent("You're pull lead on "+j.name+": you can work any task on it, and Check off work shows the whole job.",{ev:"notice",notify:[u],title:"Pull lead",jobId:j.id});
@@ -5800,6 +5810,7 @@ function jobForm(j,sec){
   const nodes=[
     sec==="crew"?S_("crew",h("div",{class:"field full"},h("span",{class:"flabel"},"Whole-job crew (works on any task)"),genWrap)):null,
     sec==="crew"?S_("crew",h("div",{class:"field full"},h("span",{class:"flabel"},"Crew by task"),crewTaskWrap)):null,
+    sec==="crew"&&j&&cablesOf(j).length?S_("crew",pullLeadBox(j)):null,
     S_("details",h("div",{class:"field full"},h("label",{for:"fProj"},"Project"),projSel)),
     S_("details",locWrap),
     S_("details",field({id:"fName",label:"Job name",value:j?.name||"",full:true,placeholder:"e.g. B Side torpedo pulls"})),
