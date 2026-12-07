@@ -4238,7 +4238,12 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
         CAN_POST()&&needsScan(j)?h("button",{type:"button",class:"btn ghost small",onclick:()=>scanFindCable(jid)},isLaptop()?"⌨ Scan":"📷 Scan"):null,
         CAN_POST()&&cablesOf(j).some(c=>c.pull)?h("button",{type:"button",class:"btn ghost small",title:"One tap marks a whole pull",onclick:()=>{closeSheet();setTimeout(()=>quickCheck(jid,o.tid||""),60);}},"⚡ By pull"):null,
         h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,"",mgF.cab?{cab:mgF.cab}:undefined),60);}},"🧰 Labels, notes, report…")],()=>drawHead())].filter(Boolean));};
-  const drawTable=()=>{const j=job();if(!j){closeSheet();return;}tableBox.textContent="";
+  const drawTable=()=>{const j=job();if(!j){closeSheet();return;}
+    {const ob=box.querySelector(".dupbar");if(ob)ob.remove();const db_=dupStepsBar(j);if(db_){db_.classList.add("dupbar");box.insertBefore(db_,tableBox);}}
+    /* keep the spot: a check-off redraws the table, so remember where the list and the page were scrolled */
+    const osc=tableBox.querySelector(".mgscroll"),keep=osc?[osc.scrollTop,osc.scrollLeft]:null,sh=$(".sheet"),shTop=sh?sh.scrollTop:0,scr=$("#scrim"),scrTop=scr?scr.scrollTop:0,winY=window.scrollY,ae=document.activeElement,keepH=tableBox.offsetHeight;
+    if(keepH)tableBox.style.minHeight=keepH+"px";
+    tableBox.textContent="";
     const tl=tks(j),t=tl[0]||null,me=myTech(),mySS=me?myStepIds(j,me.id,tl.length?tl:tasksOf(j)):null,ss=mySS&&mgF.mine!==false?stepsOf(j).filter(st=>mySS.has(st.id)):stepsOf(j),can=CAN_POST(),scanSet=needsScan(j)?scanIdsOf(j):new Set(),bulk=new Set(bulkSteps(j).map(x=>x.id));
     const L=t?taskLink(j,t):null,focus=L&&L.step?L.step.id:"";
     let cs=cabsFor(j,tl);
@@ -4281,7 +4286,9 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
           h("strong",{},c.name),h("small",{},subOf(c)),spoolNo(j,c.id)?h("small",{style:"color:var(--over);font-weight:700"},"⚠ No spool"):null)),ss.map(st=>cell(c,st))));});});
     if(!cs.length)tableBox.append(h("div",{class:"status",style:"padding:10px"},V.hideDone?"Everything here is checked off ✓":"No cables match."));
     else tableBox.append(h("div",{class:"mgscroll"},tbl));
-    tableBox.append(h("div",{class:"status mgkey"},"Tap a box to check it off. Tap a ✓ to undo (it asks first). ½ = one end signed off. 📷 = tap to scan that cable."));};
+    tableBox.append(h("div",{class:"status mgkey"},isRackJob(j)?"Tap a box to check it off. Tap a ✓ to undo (it asks first).":"Tap a box to check it off. Tap a ✓ to undo (it asks first). ½ = one end signed off. 📷 = tap to scan that cable."));
+    {const nsc=tableBox.querySelector(".mgscroll");if(nsc&&keep){nsc.scrollTop=keep[0];nsc.scrollLeft=keep[1];}if(sh&&sh.scrollTop!==shTop)sh.scrollTop=shTop;if(scr&&scr.scrollTop!==scrTop)scr.scrollTop=scrTop;if(window.scrollY!==winY)window.scrollTo(0,winY);tableBox.style.minHeight="";
+      if(ae&&ae.dataset&&ae.dataset.mgk){const nb=tableBox.querySelector('[data-mgk="'+ae.dataset.mgk+'"]');if(nb)try{nb.focus({preventScroll:true});}catch(e){}}}};
   box.append(head,tableBox);drawHead();drawTable();
   openView((tks(j0).length?tks(j0).map(x=>x.name).join(" + ")+" · ":"")+j0.name,[box]);const sh=$(".sheet");if(sh)sh.classList.add("wide");
   liveSheet=()=>{if(document.activeElement!==q)drawTable();};}
@@ -9764,6 +9771,22 @@ const rackTaskName=n=>/rack/i.test(n)?n.replace(/\brack\b/i,"racks"):n+" racks";
 const rackNamesOf=j=>cablesOf(j).map(c=>c.name).filter(Boolean);
 /* Racks & labels: turn a job into (or edit) a rack install — racks with labels, steps Set / Label / (Verify), one task per step.
    Cabinet/system tasks that aren't done are removed (version saved first); done tasks stay in history. */
+/* rack steps by meaning: "Set in place", "Install rack", "Set rack" are all the set step */
+const rackKind=n=>{n=String(n||"").toLowerCase();return /^(set|install|mount|place|hang|stand)\b/.test(n)||/\bset in place\b/.test(n)?"set":/label/.test(n)?"label":/verif|inspect|\bqc\b|walk/.test(n)?"verify":"";};
+/* steps on a rack job that mean the same thing (e.g. Set rack + Set in place) */
+function rackDupSteps(j){if(!j||!isRackJob(j))return [];const g={};stepsOf(j).forEach(st=>{const k=rackKind(st.name);if(k)(g[k]=g[k]||[]).push(st);});return Object.values(g).filter(a=>a.length>1);}
+async function mergeSteps(jid,keepId,dropIds){const j=S.jobs.find(x=>x.id===jid);if(!j||!MGR())return;const keep=stepsOf(j).find(s=>s.id===keepId);if(!keep)return;
+  await saveVersion(j,"Before: merge steps into "+keep.name);
+  const up={},drop=new Set(dropIds);let n=0;
+  cablesOf(j).forEach(c=>{if(rawMark(j,c.id,keepId))return;const src=dropIds.map(id=>rawMark(j,c.id,id)).find(m=>m&&m.done!==false);if(src){up["marks."+c.id+"."+keepId]=src;n++;}});
+  let tasks=tasksOf(j).map(t=>Object.assign({},t));const hasOpen=tasks.some(t=>t.stepId===keepId&&!t.doneOn);
+  tasks=tasks.filter(t=>!(drop.has(t.stepId)&&!t.doneOn&&hasOpen)).map(t=>drop.has(t.stepId)?Object.assign(t,{stepId:keepId}):t);
+  up.steps=stepsOf(j).filter(s=>!drop.has(s.id));up.tasks=tasks;up.updatedAt=Date.now();
+  try{await db.collection("jobs").doc(jid).update(up);logEvent("Merged steps into "+keep.name+": "+j.name,{ev:"cables",jobId:jid});toast("Merged into "+keep.name+(n?" · "+n+" check-off"+(n>1?"s":"")+" copied":""));}catch(e){writeErr(e);}}
+function dupStepsBar(j){const d=rackDupSteps(j);if(!d.length||!MGR())return null;
+  return h("div",{class:"alert",style:"display:flex;flex-direction:column;gap:6px;margin:6px 0"},d.map(g=>h("div",{style:"display:flex;flex-wrap:wrap;gap:6px;align-items:center"},
+    h("span",{},"⚠ "+g.map(s=>"“"+s.name+"”").join(" and ")+" are the same step. Keep one (check-offs from the other are copied over):"),
+    g.map(s=>h("button",{type:"button",class:"btn small",onclick:()=>{if(confirm("Keep “"+s.name+"” and remove "+g.filter(x=>x!==s).map(x=>"“"+x.name+"”").join(", ")+"?\n\nA copy of the job is saved first."))mergeSteps(j.id,s.id,g.filter(x=>x!==s).map(x=>x.id));}},"Keep "+s.name)))));}
 function rackSetupSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())return;const isR=isRackJob(j0);
   const start=isR?cablesOf(j0).map(c=>c.name+(c.label||c.rack?"\t"+(c.label||""):"")+(c.rack?"\t"+c.rack:"")):cabsOf(j0);
   const ta=h("textarea",{rows:"10",placeholder:"One rack per line: rack ⇥ label ⇥ row (paste up to 3 columns from Excel), or a run: KNC3A-L1-43-G to 75",style:"font-family:var(--mono,monospace);font-size:.85rem"});ta.value=start.join("\n");
@@ -9771,8 +9794,8 @@ function rackSetupSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())
   const parse=()=>{const out=[],seen=new Set();ta.value.split(/\r?\n/).forEach(l=>{const cells=l.split(/\t|\s{2,}|\s*[|;]\s*/).map(x=>x.trim()).filter(Boolean);if(!cells.length)return;
       const sr=cells.length===1?cabSeries(cells[0]):null;(sr||[cells[0]]).forEach(n=>{if(seen.has(n))return;seen.add(n);out.push({name:n,label:sr?"":(cells[1]||""),row:sr?"":(cells[2]||"")});});});return out;};
   const upd=()=>{const r=parse();cnt.textContent=r.length+" rack"+(r.length===1?"":"s")+(r.some(x=>x.label)?" · "+r.filter(x=>x.label).length+" with a label":"");};ta.addEventListener("input",upd);upd();
-  const have=new Set(stepsOf(j0).map(x=>x.name.toLowerCase()));
-  const picks=[["Set rack",true],["Label",true],["Verify",have.has("verify")]].map(([n,on])=>{const cb=h("input",{type:"checkbox",checked:isR?have.has(n.toLowerCase())||(!stepsOf(j0).length&&on):on});return {n,cb};});
+  const have=new Set(stepsOf(j0).map(x=>rackKind(x.name)).filter(Boolean));
+  const picks=[["Set rack",true],["Label",true],["Verify",have.has("verify")]].map(([n,on])=>{const cb=h("input",{type:"checkbox",checked:isR?have.has(rackKind(n))||(!stepsOf(j0).length&&on):on});return {n,cb};});
   const sysT=tasksOf(j0).filter(t=>!t.doneOn&&t.scope&&t.scope.type).length;
   openSheet(isR?"Racks & labels · "+j0.name:"Make it a rack install · "+j0.name,[
     h("div",{class:"field full"},h("label",{},"Racks"),ta,cnt,h("div",{class:"status",style:"font-size:.8rem"},"Columns: rack name (e.g. SFBR-JU2-BLK5), its label (e.g. MCI12-1-315-62), and the row (e.g. ROW-40) if you want them grouped by row. Check-offs stay with a rack as long as its name doesn't change.")),
@@ -9783,8 +9806,9 @@ function rackSetupSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())
       const want=picks.filter(x=>x.cb.checked).map(x=>x.n);if(!want.length){toast("Pick at least one step");return false;}
       const nid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
       await saveVersion(j,"Before: racks & labels");
-      const oldSt=stepsOf(j),steps=want.map(n=>oldSt.find(x=>x.name.toLowerCase()===n.toLowerCase())||{id:nid("s"),name:n});
-      if(isR)oldSt.forEach(x=>{if(!steps.includes(x)&&!["set rack","label","verify"].includes(x.name.toLowerCase()))steps.push(x);});
+      if(rackDupSteps(j).length){toast("Merge the doubled steps first (shown in the rack grid)");return false;}
+      const oldSt=stepsOf(j),steps=want.map(n=>oldSt.find(x=>x.name.toLowerCase()===n.toLowerCase())||oldSt.find(x=>rackKind(x.name)===rackKind(n))||{id:nid("s"),name:n});
+      if(isR)oldSt.forEach(x=>{if(!steps.includes(x)&&!rackKind(x.name))steps.push(x);});
       const oldC=cablesOf(j),cables=racks.map(r=>{const o=oldC.find(c=>c.name===r.name);const c=Object.assign({},o||{id:nid("c"),rack:""},{name:r.name});if(r.label)c.label=r.label;else delete c.label;if(r.row)c.rack=r.row;return c;});
       let tasks=tasksOf(j).filter(t=>t.doneOn||!(t.scope&&t.scope.type)),phases=phasesOf(j).filter(p=>!p.cab||tasks.some(t=>t.phase===p.id));
       let ph=phases.find(p=>p.name==="Rack install");if(!ph){ph={id:nid("p"),name:"Rack install",afterPrev:false};phases=[ph].concat(phases);}
