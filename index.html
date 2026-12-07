@@ -343,6 +343,19 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .titem.pend{border-left:3px solid var(--warn,#d97706)}
 .plbox .chipbtn.on{background:var(--accent);color:#fff;border-color:var(--accent)}
 .attb.late[aria-pressed="true"]{background:var(--warn,#d97706);color:#fff;border-color:var(--warn,#d97706)}
+.cgwrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+.cgt{border-collapse:separate;border-spacing:0;min-width:100%;font-size:.88rem}
+.cgt th,.cgt td{padding:6px 6px;border-bottom:1px solid var(--line);text-align:center;vertical-align:middle}
+.cgt thead th{font-size:.75rem;font-weight:700;max-width:96px;min-width:70px;white-space:normal;line-height:1.2}
+.cgt thead th small{display:block;font-weight:500;color:var(--muted)}
+.cgt .cg0{position:sticky;left:0;background:var(--panel);text-align:left;z-index:1;min-width:170px;max-width:240px}
+.cgt thead th small.cgph{color:var(--ink);font-weight:600}
+@media (max-width:520px){.cgt .cg0{min-width:120px;max-width:150px}.cgname small.w{font-size:.66rem}.cgx,.cgstar{padding:0 2px}}
+.cgname{display:flex;align-items:center;gap:6px}.cgname>span{flex:1;min-width:0;display:grid}.cgname small.w{color:var(--over);font-size:.72rem}
+.cgstar,.cgx{border:0;background:none;font-size:1.05rem;cursor:pointer;padding:2px 4px;color:var(--muted)}.cgstar.on{color:var(--accent)}
+.cgb{width:38px;height:34px;border:1.5px solid var(--line);border-radius:8px;background:var(--panel);font-weight:800;color:#fff}
+.cgb.on{background:var(--accent);border-color:var(--accent)}
+.cgfloat{display:inline-block;width:26px;height:26px;line-height:26px;border-radius:50%;color:var(--muted)}.cgfloat.on{color:var(--ok);font-weight:800}
 .fvbar{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:0 0 10px;border:1px solid var(--accent);border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);font-size:.88rem;font-weight:600}
 .fvbar.off{border-style:dashed;background:none;font-weight:500}
 .fvhid{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:10px 0;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:.86rem}
@@ -5481,6 +5494,39 @@ const val=id=>{const e=document.getElementById(id);return e?(e.type==="checkbox"
 
 const TASK_PRESETS=["Pull","Dress","Terminate","Port","Label","VFL","Test","Certify"];
 const SCOPES=["Cabling / rough-in","Trim & terminate","Certify / test","Fiber","Security / access control","AV","Service / small work","Other"];
+/* Job crew grid (Dec 7): people down the side, open tasks across. Tap a box = on that task. No box ticked = floats on the whole job.
+   ⭐ = pull lead (saves right away). ✕ = off the job. Edits the job form's draft: crewSet (whole-job / floating) and each task's set. */
+let cgAddOpen=false;
+function crewGrid(j,crewSet,open,days,ro,redraw){const box=h("div",{class:"cgrid stack",style:"gap:8px"});
+  /* someone on a task doesn't also float (old data had people in both lists) */
+  open.forEach(t=>t.set.forEach(x=>crewSet.delete(x)));
+  const ahead=days.filter(d=>d>=TODAY()),finished=x=>!!doneDate(x)||readyToClose(x);
+  const warnOf=t=>{const off=ahead.filter(d=>offRec(t.id,d)).length;const other=S.jobs.find(x=>x.id!==(j&&j.id)&&!finished(x)&&ahead.some(d=>jobOn(x,d)&&membersOn(x,d).includes(t.id)));
+    return [off?off+"d off":"",other?"comes off "+other.name:""].filter(Boolean).join(" · ");};
+  const onJob=()=>{const ids=new Set(crewSet);open.forEach(t=>t.set.forEach(x=>ids.add(x)));return [...ids].map(techById).filter(Boolean).sort((a,b)=>(a.name||"").localeCompare(b.name||""));};
+  const pl=()=>j?pullLeadsOf(S.jobs.find(x=>x.id===j.id)||j):[];
+  const toggle=(tid,t)=>{if(t.set.has(tid)){t.set.delete(tid);if(!open.some(x=>x.set.has(tid)))crewSet.add(tid);}else{t.set.add(tid);crewSet.delete(tid);}redraw();};
+  const offJob=tid=>{crewSet.delete(tid);open.forEach(t=>t.set.delete(tid));redraw();};
+  const people=onJob(),leads=pl(),cab=j&&cablesOf(j).length;
+  box.append(h("div",{class:"status",style:"margin:0"},people.length?"Tap a box to put someone on a task (as many as you want). No box ticked = they float on the whole job."+(cab?" ⭐ = pull lead.":""):"No one on this job yet."));
+  if(people.length){const tbl=h("table",{class:"cgt"}),hr=h("tr",{},h("th",{class:"cg0"},people.length+" on the job"),open.map(t=>{const dup=open.filter(x=>x.name===t.name).length>1,ph=dup&&j?(phasesOf(j).find(p=>p.id===t.phase)||{}).name:"";return h("th",{title:t.name+(ph?" · "+ph:"")},h("span",{},t.name||"Untitled"),ph?h("small",{class:"cgph"},ph):null,h("small",{},t.set.size+" on it"));}),h("th",{},"Whole job"));
+    tbl.append(h("thead",{},hr));const tb=h("tbody");tbl.append(tb);
+    people.forEach(tc=>{const w=warnOf(tc),lead=leads.includes(tc.id),float=!open.some(t=>t.set.has(tc.id));
+      tb.append(h("tr",{},h("th",{class:"cg0"},h("div",{class:"cgname"},
+          cab&&!ro&&j?h("button",{type:"button",class:"cgstar"+(lead?" on":""),"aria-pressed":String(lead),title:lead?"Pull lead · tap to take off":"Make pull lead",onclick:async()=>{await setPullLead(S.jobs.find(x=>x.id===j.id)||j,tc.id,!lead);setTimeout(redraw,250);}},lead?"⭐":"☆"):null,
+          h("span",{},h("strong",{},tc.name),w?h("small",{class:"w"},w):null),
+          ro?null:h("button",{type:"button",class:"cgx","aria-label":"Take "+tc.name+" off this job",title:"Off this job",onclick:()=>offJob(tc.id)},"✕"))),
+        open.map(t=>{const on=t.set.has(tc.id);return h("td",{},h("button",{type:"button",class:"cgb"+(on?" on":""),"aria-pressed":String(on),disabled:ro,"aria-label":tc.name+" on "+t.name,onclick:()=>toggle(tc.id,t)},on?"✓":""));}),
+        h("td",{},h("span",{class:"cgfloat"+(float?" on":""),title:float?"Floats on the whole job":"On tasks"},float?"✓":""))));});
+    box.append(h("div",{class:"cgwrap"},tbl));}
+  if(!ro){const addBox=h("div",{});
+    const drawAdd=()=>{addBox.textContent="";const on=new Set(onJob().map(t=>t.id));
+      addBox.append(h("button",{type:"button",class:"btn ghost small",onclick:()=>{cgAddOpen=!cgAddOpen;drawAdd();}},cgAddOpen?"Done adding":"＋ Add people to this job"));
+      if(cgAddOpen){const list=h("div",{class:"tchips",style:"border:1px solid var(--line);border-radius:10px;padding:8px;margin-top:6px"});
+        activeTechs().filter(t=>!on.has(t.id)).forEach(t=>{const w=warnOf(t);list.append(h("button",{type:"button",class:"tchip",onclick:()=>{crewSet.add(t.id);redraw();}},t.name,w?h("span",{class:"w"},"• "+w):null));});
+        if(!list.children.length)list.append(h("span",{class:"status"},"Everyone is already on this job."));addBox.append(list);}};
+    drawAdd();box.append(addBox);}
+  return box;}
 function techChips(set,days,excludeJobId,ro,pool,onAdd){
   /* only the people picked show; "+ Tech" opens the crew list (this job's crew first) */
   const wrap=h("div",{class:"tchips"});let open=false;const poolSet=pool instanceof Set?pool:new Set(pool||[]);
@@ -5755,9 +5801,7 @@ function jobForm(j,sec){
     toast(techName(tid)+" moved off "+was.map(x=>x.name).join(", "));drawCrews();return true;}
   function drawCrews(){const days=spanDays();
     genWrap.textContent="";genWrap.append(techChips(crewSet,days,j?.id,ro));
-    if(sec==="crew"){crewTaskWrap.textContent="";const open=tasks.filter(t=>!t.doneOn);
-      if(!open.length)crewTaskWrap.append(h("div",{class:"status"},"No open tasks. Use the whole-job crew above, or add tasks."));
-      open.forEach(t=>crewTaskWrap.append(h("div",{class:"task"},h("div",{class:"trow"},h("strong",{},t.name||"Untitled"),h("span",{class:"status"},t.set.size?t.set.size+" on it":"no one yet")),techChips(t.set,days,j?.id,ro,crewSet))));}
+    if(sec==="crew"){crewTaskWrap.textContent="";crewTaskWrap.append(crewGrid(j,crewSet,tasks.filter(t=>!t.doneOn),days,ro,drawCrews));}
     taskWrap.textContent="";
     tasks.forEach((t,i)=>{const nameIn=h("input",{type:"text",id:"tk-"+i,value:t.name,"aria-label":"Task name",disabled:ro});nameIn.addEventListener("input",()=>t.name=nameIn.value);
       const doneCb=h("input",{type:"checkbox",id:"tkd-"+i,checked:!!t.doneOn,disabled:ro,"aria-label":"Task done"});doneCb.addEventListener("change",()=>{t.doneOn=doneCb.checked?(t.orig&&t.orig.doneOn||TODAY()):"";box.classList.toggle("done",doneCb.checked);});
@@ -5821,9 +5865,7 @@ function jobForm(j,sec){
 
   const S_=(sec2,el)=>{if(el)el.dataset.sec=sec2;return el;};
   const nodes=[
-    sec==="crew"&&j&&cablesOf(j).length?S_("crew",pullLeadBox(j)):null,
-    sec==="crew"?S_("crew",h("div",{class:"field full"},h("span",{class:"flabel"},"Whole-job crew (works on any task)"),genWrap)):null,
-    sec==="crew"?S_("crew",h("div",{class:"field full"},h("span",{class:"flabel"},"Crew by task"),crewTaskWrap)):null,
+    sec==="crew"?S_("crew",h("div",{class:"field full"},crewTaskWrap)):null,
     S_("details",h("div",{class:"field full"},h("label",{for:"fProj"},"Project"),projSel)),
     S_("details",locWrap),
     S_("details",field({id:"fName",label:"Job name",value:j?.name||"",full:true,placeholder:"e.g. B Side torpedo pulls"})),
