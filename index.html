@@ -320,7 +320,10 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .pchip:disabled{opacity:1;cursor:default}
 .pchip.off{opacity:.6}
 .pchip.gone{border-color:var(--over);color:var(--over)}
-.attbtns{display:flex;gap:4px}
+.attbtns{display:flex;gap:4px;flex-wrap:wrap}
+.mprow:has(.attbtns){grid-template-columns:minmax(0,1fr)}
+.mprow .attbtns{justify-content:flex-start}
+.rlrow{flex-wrap:wrap}
 .attb{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:6px 10px;font-size:.85rem;font-weight:600;min-height:36px}
 .attb.here[aria-pressed="true"]{background:var(--ok);border-color:var(--ok);color:#fff}
 .attb.out[aria-pressed="true"]{background:var(--over);border-color:var(--over);color:#fff}
@@ -339,6 +342,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .pendtag{display:inline-block;font-size:.75rem;font-weight:700;color:#fff;background:var(--warn,#d97706);border-radius:999px;padding:2px 9px;margin:2px 0}
 .titem.pend{border-left:3px solid var(--warn,#d97706)}
 .plbox .chipbtn.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.attb.late[aria-pressed="true"]{background:var(--warn,#d97706);color:#fff;border-color:var(--warn,#d97706)}
 .fvbar{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:0 0 10px;border:1px solid var(--accent);border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);font-size:.88rem;font-weight:600}
 .fvbar.off{border-style:dashed;background:none;font-weight:500}
 .fvhid{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:10px 0;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:.86rem}
@@ -1323,12 +1327,16 @@ let ATT={},attErr=false;
 const attOf=(tid,d)=>((ATT[d]||{}).marks||{})[tid]||null;
 const outOn=(tid,d)=>{const m=attOf(tid,d);return !!m&&m.s==="out"&&!offRec(tid,d);};
 const awayOn=(tid,d)=>!!offRec(tid,d)||outOn(tid,d);
-function rollCall(d){const r={here:[],out:[],off:[],unk:[]};activeTechs().forEach(t=>{const a=attOf(t.id,d);if(offRec(t.id,d))r.off.push(t);else if(a&&a.s==="here")r.here.push(t);else if(a&&a.s==="out")r.out.push(t);else r.unk.push(t);});return r;}
+/* "late" = here, but came in late (own sheet code, default L) */
+const isIn=a=>!!a&&(a.s==="here"||a.s==="late");
+const lateCode=()=>String(((crewDoc||{}).sheetSync||{}).lateCode||"L").trim()||"L";
+function rollCall(d){const r={here:[],out:[],off:[],unk:[],late:[]};activeTechs().forEach(t=>{const a=attOf(t.id,d);if(offRec(t.id,d))r.off.push(t);else if(isIn(a)){r.here.push(t);if(a.s==="late")r.late.push(t);}else if(a&&a.s==="out")r.out.push(t);else r.unk.push(t);});return r;}
 async function setAttMany(d,ids,s){if(!ids.length)return;const prev=ATT[d],marks=Object.assign({},(prev||{}).marks||{}),patch={},now=Date.now();
   ids.forEach(tid=>{if(s){marks[tid]={s,at:now,by:myId||""};patch[tid]=marks[tid];}else{delete marks[tid];patch[tid]=firebase.firestore.FieldValue.delete();}});
   ATT[d]=Object.assign({},prev||{},{date:d,marks});memo={};schedule();
   try{await db.collection("attendance").doc(d).set({date:d,marks:patch,updatedAt:now},{merge:true});
-    if(s==="out")ids.forEach(tid=>logEvent(techName(tid)+" marked not here"+(d===TODAY()?" today":" "+fmtS(d)),{ev:"attend",techId:tid}));}
+    if(s==="out")ids.forEach(tid=>logEvent(techName(tid)+" marked not here"+(d===TODAY()?" today":" "+fmtS(d)),{ev:"attend",techId:tid}));
+    if(s==="late")ids.forEach(tid=>logEvent(techName(tid)+" came in late"+(d===TODAY()?" today ("+fmtTime(now)+")":" "+fmtS(d)),{ev:"attend",techId:tid}));}
   catch(err){if(prev)ATT[d]=prev;else delete ATT[d];memo={};schedule();writeErr(err);}}
 const setAtt=(tid,d,s)=>setAttMany(d,[tid],s);
 function startAtt(){if(!MGR())return;const sid=myId;const go=()=>{if(myId!==sid)return;
@@ -1800,14 +1808,14 @@ const SHEET_OFF={E:"Sheet: Excused",SCH:"Sheet: School",C:"Sheet: Call-in",NM:"S
 const SHEET_CODE_OF={"Call-in":"C",Sick:"C",Class:"SCH",School:"SCH",Training:"SCH",PTO:"E",Excused:"E",Unpaid:"E",Other:"E"};
 const empOf=t=>String((t&&t.empNo)||"").trim();
 function sheetCode(tid,d){if(!SHEETFROM)return "";const e=empOf(techById(tid));return e?String((SHEETFROM[e]||{})[d]||"").toUpperCase().trim():"";}
-function sheetOffRec(tid,d){const c=sheetCode(tid,d);if(!SHEET_OFF[c])return null;const a=attOf(tid,d);if(a&&a.s==="here")return null;
+function sheetOffRec(tid,d){const c=sheetCode(tid,d);if(!SHEET_OFF[c])return null;const a=attOf(tid,d);if(isIn(a))return null;
   return {id:"sheet:"+tid+":"+d,techId:tid,start:d,end:d,type:SHEET_OFF[c],note:"From the attendance sheet",fromSheet:true};}
 function sheetPayload(){const ss=crewDoc.sheetSync||{},d=TODAY(),from=iso(addDays(parseD(d),-14)),to=iso(addDays(parseD(d),30)),rcFrom=iso(addDays(parseD(d),-45));
   const crew=S.techs.filter(t=>t.active!==false&&!t.pending&&!helperDone(t)),withNo=crew.filter(empOf),att={},rc={};
   for(let x=parseD(from);iso(x)<=to;x=addDays(x,1)){const k=iso(x);
     withNo.forEach(t=>{const e=empOf(t),rec=S.timeoff.find(o=>o.techId===t.id&&!isPart(o)&&o.start<=k&&k<=(o.end||o.start));let c="";
       if(rec){if(rec.type!=="Recharge"&&rec.type!=="Holiday"&&isWeekday(k))c=SHEET_CODE_OF[rec.type]||"E";}
-      else if(k<=d){const a=attOf(t.id,k);if(a)c=a.s==="here"?"P":a.s==="out"?"C":"";}
+      else if(k<=d){const a=attOf(t.id,k);if(a)c=a.s==="here"?"P":a.s==="late"?lateCode():a.s==="out"?"C":"";}
       if(c)(att[k]=att[k]||{})[e]=c;});}
   withNo.forEach(t=>{const e=empOf(t);S.timeoff.filter(o=>o.techId===t.id&&o.type==="Recharge"&&o.start>=rcFrom&&o.start<=d).sort((a,b)=>a.start<b.start?-1:1).forEach(o=>{
     const hrs=+o.hours>0?+o.hours:rechargeCap(),[,m,dd]=o.start.split("-"),md=(+m)+"/"+(+dd);(rc[e]=rc[e]||[]).push({md,t:hrs+" hr "+md});});});
@@ -1832,11 +1840,12 @@ function sheetSyncSheet(){if(!MGR())return;const box=h("div",{class:"stack full"
   const draw=()=>{box.textContent="";const ss=crewDoc.sheetSync||{},on=ss.key&&!ss.off;
     const link=h("input",{type:"text",placeholder:"Paste the Google Sheet link","aria-label":"Sheet link",value:ss.sheetId?"https://docs.google.com/spreadsheets/d/"+ss.sheetId+"/edit":""});
     const tab=h("input",{type:"text","aria-label":"Tab name",value:ss.tab||"Current Year Attendance Sheet"});
+    const lc=h("input",{type:"text","aria-label":"Code for late",value:ss.lateCode||"L",maxlength:"6",style:"max-width:120px"});
     const save=async()=>{const m=link.value.match(/\/d\/([a-zA-Z0-9_-]{20,})/);if(!m){toast("That doesn't look like a Google Sheet link");return;}
-      saveCrew({sheetSync:Object.assign({},ss,{key:ss.key||feedKey(),sheetId:m[1],tab:tab.value.trim()||"Current Year Attendance Sheet",off:false,at:Date.now(),by:myId||""})});
+      saveCrew({sheetSync:Object.assign({},ss,{key:ss.key||feedKey(),sheetId:m[1],tab:tab.value.trim()||"Current Year Attendance Sheet",lateCode:lc.value.trim()||"L",off:false,at:Date.now(),by:myId||""})});
       lastSheetPayload="";setTimeout(()=>{sheetTick();draw();},300);toast(on?"Saved":"Turned on. Now do the one-time setup below.");};
-    box.append(h("p",{class:"status",style:"margin:0"},"Your crew's roll call (P, C), time off (E, SCH, C) and recharge hours go onto the company attendance sheet, and whatever the office puts on the sheet (E, SCH, C, NM) shows up here as time off. It only writes into blank cells or cells it filled itself, never changes colors or comments, and only touches the rows with your crew's employee numbers. Recharge is added to column A like “1 hr 12/2, 2 hr 12/5”."),
-      h("label",{class:"flabel"},"Google Sheet link"),link,h("label",{class:"flabel"},"Tab name"),tab,
+    box.append(h("p",{class:"status",style:"margin:0"},"Your crew's roll call (P, late, C), time off (E, SCH, C) and recharge hours go onto the company attendance sheet, and whatever the office puts on the sheet (E, SCH, C, NM) shows up here as time off. It only writes into blank cells or cells it filled itself, never changes colors or comments, and only touches the rows with your crew's employee numbers. Recharge is added to column A like “1 hr 12/2, 2 hr 12/5”."),
+      h("label",{class:"flabel"},"Google Sheet link"),link,h("label",{class:"flabel"},"Tab name"),tab,h("label",{class:"flabel"},"Code the sheet uses for late (roll call ⏰ Late)"),lc,
       h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},h("button",{type:"button",class:"btn",onclick:save},on?"Save":"Turn it on"),
         on?h("button",{type:"button",class:"btn ghost",onclick:()=>{if(!confirm("Stop sending to the sheet? Nothing already on the sheet changes."))return;saveCrew({sheetSync:Object.assign({},ss,{off:true})});setTimeout(()=>{sheetTick();draw();},200);}},"Turn off"):null));
     if(!on)return;
@@ -3846,6 +3855,7 @@ function rollList(d,onlyOpen,max,noBtn){const box=h("div",{class:"rl"});
     list.forEach(t=>{const a=attOf(t.id,d),st=a?a.s:"";
       box.append(h("div",{class:"rlrow"},h("span",{class:"rln"},h("span",{},t.name,rcNote(t.id,d)),h("small",{},assignLabel(t.id,d)||"Not assigned")),
         h("span",{class:"attbtns"},rcBtn(t,d,draw),h("button",{type:"button",class:"attb here","aria-pressed":String(st==="here"),onclick:async()=>{await setAtt(t.id,d,st==="here"?null:"here");draw();}},"✓ Here"),
+          h("button",{type:"button",class:"attb late","aria-pressed":String(st==="late"),"aria-label":t.name+" came in late",onclick:async()=>{await setAtt(t.id,d,st==="late"?null:"late");draw();}},st==="late"&&a.at?"⏰ Late "+fmtTime(a.at):"⏰ Late"),
           h("button",{type:"button",class:"attb out","aria-pressed":String(st==="out"),onclick:async()=>{await setAtt(t.id,d,st==="out"?null:"out");draw();}},"✗ Out"))));});
     if(r.off.length)box.append(h("div",{class:"status"},"Off today: "+r.off.map(t=>t.name).join(", ")));};
   draw();return box;}
@@ -4472,16 +4482,18 @@ function techToday(tc,d){const o=offOn(d).filter(x=>x.techId===tc.id),full=o.fin
   if(full)return{cls:"out",txt:full.type+(full.note?" · "+full.note:"")};
   const a=attOf(tc.id,d);if(a&&a.s==="out")return{cls:"out",att:true,txt:"Not here · marked "+fmtTime(a.at)+(a.by&&a.by!==myId&&names[a.by]?" by "+names[a.by].split(" ")[0]:"")};
   const j=assignOn(tc.id,d),tk=j?taskFor(j,tc.id,d):null;
-  if(j)return{cls:"",txt:(tk?tk.name+" · ":"")+j.name+(part?" · "+offLabel(part):"")};
+  const lt=a&&a.s==="late"?"⏰ Late "+fmtTime(a.at)+" · ":"";
+  if(j)return{cls:"",txt:lt+(tk?tk.name+" · ":"")+j.name+(part?" · "+offLabel(part):"")};
   if(isLeadTech(tc))return{cls:"",txt:(/super/i.test(tc.role||"")||roleFor(tc.uid||"")==="boss"?"Superintendent":"Running the crew")+(part?" · "+offLabel(part):"")};
   return{cls:"free",txt:"Free · not assigned"+(part?" · "+offLabel(part):"")};}
 function attBtns(tc,d){const a=attOf(tc.id,d),st=a?a.s:"";
   return h("span",{class:"attbtns"},rcBtn(tc,d,()=>render()),
     h("button",{type:"button",class:"attb here","aria-pressed":String(st==="here"),"aria-label":tc.name+" is here",onclick:()=>setAtt(tc.id,d,st==="here"?null:"here")},"✓ Here"),
+    h("button",{type:"button",class:"attb late","aria-pressed":String(st==="late"),"aria-label":tc.name+" came in late",title:st==="late"&&a.at?"Marked late "+fmtTime(a.at):"Came in late",onclick:()=>setAtt(tc.id,d,st==="late"?null:"late")},st==="late"&&a.at?"⏰ Late "+fmtTime(a.at):"⏰ Late"),
     h("button",{type:"button",class:"attb out","aria-pressed":String(st==="out"),"aria-label":tc.name+" is not here",onclick:()=>setAtt(tc.id,d,st==="out"?null:"out")},"✗ Out"));}
 function rollBar(d){if(attErr)return h("div",{class:"rollbar"},h("span",{class:"status",style:"color:var(--over)"},isOwner?"Roll call needs the new database rules: paste firestore.rules into Firebase → Firestore → Rules and tap Publish.":"Roll call isn't turned on yet. Ask "+TIM()+" to update the database rules."));
   const r=rollCall(d),n=r.here.length+r.out.length+r.unk.length;
-  return h("div",{class:"rollbar"},h("span",{},h("b",{},"Roll call: "),r.here.length+" here"+(r.out.length?" · "+r.out.length+" not here":"")+(r.unk.length?" · "+r.unk.length+" not checked":n?" · all checked":"")),
+  return h("div",{class:"rollbar"},h("span",{},h("b",{},"Roll call: "),r.here.length+" here"+(r.late.length?" ("+r.late.length+" late)":"")+(r.out.length?" · "+r.out.length+" not here":"")+(r.unk.length?" · "+r.unk.length+" not checked":n?" · all checked":"")),
     h("span",{style:"display:flex;gap:6px;flex-wrap:wrap"},r.unk.length?h("button",{type:"button",class:"btn small",onclick:()=>setAttMany(d,r.unk.map(t=>t.id),"here")},r.unk.length===n?"Everyone's here":"Rest are here"):null,
       h("button",{type:"button",class:"btn ghost small",onclick:()=>attHistory()},"History")));}
 function attHistory(){let ym=TODAY().slice(0,7);const box=h("div",{class:"full stack"});
@@ -4493,7 +4505,7 @@ function attHistory(){let ym=TODAY().slice(0,7);const box=h("div",{class:"full s
       h("button",{class:"iconbtn",type:"button","aria-label":"Next month",disabled:ym>=TODAY().slice(0,7),onclick:()=>move(1)},"›")));
     box.append(h("p",{class:"status",style:"margin:0"},checked.length?"Roll call taken on "+checked.length+" of "+days.length+" work day"+(days.length===1?"":"s")+".":"No roll call taken this month."));
     const ts=activeTechs();ts.forEach(t=>{let here=0,off=0,unk=0;const out=[];
-      days.forEach(s=>{const a=attOf(t.id,s),o=offRec(t.id,s);if(o)off++;else if(a&&a.s==="here")here++;else if(a&&a.s==="out")out.push(s);else if(checked.includes(s))unk++;});
+      days.forEach(s=>{const a=attOf(t.id,s),o=offRec(t.id,s);if(o)off++;else if(isIn(a))here++;else if(a&&a.s==="out")out.push(s);else if(checked.includes(s))unk++;});
       box.append(h("div",{class:"mprow"+(out.length?" out":"")},h("span",{class:"nm"},t.name,h("small",{},[here+" here",out.length?out.length+" not here ("+out.map(s=>fmtS(s)).join(", ")+")":"",off?off+" off":"",unk?unk+" not checked":""].filter(Boolean).join(" · ")))));});
     if(!ts.length)box.append(h("p",{class:"status"},"No techs yet."));};
   draw();openView("Attendance",[box]);}
