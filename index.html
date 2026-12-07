@@ -9673,14 +9673,34 @@ async function rackCreate(W){if(!db)return;const R=W.rk,pl=rackPlan(R);const nid
 
 /* cabinets (IDFs): the job's own list first, then any rack named on a cable */
 function cabsOf(j){const own=Array.isArray(j.cabinets)?j.cabinets.slice():[],more=[];cablesOf(j).forEach(c=>{if(c.rack&&!own.includes(c.rack)&&!more.includes(c.rack))more.push(c.rack);});return own.concat(more.sort(natCmp));}
+/* cabinet names in a series: the LAST number in the name counts up ("KNC3A-L1-42-G" -> "KNC3A-L1-43-G"), zero padding kept */
+function cabBump(name,by){const ms=[...String(name).matchAll(/\d+/g)];if(!ms.length)return null;const m=ms[ms.length-1],n=+m[0]+(by==null?1:by);if(n<0)return null;
+  const v=String(n).padStart(m[0].length,"0");return name.slice(0,m.index)+v+name.slice(m.index+m[0].length);}
+/* "KNC3A-L1-43-G to 75", "KNC3A-L1-43-G to KNC3A-L1-75-G" or "KNC3A-L1-43-G..75" -> every name in between (max 500); else null */
+function cabSeries(txt){const m=String(txt).trim().match(/^(.+?)\s*(?:\s+to\s+|\.\.|–|—)\s*(.+)$/i);if(!m)return null;const a=m[1].trim(),b=m[2].trim();
+  const ms=[...a.matchAll(/\d+/g)];if(!ms.length)return null;const last=ms[ms.length-1],from=+last[0];let to=null;
+  if(/^\d+$/.test(b))to=+b;else{const pre=a.slice(0,last.index),post=a.slice(last.index+last[0].length);if(b.startsWith(pre)&&b.endsWith(post)){const mid=b.slice(pre.length,b.length-post.length);if(/^\d+$/.test(mid))to=+mid;}}
+  if(to==null||Math.abs(to-from)>500)return null;const out=[],st=to>=from?1:-1;for(let n=from;st>0?n<=to:n>=to;n+=st)out.push(cabBump(a,n-from));return out;}
 function cabinetEditor(list,onChange){const box=h("div",{class:"stack",style:"gap:6px"}),chips=h("div",{class:"chips",style:"gap:6px"});
-  const inp=h("input",{id:"cabAdd",placeholder:"Add a cabinet, e.g. 1.14 (commas for several)",autocomplete:"off"});
-  const add=()=>{inp.value.split(/[,;]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{if(!list.includes(x))list.push(x);});inp.value="";draw();onChange&&onChange();};
+  const inp=h("input",{id:"cabAdd",placeholder:"e.g. 1.14 · or a run: KNC3A-L1-43-G to 75",autocomplete:"off"});
+  const tools=h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;align-items:center"});
+  const add=()=>{const names=[];inp.value.split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean).forEach(x=>{const sr=cabSeries(x);(sr||[x]).forEach(n=>names.push(n));});
+    let added=0;names.forEach(x=>{if(!list.includes(x)){list.push(x);added++;}});
+    const lastN=names[names.length-1],nx=lastN?cabBump(lastN):null;
+    inp.value=nx&&!list.includes(nx)?nx:"";draw();onChange&&onChange();if(names.length>1)toast(added+" cabinet"+(added===1?"":"s")+" added");
+    inp.focus();if(inp.value){const ms=[...inp.value.matchAll(/\d+/g)],m=ms[ms.length-1];try{inp.setSelectionRange(m.index,m.index+m[0].length);}catch(e){}}};
   inp.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();add();}});
   function draw(){chips.textContent="";list.forEach((c,i)=>chips.append(h("span",{class:"chip"},c,
       h("button",{type:"button",class:"iconbtn","aria-label":"Remove "+c,onclick:()=>{list.splice(i,1);draw();onChange&&onChange();}},"✕"))));
-    if(!list.length)chips.append(h("span",{class:"status"},"No cabinets yet"));}
-  box.append(chips,h("div",{style:"display:flex;gap:6px"},inp,h("button",{type:"button",class:"btn ghost small",onclick:add},"Add")));draw();return box;}
+    if(!list.length)chips.append(h("span",{class:"status"},"No cabinets yet"));
+    tools.textContent="";const last=list[list.length-1],nx=last?cabBump(last):null;
+    if(nx&&!list.includes(nx)){tools.append(h("button",{type:"button",class:"btn ghost small",onclick:()=>{inp.value=nx;add();}},"＋ Next: "+nx));
+      const upto=h("input",{type:"number",inputmode:"numeric",min:"0",placeholder:"up to #",style:"width:90px","aria-label":"Add every number up to"});
+      const go=()=>{const v=upto.value.trim();if(!v)return;inp.value=nx+" to "+v;add();};upto.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();go();}});
+      tools.append(h("span",{class:"status"},"or fill to"),upto,h("button",{type:"button",class:"btn ghost small",onclick:go},"Fill"));}
+    if(list.length>1)tools.append(h("button",{type:"button",class:"linkbtn",style:"margin-left:auto",onclick:()=>{if(confirm("Remove all "+list.length+" cabinets from this list?")){list.splice(0);draw();onChange&&onChange();}}},"Remove all"));}
+  box.append(chips,h("div",{style:"display:flex;gap:6px"},inp,h("button",{type:"button",class:"btn ghost small",onclick:add},"Add")),tools,
+    h("div",{class:"status",style:"font-size:.8rem"},"Tip: type the first name and “to 75” (KNC3A-L1-43-G to 75) to add the whole run. After each Add the next number is filled in, so Enter keeps going."));draw();return box;}
 function cabinetsForm(j){const list=cabsOf(j);
   openSheet("Cabinets · "+j.name,[h("div",{class:"field full"},h("p",{class:"status",style:"margin:0"},"The IDFs, racks or rooms this job feeds. Cabinets that already have cables on them come back automatically."),cabinetEditor(list))],
     async()=>{await db.collection("jobs").doc(j.id).update({cabinets:list,updatedAt:Date.now()});});}
