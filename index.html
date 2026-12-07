@@ -335,6 +335,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .shortban{font-weight:600}.shorthd{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}.shorthd>div{border:1px solid var(--line);border-radius:10px;padding:8px}.shorthd .big{font-size:1.8rem;font-weight:700}.shorthd .bad{border-color:var(--over);color:var(--over)}.shortrow{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}.shortrow .nm{display:grid}.shortrow select{max-width:220px}@media (max-width:520px){.shortrow{grid-template-columns:auto 1fr}.shortrow select{grid-column:1/-1;max-width:none}}
 .srow{display:flex;gap:10px;align-items:center;text-align:left;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink);cursor:pointer}.srow:hover{border-color:var(--accent)}.srow small{display:block;color:var(--muted)}
 .pageback{display:none;margin-right:8px}.scrim.page{align-items:stretch;background:var(--bg)}.sheet.page{max-width:1400px;max-height:none;height:100%;border-radius:0;margin:0 auto;border:0}.sheet.page .pageback{display:inline-flex}.sheet.page #sheetX{display:none}.sheet.page #sheetTitle{flex:1}
+.closebar.openbar{border-color:var(--over);background:color-mix(in srgb,var(--over) 10%,transparent)}
 .fvbar{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:0 0 10px;border:1px solid var(--accent);border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);font-size:.88rem;font-weight:600}
 .fvbar.off{border-style:dashed;background:none;font-weight:500}
 .fvhid{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:10px 0;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:.86rem}
@@ -1412,7 +1413,7 @@ function taskCabs(j,t){const cs=cablesOf(j);if(!t||!cs.length)return cs;const sc
     const n=normT(p.name);if(n){let g=cs.filter(c=>normT(c.name)===n);if(g.length)return g;g=cs.filter(c=>normT(c.rack)===n);if(g.length)return g;}}
   return cs;}
 /* {cables, steps} a task stands for, or null when it isn't tied to cables. Its check-offs ARE those cable marks. */
-function taskLink(j,t){if(!t||!cablesOf(j).length)return null;const cabs=taskCabs(j,t),st=stepForTask(j,t),sub=cabs.length<cablesOf(j).length;
+function taskLink(j,t){if(!t||!cablesOf(j).length)return null;const cabs=taskCabs(j,t),st=t.allSteps?null:stepForTask(j,t),sub=cabs.length<cablesOf(j).length;
   if(!st&&!sub)return null;const steps=st?[st]:nonScan(j);if(!steps.length||!cabs.length)return null;return {cables:cabs,steps,step:st};}
 function linkLeft(j,L){return L?L.cables.filter(c=>!L.steps.every(st=>markOf(j,c.id,st.id))):[];}
 /* Done on a task = its cables' steps get marked too (asks first). Returns false if they cancel. */
@@ -2079,7 +2080,29 @@ async function crewFinishJob(j,note){const me=myTech(),open=tasksOf(j).filter(t=
   logEvent(who+" marked "+j.name+" complete",{ev:"done",jobId:j.id});const ms=mgrUids();if(ms.length)logEvent(msg,{ev:"notice",notify:ms,title:"Job complete · review",jobId:j.id});}
 async function reopenCrewFinish(j){const f=jobFin(j);try{await db.collection("jobs").doc(j.id).update({"marks._job":null,updatedAt:Date.now()});
   if(f&&f.by&&f.by!==myId)logEvent(meName()+" says "+j.name+" isn't finished yet. Keep going or check with your lead.",{ev:"notice",notify:[f.by],title:"Job not closed",jobId:j.id});toast("Sent back");}catch(err){writeErr(err);}}
-const readyToClose=j=>{if(!j||j.doneOn||isQuick(j))return false;if(jobFin(j))return true;const tk=tasksOf(j);if(tk.length)return tk.every(t=>t.doneOn);const pg=jobProgress(j);return !!pg&&pg.pct===100;};
+/* steps still open on a job's cables: [{st,n}] (scans included) */
+function openStepsOf(j){const cs=cablesOf(j);return stepsOf(j).map(st=>({st,n:cs.filter(c=>!markOf(j,c.id,st.id)).length})).filter(x=>x.n);}
+const cablesOpen=j=>{const cs=cablesOf(j),ss=stepsOf(j);return cs.length&&ss.length?cs.filter(c=>!ss.every(st=>markOf(j,c.id,st.id))):[];};
+/* all tasks done, but cables still have steps open (a task only tracked one step, e.g. "Fiber pull" = Pull) */
+const tasksDoneCablesOpen=j=>{if(!j||j.doneOn||isQuick(j)||jobFin(j))return false;const tk=tasksOf(j);return tk.length>0&&tk.every(t=>t.doneOn)&&cablesOpen(j).length>0;};
+const readyToClose=j=>{if(!j||j.doneOn||isQuick(j))return false;if(jobFin(j))return true;const tk=tasksOf(j);if(tk.length)return tk.every(t=>t.doneOn)&&!cablesOpen(j).length;const pg=jobProgress(j);return !!pg&&pg.pct===100;};
+/* the fix: tasks that only tracked one step now cover every step of their cables; done ones with cables still open are reopened */
+async function coverAllSteps(jid){const j=S.jobs.find(x=>x.id===jid);if(!j||!MGR())return;
+  const tk=tasksOf(j),fix=tk.filter(t=>!t.allSteps&&stepForTask(j,t)&&taskCabs(j,t).length);
+  const after=tk.map(t=>fix.includes(t)?Object.assign({},t,{allSteps:true}):t),j2=Object.assign({},j,{tasks:after});
+  const reo=after.filter(t=>t.doneOn&&(()=>{const L=taskLink(j2,t);return L&&linkLeft(j2,L).length>0;})());
+  await saveVersion(j,"Before: tasks cover every step");
+  const upd={tasks:after.map(t=>reo.includes(t)?Object.assign({},t,{doneOn:"",crewDone:false,reviewedAt:0,reviewedBy:""}):t),updatedAt:Date.now()};
+  reo.forEach(t=>{upd["marks._task_"+t.id]=null;});
+  try{await db.collection("jobs").doc(jid).update(upd);logEvent("Tasks now cover every cable step · "+reo.length+" reopened on "+j.name,{ev:"reopen",jobId:jid});
+    toast(reo.length?reo.length+" task"+(reo.length>1?"s":"")+" reopened. They finish when their cables are through every step.":"Done. Tasks now finish when their cables are through every step.");}catch(e){writeErr(e);}}
+function openStepsBar(j){const os=openStepsOf(j),n=cablesOpen(j).length,m=MGR(),narrow=tasksOf(j).some(t=>!t.allSteps&&stepForTask(j,t)&&taskCabs(j,t).length);
+  return h("div",{class:"closebar openbar"},h("span",{},h("strong",{},"⚠ Tasks say done, but "+n+" cable"+(n>1?"s":"")+" still "+(n>1?"have":"has")+" steps open. "),
+      h("span",{class:"status"},os.map(x=>x.st.name+" "+x.n).join(" · ")+(narrow?". Some tasks only tracked one step (a task named “Fiber pull” finishes when the Pull is done).":""))),
+    h("span",{style:"display:flex;gap:6px;flex-wrap:wrap"},
+      h("button",{type:"button",class:"btn small",onclick:e=>{e.stopPropagation();markGrid(j.id);}},"Open the cables"),
+      m&&narrow?h("button",{type:"button",class:"btn small",onclick:e=>{e.stopPropagation();coverAllSteps(j.id);}},"Fix: tasks cover every step"):null,
+      m?h("button",{type:"button",class:"btn ghost small",onclick:e=>{e.stopPropagation();if(confirm("Close the job with "+n+" cable"+(n>1?"s":"")+" not through every step?"))setDone(j,true);}},"Close anyway"):null));}
 function closePrompt(j){const f=jobFin(j);
   return h("div",{class:"closebar"},h("span",{},h("strong",{},f?"✓ "+realName(f.by)+" marked this job complete":"✓ All tasks are done."),
       h("span",{class:"status"},f?" · "+fmtS(iso(new Date(f.at)),{weekday:"short",month:"short",day:"numeric"})+" "+fmtTime(f.at)+(f.open?" · "+f.open+" task"+(f.open>1?"s":"")+" were still open":"")+(f.note?" · “"+f.note+"”":"")+". Check it and close the job.":" Close the job to move it to Done.")),
@@ -2124,7 +2147,7 @@ function renderJobs(v){
           h("span",{class:"pct"+(pct==null?" na":"")},pct==null?"—":pct+"%"),
           h("span",{class:"holdnote"},h("span",{},h("b",{},"⏸ On hold: "),why,when?h("small",{}," · "+when):null),
             MGR()?h("span",{class:"linkbtn",role:"button",tabindex:"0",onclick:resume},"▶ Resume"):null))];}
-      const tags=[readyToClose(j)?(jobFin(j)?"✓ Crew says done":"✓ All tasks done"):"",heldOn(j,t)?"On hold":"",runningLong(j)?"Running long":"",!done&&j.start>t?"Starts "+fmtS(j.start):"",done?"Finished "+fmtS(j.doneOn):""].filter(Boolean).join(" · ");
+      const tags=[readyToClose(j)?(jobFin(j)?"✓ Crew says done":"✓ All tasks done"):"",tasksDoneCablesOpen(j)?"⚠ Tasks done, cables not finished":"",heldOn(j,t)?"On hold":"",runningLong(j)?"Running long":"",!done&&j.start>t?"Starts "+fmtS(j.start):"",done?"Finished "+fmtS(j.doneOn):""].filter(Boolean).join(" · ");
       const wk=done?[]:tasksOf(j).filter(x=>tbCol(j,x,t)==="prog"),nxt=!done&&!wk.length?tasksOf(j).find(x=>tbCol(j,x,t)==="ready"):null;
       const chip=(x,lbl,cls)=>{const who=workingOn(j,t).filter(y=>onTaskNow(j,x,y,t)),pr=taskProg(j,x);
         return h("span",{class:"wkchip"+(cls?" "+cls:""),role:"button",tabindex:"0",title:"Go to "+x.name,onclick:e=>{e.stopPropagation();openJobTask(j.id,x.id);},onkeydown:e=>{if(e.key==="Enter"){e.stopPropagation();openJobTask(j.id,x.id);}}},
@@ -2228,7 +2251,7 @@ function jobPanel(j){
       h("span",{class:"pri-bot"},m&&!j.doneOn?(x=>{x.querySelectorAll("[id]").forEach(e=>e.removeAttribute("id"));if(x.id)x.removeAttribute("id");return x;})(priControl(j)):h("span",{class:"pill pri"+priOf(j)},PRI[priOf(j)]+" priority")))));
   const tkAll=tasksOf(j),tk=fv?tkAll.filter(t=>t.doneOn||fvTask(j,t)):tkAll,ph=phasesOf(j);
   {const fb=fvToggle(j);if(fb)box.insertBefore(fb,box.children[1]||null);}
-  if(readyToClose(j))box.append(closePrompt(j));
+  if(readyToClose(j))box.append(closePrompt(j));else if(tasksDoneCablesOpen(j))box.append(openStepsBar(j));
   {const sst=sectionStrip(j,d);if(sst)box.append(sst);}
   if(MGR()&&isCat6Job(j)&&!dropScanBusy.has(j.id)&&(j.scanCk||j.scanSteps||stepsOf(j).some(st=>/^scan_/.test(st.id)))){dropScanBusy.add(j.id);setTimeout(()=>dropScanSteps(j.id),0);}
   if(needsScan(j)){box.prepend(scanBar(j));if(MGR()&&missingScanSteps(j))setTimeout(()=>ensureScanSteps(S.jobs.find(x=>x.id===j.id)),0);else setTimeout(()=>healScanSteps(S.jobs.find(x=>x.id===j.id)),0);}
@@ -9300,7 +9323,7 @@ function jobWizard(){
       const enc=["src","dst"].filter(k=>sc[k]).map(ss),cs=sc.cable?[ss("cable")]:[];
       steps=at<0?[...cs,...base,...enc]:[...cs,...base.slice(0,at+1),...enc,...base.slice(at+1)];
       if(SCAN_STEP_DEFS.some(d=>sc[d[0]])){scanMap={};SCAN_STEP_DEFS.forEach(([k,id])=>scanMap[k]=sc[k]?id:"none");}
-      const tn=(W.prof&&W.prof.task)||"Pulls",mk=(nm,ph,scope)=>Object.assign({id:nid("t"),name:nm,phase:ph,doneOn:"",after:[],startedOn:"",crew:[],crewLog:{},addedBy:myId||"",addedAt:Date.now()},scope?{scope}:{});
+      const tn=(W.prof&&W.prof.task)||"Pulls",mk=(nm,ph,scope)=>Object.assign({id:nid("t"),name:nm,allSteps:true,phase:ph,doneOn:"",after:[],startedOn:"",crew:[],crewLog:{},addedBy:myId||"",addedAt:Date.now()},scope?{scope}:{});
       if(W.cabs.length){phases=W.cabs.map(cb=>({id:nid("p"),name:cb,cab:cb,afterPrev:false}));tasks=phases.map(ph=>mk(tn,ph.id,{rack:ph.cab}));}
       else{const ph={id:nid("p"),name:tn,afterPrev:false};phases=[ph];tasks=[mk(tn,ph.id)];}}
     if(W.kind==="cat6"){steps=W.steps.map(x=>({id:nid("s"),name:x.name.trim()}));const sy={};
