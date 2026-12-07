@@ -2905,7 +2905,7 @@ async function setPullLead(j,tid,on){const cur=pullLeadsOf(j),next=on?[...new Se
     toast(techName(tid)+(on?" is pull lead":" is off pull lead"));}catch(e){writeErr(e);}}
 const alsoOf=(j,tid,d)=>{const c=(j.marks||{})["_also_"+tid];return c&&c.at&&iso(new Date(c.at))===d?(c.taskIds||[]):[];};
 function tasksForTech(j,tid,d){const main=taskFor(j,tid,d);if(!main)return [];const al=new Set(alsoOf(j,tid,d));
-  return [main,...tasksOf(j).filter(t=>t.id!==main.id&&taskOpen(t,d)&&!t.doneOn&&!heldOn(t,d)&&!blockedOn(j,t,d)&&(crewOn(t,d).includes(tid)||al.has(t.id))&&roamOK(j,main,t,tid))];}
+  return [main,...tasksOf(j).filter(t=>t.id!==main.id&&taskOpen(t,d)&&!t.doneOn&&!heldOn(t,d)&&!blockedOn(j,t,d)&&(crewOn(t,d).includes(tid)||(al.has(t.id)&&roamOK(j,main,t,tid))))];}
 const onTaskNow=(j,t,tid,d)=>tasksForTech(j,tid,d).some(x=>x.id===t.id);
 async function addAlso(tid,j,t,off){const d=TODAY();const tasks=tasksOf(j).map(x=>x.id!==t.id?x:(()=>{const y=Object.assign({},x,logChange(x,j.start,endOf(j),d,off?crewOn(x,d).filter(y=>y!==tid):[...new Set([...crewOn(x,d),tid])],false));if(!off)y.crewAt=Object.assign({},y.crewAt||{},{[tid]:1});return y;})());
   await db.collection("jobs").doc(j.id).update({tasks,updatedAt:Date.now()});
@@ -5745,7 +5745,7 @@ function jobForm(j,sec){
     genWrap.textContent="";genWrap.append(techChips(crewSet,days,j?.id,ro));
     if(sec==="crew"){crewTaskWrap.textContent="";const open=tasks.filter(t=>!t.doneOn);
       if(!open.length)crewTaskWrap.append(h("div",{class:"status"},"No open tasks. Use the whole-job crew above, or add tasks."));
-      open.forEach(t=>crewTaskWrap.append(h("div",{class:"task"},h("div",{class:"trow"},h("strong",{},t.name||"Untitled"),h("span",{class:"status"},t.set.size?t.set.size+" on it":"no one yet")),techChips(t.set,days,j?.id,ro,crewSet,tid=>moveInDraft(t,tid)))));}
+      open.forEach(t=>crewTaskWrap.append(h("div",{class:"task"},h("div",{class:"trow"},h("strong",{},t.name||"Untitled"),h("span",{class:"status"},t.set.size?t.set.size+" on it":"no one yet")),techChips(t.set,days,j?.id,ro,crewSet))));}
     taskWrap.textContent="";
     tasks.forEach((t,i)=>{const nameIn=h("input",{type:"text",id:"tk-"+i,value:t.name,"aria-label":"Task name",disabled:ro});nameIn.addEventListener("input",()=>t.name=nameIn.value);
       const doneCb=h("input",{type:"checkbox",id:"tkd-"+i,checked:!!t.doneOn,disabled:ro,"aria-label":"Task done"});doneCb.addEventListener("change",()=>{t.doneOn=doneCb.checked?(t.orig&&t.orig.doneOn||TODAY()):"";box.classList.toggle("done",doneCb.checked);});
@@ -5753,7 +5753,7 @@ function jobForm(j,sec){
         h("div",{class:"trow"},h("span",{class:"tnum","aria-hidden":"true"},String(i+1)),nameIn,h("label",{class:"check",for:"tkd-"+i,style:"font-size:.82rem"},doneCb,"Done"),
           ro?null:h("button",{type:"button",class:"iconbtn","aria-label":"Move up",disabled:i===0,onclick:()=>{[tasks[i-1],tasks[i]]=[tasks[i],tasks[i-1]];drawCrews();}},"↑"),
           ro?null:h("button",{type:"button",class:"iconbtn","aria-label":"Remove task",onclick:()=>{tasks.splice(i,1);tasks.forEach(x=>{x.after=x.after.filter(id=>id!==t.id);});drawCrews();}},"✕")),
-        techChips(t.set,days,j?.id,ro,crewSet,tid=>moveInDraft(t,tid)));
+        techChips(t.set,days,j?.id,ro,crewSet));
       const others=tasks.filter(x=>x!==t),nm=id=>(tasks.find(x=>x.id===id)||{}).name||"";
       t.after=t.after.filter(id=>others.some(o=>o.id===id));
       const tog=k=>{t.open=t.open===k?"":k;drawCrews();};
