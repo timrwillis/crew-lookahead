@@ -371,6 +371,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .jrow .holdnote{grid-column:2/-1;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:4px;padding:6px 10px;border-radius:8px;background:var(--over-soft);border-left:3px solid var(--over);font-size:.86rem}
 .jrow .holdnote small{color:var(--muted)}.heldsep{margin:10px 0 2px;font-size:.78rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 .jrow .wkchips{grid-column:2/-1;display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
+.jrow .jholdbtn{margin-left:auto;display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border:1px solid var(--line);border-radius:999px;font-size:.8rem;font-weight:600;color:var(--muted);background:transparent;cursor:pointer}.jrow .jholdbtn:hover{border-color:var(--over);color:var(--over)}
 .wkchip{display:inline-flex;gap:8px;align-items:baseline;padding:5px 10px;border-radius:999px;border:1px solid color-mix(in srgb,var(--locked) 55%,var(--line));background:color-mix(in srgb,var(--locked) 14%,transparent);font-size:.84rem;cursor:pointer}
 .wkchip:hover,.wkchip:focus-visible{border-color:var(--accent);outline:none}.wkchip b{font-weight:600}.wkchip small{color:var(--muted)}
 .wkchip.next{border-style:dashed;background:transparent}
@@ -2188,7 +2189,9 @@ function renderJobs(v){
         h("span",{class:"nm"},!done?h("span",{class:"rankno"},"#"+rankNo.get(j.id)):null,j.name||"Untitled job",h("small",{},tags||[j.scope,j.site].filter(Boolean).join(" · ")||PRI[priOf(j)]+" priority")),
         h("span",{class:"bar"},h("i",{style:"width:"+(pct||0)+"%"})),
         h("span",{class:"pct"+(pct==null?" na":"")},pct==null?"—":pct+"%"),
-        wk.length||nxt?h("span",{class:"wkchips"},wk.slice(0,4).map(x=>chip(x,"▶ ")),wk.length>4?h("small",{class:"status"},"+"+(wk.length-4)+" more"):null,nxt?chip(nxt,"Up next: ","next"):null):null);}).flat().filter(Boolean)));});
+        (()=>{const canHold=MGR()&&!done&&!isQuick(j);if(!wk.length&&!nxt&&!canHold)return null;
+          const hb=canHold?h("span",{class:"jholdbtn",role:"button",tabindex:"0",title:"Put this whole job on hold (it keeps its priority number)",onclick:e=>{e.stopPropagation();holdForm(j,null);},onkeydown:e=>{if(e.key==="Enter"){e.stopPropagation();holdForm(j,null);}}},"⏸ Hold job"):null;
+          return h("span",{class:"wkchips"},wk.slice(0,4).map(x=>chip(x,"▶ ")),wk.length>4?h("small",{class:"status"},"+"+(wk.length-4)+" more"):null,nxt?chip(nxt,"Up next: ","next"):null,hb);})());}).flat().filter(Boolean)));});
 }
 
 /* ===== TASKS (one job at a time, or all open) ===== */
