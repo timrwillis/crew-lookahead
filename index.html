@@ -1079,6 +1079,12 @@ button.mgall:hover{border-color:var(--accent);color:var(--accent)}.mgall.done{bo
 .stgwho{font-weight:600}.stgnow.blk{color:var(--over,#dc2626)}.stgblk{color:var(--over,#dc2626)!important;font-size:.8rem;font-weight:600}.stgchip.blk,.chipbtn.stgblkc{color:var(--over,#dc2626);border-color:var(--over,#dc2626)}.chipbtn.stgbehind{border-style:dashed}.mgb.blk{background:color-mix(in srgb,var(--over,#dc2626) 14%,transparent)}.stgskip{color:var(--over,#dc2626);font-size:.8rem}.stgchip{padding:2px 8px;border:1px solid var(--line);border-radius:999px;font-size:.8rem}.stgchip.done{color:var(--good,#16a34a)}
 .stgbar{padding:10px 12px;margin:8px 0}.stgsm{color:var(--accent,#ff7a1a)!important;font-weight:600}.mgb.stg{outline:2px solid var(--accent,#ff7a1a);outline-offset:-2px}
 .phrow>.stgline{padding:0 14px 0 52px}
+.rnfind{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.rnfind input{flex:1 1 160px;min-width:0}
+.rnlist{display:flex;flex-direction:column;gap:4px}.rnr{display:grid;grid-template-columns:34px 1fr;gap:8px;align-items:center;padding:4px 6px;border:1px solid var(--line);border-radius:8px}
+.rnr.r{grid-template-columns:34px 1.3fr 1fr 90px}.rnr.rnhead{border:0;font-size:.75rem;color:var(--muted);text-transform:uppercase;padding:0 6px}.rnr input{width:100%;min-width:0}
+.rncell{display:flex;flex-direction:column;min-width:0}.rnno{color:var(--muted);font-size:.8rem;text-align:right}.rnr.chg{border-color:var(--accent,#ff7a1a)}.rnr.bad{border-color:var(--over,#dc2626);background:color-mix(in srgb,var(--over,#dc2626) 10%,transparent)}
+.rnr.pr{grid-template-columns:24px 1fr 110px auto}
+@media (max-width:520px){.rnr.rnhead{display:none}.rnr.r{grid-template-columns:24px 1fr 1fr;}.rnr.r .rnrow{grid-column:2/-1}.rnr.pr{grid-template-columns:24px 1fr 90px}.rnr.pr small{grid-column:2/-1}}
 </style>
 <link rel="stylesheet" href="theme.css">
 </head>
@@ -4379,6 +4385,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
         racks.length>1?h("div",{class:"chips mgcabs"},h("button",{type:"button",class:"chipbtn","aria-pressed":String(!mgF.cab),onclick:()=>{mgF.cab="";drawHead();drawTable();}},"All"),
           racks.map(r=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(mgF.cab===r),onclick:()=>{mgF.cab=r;drawHead();drawTable();}},r))):null),
       toolsBar([
+        MGR()&&isRackJob(j)?h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>renameRacksSheet(jid),60);}},"✏️ Rename racks"):null,
         MGR()&&cablesOf(j).length?h("button",{type:"button",class:"btn ghost small",title:"Give cables to people for a step (e.g. who ports which cables)",onclick:()=>{closeSheet();setTimeout(()=>assignCablesSheet(jid),60);}},"👷 Assign "+itemNoun(j)):null,
         MGR()&&!focusOf(j)&&cablesOf(j).length>1?h("button",{type:"button",class:"btn ghost small",title:"Pull only a few cables now and hold the rest without the job showing as behind",onclick:()=>{closeSheet();setTimeout(()=>focusSheet(jid),60);}},isRackJob(j)?"🎯 Just these racks":"🎯 Just these cables"):null,
         cablesOf(j).some(c=>c.pull)?h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>pullView(jid,{cab:mgF.cab||undefined}),60);}},"🧵 Work a row"):null,
@@ -6136,6 +6143,8 @@ function jobEditMenu(j){if(!j)return;if(!MGR()){jobForm(j);return;}const go=f=>(
     opt("📝","Details","Name, dates, how long, techs needed, priority, tools, notes",()=>jobForm(j,"details")),
     opt("🔁","Job type",KIND_NAMES[jobKindOf(j)]+" · change it if the job was made as the wrong type",()=>changeTypeSheet(j.id)),
     opt("🔗","Linked jobs",linksOf(j).length?linksOf(j).map(id=>(S.jobs.find(x=>x.id===id)||{}).name).join(", "):(isRackJob(j)?"Tie these racks to the pull job that ports into them":"Tie this job to the rack install for its racks"),()=>linkSheet(j.id)),
+    cn||cabsOf(j).length?opt("✏️",isRackJob(j)?"Rename racks":"Rename cabinets",isRackJob(j)?"One box per rack, find & replace, rows from prints":"One box per cabinet; cables, phases and tasks follow",()=>renameRacksSheet(j.id)):null,
+    isRackJob(j)?opt("📄","Rack rows from prints","Read the floor plan PDF and fill in each rack's row",()=>printRowsSheet(j.id)):null,
     isRackJob(j)?opt("🗄","Racks & labels",cn+" racks · "+stepsOf(j).map(x=>x.name).join(" / "),()=>rackSetupSheet(j.id),true):null,
     !isRackJob(j)&&!cn&&cabsOf(j).length?opt("🗄","Make it a rack install","Racks + labels, and just Set / Label (/ Verify) tasks. No systems.",()=>rackSetupSheet(j.id)):null,
     !isRackJob(j)&&cabsOf(j).length?opt("🗂","Set up by cabinet & system",phasesOf(j).some(p=>p.cab)?"Rebuild: each cabinet with its own systems":"Each cabinet gets its own BMS, Cameras, WAPs…",()=>organizeByCabinet(j),!phasesOf(j).some(p=>p.cab)):null,
@@ -9957,7 +9966,120 @@ function dupStepsBar(j){const d=dupStepsOf(j);if(!d.length||!MGR())return null;
   return h("div",{class:"alert",style:"display:flex;flex-direction:column;gap:6px;margin:6px 0"},d.map(g=>h("div",{style:"display:flex;flex-wrap:wrap;gap:6px;align-items:center"},
     h("span",{},"⚠ "+g.map(s=>"“"+s.name+"”").join(" and ")+" are the same step. Keep one (check-offs from the other are copied over):"),
     g.map(s=>h("button",{type:"button",class:"btn small",onclick:()=>{if(confirm("Keep “"+s.name+"” and remove "+g.filter(x=>x!==s).map(x=>"“"+x.name+"”").join(", ")+"?\n\nA copy of the job is saved first."))mergeSteps(j.id,s.id,g.filter(x=>x!==s).map(x=>x.id));}},"Keep "+s.name)))));}
+/* ===== RENAME RACKS / CABINETS (Dec 8): one screen, a box per rack, find & replace, rows from prints ===== */
+function renameRacksSheet(jid,keep){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())return;const isR=isRackJob(j0),noun=isR?"rack":"cabinet";
+  const rows=keep||(isR?cablesOf(j0).map(c=>({id:c.id,old:c.name,name:c.name,label:c.label||"",row:c.rack||"",oL:c.label||"",oR:c.rack||""})):cabsOf(j0).map(n=>({id:n,old:n,name:n})));
+  if(!rows.length){toast("No "+noun+"s on this job yet");return;}
+  let q="";const list=h("div",{class:"rnlist"}),msg=h("div",{class:"status",style:"margin:0"});
+  const fi=h("input",{type:"text",placeholder:"Find (e.g. KNC3A-L1)","aria-label":"Find"}),ri=h("input",{type:"text",placeholder:"Replace with (e.g. KNC3B-L1)","aria-label":"Replace with"});
+  const inLbl=h("input",{type:"checkbox"});
+  const norm=s=>String(s||"").trim();
+  const check=()=>{const cnt={};rows.forEach(r=>{const k=norm(r.name).toUpperCase();if(k)cnt[k]=(cnt[k]||0)+1;});
+    let ch=0,bad=0;rows.forEach(r=>{const k=norm(r.name).toUpperCase(),d=!k||cnt[k]>1,c=norm(r.name)!==r.old||(isR&&(norm(r.label)!==r.oL||norm(r.row)!==r.oR));if(c)ch++;if(d)bad++;
+      if(r._el){r._el.classList.toggle("chg",c);r._el.classList.toggle("bad",d);r._was.textContent=norm(r.name)!==r.old?"was "+r.old:"";}});
+    msg.textContent=(ch?ch+" changed":"Nothing changed yet")+(bad?" · ⚠ "+bad+" blank or used twice (fix before saving)":"");return {ch,bad};};
+  const draw=()=>{list.textContent="";const qq=q.toLowerCase();
+    rows.forEach((r,i)=>{if(qq&&![r.name,r.old,r.label,r.row].some(v=>String(v||"").toLowerCase().includes(qq)))return;
+      const ni=h("input",{type:"text",value:r.name,"aria-label":noun+" name",oninput:()=>{r.name=ni.value;check();},onkeydown:e=>{if(e.key==="Enter"||e.key==="ArrowDown"){e.preventDefault();const all=[...list.querySelectorAll("input.rnname")],k=all.indexOf(ni);if(all[k+1]){all[k+1].focus();all[k+1].select();}}else if(e.key==="ArrowUp"){e.preventDefault();const all=[...list.querySelectorAll("input.rnname")],k=all.indexOf(ni);if(all[k-1]){all[k-1].focus();all[k-1].select();}}}});
+      ni.className="rnname";r._was=h("small",{class:"status"});
+      const kids=[h("span",{class:"rnno"},i+1),h("span",{class:"rncell"},ni,r._was)];
+      if(isR){const li=h("input",{type:"text",value:r.label,placeholder:"label","aria-label":"Label",oninput:()=>{r.label=li.value;check();}}),wi=h("input",{type:"text",value:r.row,placeholder:"row","aria-label":"Row",oninput:()=>{r.row=wi.value;check();}});
+        kids.push(h("span",{class:"rncell"},li),h("span",{class:"rncell rnrow"},wi));}
+      r._el=h("div",{class:"rnr"+(isR?" r":"")},kids);list.append(r._el);});check();};
+  const repAll=()=>{const f=fi.value;if(!f){toast("Type what to find first");fi.focus();return;}const t=ri.value;let n=0;
+    rows.forEach(r=>{if(r.name.includes(f)){r.name=r.name.split(f).join(t);n++;}if(isR&&inLbl.checked&&r.label.includes(f)){r.label=r.label.split(f).join(t);n++;}});
+    toast(n?"Replaced in "+n+" place"+(n>1?"s":""):"“"+f+"” not found");draw();};
+  const search=h("input",{type:"search",placeholder:"Show only… (search)","aria-label":"Search",oninput:()=>{q=search.value;draw();}});
+  openSheet("✏️ Rename "+noun+"s · "+j0.name,[
+    h("p",{class:"status full",style:"margin:0"},"Type over any name. Enter or ↓ jumps to the next one. Check-offs, crew and assignments stay with each "+noun+(isR?"":" (its cables, phases and tasks are renamed too)")+". A copy of the job is saved first."),
+    h("div",{class:"full rnfind"},fi,ri,isR?h("label",{style:"display:inline-flex;gap:6px;align-items:center;white-space:nowrap"},inLbl,"labels too"):null,h("button",{type:"button",class:"btn small",onclick:repAll},"Replace all")),
+    isR?h("div",{class:"full",style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center"},h("button",{type:"button",class:"btn ghost small",onclick:()=>printRowsSheet(jid,{draft:rows,after:()=>renameRacksSheet(jid,rows)})},"📄 Fill from prints"),h("small",{class:"status"},"Reads the floor plan PDF on this device: which row each rack is in, and the real rack tags")):null,
+    h("div",{class:"full"},search),h("div",{class:"full"},msg),
+    isR?h("div",{class:"full rnr r rnhead"},h("span",{},"#"),h("span",{},"Rack"),h("span",{},"Label"),h("span",{},"Row")):null,
+    h("div",{class:"full"},list)].filter(Boolean),
+    async()=>{const {ch,bad}=check();if(bad){toast("Fix the red ones first (blank or used twice)");return false;}if(!ch){toast("Nothing changed");return;}
+      const j=S.jobs.find(x=>x.id===jid);await saveVersion(j,"Before: rename "+noun+"s");
+      if(isR){const by=new Map(rows.map(r=>[r.id,r]));const cables=cablesOf(j).map(c=>{const r=by.get(c.id);if(!r)return c;const o=Object.assign({},c,{name:norm(r.name),rack:norm(r.row)});if(norm(r.label))o.label=norm(r.label);else delete o.label;return o;});
+        await db.collection("jobs").doc(jid).update({cables,updatedAt:Date.now()});}
+      else{const map=new Map(rows.filter(r=>norm(r.name)!==r.old).map(r=>[r.old,norm(r.name)]));const rn=v=>map.has(v)?map.get(v):v;
+        const rnName=n=>{for(const [o,nw] of map){if(n===o)return nw;if(String(n||"").startsWith(o+" ")||String(n||"").startsWith(o+"·"))return nw+String(n).slice(o.length);}return n;};
+        const up={updatedAt:Date.now(),cabinets:cabsOf(j).map(rn),cables:cablesOf(j).map(c=>c.rack&&map.has(c.rack)?Object.assign({},c,{rack:rn(c.rack)}):c),
+          phases:phasesOf(j).map(p=>Object.assign({},p,p.cab?{cab:rn(p.cab)}:{},{name:rnName(p.name)})),
+          tasks:tasksOf(j).map(t=>Object.assign({},t,{name:rnName(t.name)},t.scope&&t.scope.rack?{scope:Object.assign({},t.scope,{rack:rn(t.scope.rack)})}:{}))};
+        if(Array.isArray(j.sections))up.sections=j.sections.map(s=>Object.assign({},s,{cabs:(s.cabs||[]).map(rn)}));
+        await db.collection("jobs").doc(jid).update(up);}
+      logEvent("Renamed "+ch+" "+noun+(ch>1?"s":"")+": "+j.name,{ev:"cables",jobId:jid});toast(ch+" renamed");});
+  draw();}
+/* ===== RACK ROWS FROM PRINTS (Dec 8): read PDF text on the device, find rack tags and ROW labels, work out which row each rack is in ===== */
+const ROW_RX=/\bROW[\s\-_#.]*0*([0-9]{1,3}[A-Z]?)\b/gi;
+const RACK_RX=/\b[A-Z][A-Z0-9]{1,}(?:[\-_.][A-Z0-9]+){2,}\b/g;
+async function pdfTokens(file,note){await loadPdfLibs();const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise,pages=[];
+  for(let p=1;p<=pdf.numPages;p++){note&&note("Reading "+file.name+" page "+p+" of "+pdf.numPages+"…");const pg=await pdf.getPage(p),vp=pg.getViewport({scale:1}),tc=await pg.getTextContent();
+    const it=tc.items.filter(t=>t.str&&t.str.trim()).map(t=>{const a=Math.atan2(t.transform[1],t.transform[0]);return {s:t.str,x:t.transform[4],y:vp.height-t.transform[5],w:t.width||0,h:Math.hypot(t.transform[2],t.transform[3])||8,rot:Math.abs(a)>0.3};});
+    /* glue pieces on the same line that touch into words, so "KNC3A-" + "L1-43-G" reads as one tag */
+    it.sort((a,b)=>a.y-b.y||a.x-b.x);const lines=[];it.forEach(t=>{const L=lines.find(l=>Math.abs(l.y-t.y)<t.h*0.45&&l.rot===t.rot);if(L)L.it.push(t);else lines.push({y:t.y,rot:t.rot,it:[t]});});
+    const toks=[];lines.forEach(L=>{L.it.sort((a,b)=>a.x-b.x);let s="",spans=[];L.it.forEach((t,i)=>{const prev=L.it[i-1];if(prev&&t.x-(prev.x+prev.w)>t.h*0.35)s+=" ";spans.push({at:s.length,t});s+=t.s;});
+      const at=i=>{let sp=spans[0];spans.forEach(x=>{if(x.at<=i)sp=x;});return sp.t;};
+      [[RACK_RX,"rack"],[ROW_RX,"row"]].forEach(([rx,k])=>{rx.lastIndex=0;let m;const U=s.toUpperCase();while((m=rx.exec(U))){const t=at(m.index);toks.push({k,v:k==="row"?"ROW-"+m[1]:m[0],x:t.x+(m.index-spans.find(x=>x.t===t).at)*(t.w/Math.max(1,t.s.length)),y:t.y,h:t.h,rot:t.rot,page:p,file:file.name});}});});
+    pages.push(toks);}
+  return pages;}
+function rowsFromTokens(pages,known){const out=new Map();const nk=s=>String(s||"").toUpperCase().replace(/[\s_.]/g,"-");const knownMap=new Map((known||[]).map(n=>[nk(n),n]));
+  pages.forEach(toks=>{let racks=toks.filter(t=>t.k==="rack"&&!/^ROW-/i.test(t.v));const rowsT=toks.filter(t=>t.k==="row");if(!racks.length||!rowsT.length)return;
+    /* keep only rack-looking tags that share a prefix with the job's racks, or (no job racks) the most common prefix */
+    const pre=v=>nk(v).split("-").slice(0,2).join("-");const tagLike=[...knownMap.values()].filter(n=>{RACK_RX.lastIndex=0;return RACK_RX.test(String(n).toUpperCase());});const kp=new Set(tagLike.length*2>=knownMap.size?[...knownMap.keys()].map(pre):[]);
+    if(kp.size)racks=racks.filter(t=>knownMap.has(nk(t.v))||kp.has(pre(t.v)));else{const c={};racks.forEach(t=>c[pre(t.v)]=(c[pre(t.v)]||0)+1);const top=Object.entries(c).sort((a,b)=>b[1]-a[1])[0];if(top)racks=racks.filter(t=>pre(t.v)===top[0]);}
+    if(!racks.length)return;const H=racks.map(t=>t.h).sort((a,b)=>a-b)[racks.length>>1]||8;
+    /* 1) a ROW label right under / next to the tag (e.g. the tag with "(ROW-41)" under it) */
+    const near=r=>rowsT.filter(w=>Math.abs(w.y-r.y)<H*3.2&&Math.abs(w.x-r.x)<H*8).sort((a,b)=>Math.hypot(a.x-r.x,a.y-r.y)-Math.hypot(b.x-r.x,b.y-r.y))[0];
+    /* 2) lined up: racks in a row share a y (rows across the sheet) or an x (rows up and down); the row's label sits on the same line */
+    const groups=(axis)=>{const g=[];racks.slice().sort((a,b)=>a[axis]-b[axis]).forEach(r=>{const G=g.find(G=>Math.abs(G.c-r[axis])<H*0.8);if(G){G.it.push(r);G.c=(G.c*(G.it.length-1)+r[axis])/G.it.length;}else g.push({c:r[axis],it:[r]});});return g;};
+    const gy=groups("y"),gx=groups("x"),score=g=>g.filter(G=>G.it.length>1).reduce((n,G)=>n+G.it.length,0);
+    const useY=score(gy)>=score(gx),gs=useY?gy:gx,ax=useY?"y":"x",ox=useY?"x":"y";
+    const lineLabel=G=>{const lo=Math.min(...G.it.map(r=>r[ox])),hi=Math.max(...G.it.map(r=>r[ox]));
+      return rowsT.filter(w=>Math.abs(w[ax]-G.c)<H*1.6).map(w=>({w,d:w[ox]<lo?lo-w[ox]:w[ox]>hi?w[ox]-hi:0})).sort((a,b)=>a.d-b.d)[0];};
+    racks.forEach(r=>{const name=knownMap.get(nk(r.v))||r.v;if(out.has(name)&&out.get(name).how==="beside")return;let row="",how="";
+      const n=near(r);if(n){row=n.v;how="beside";}
+      else{const G=gs.find(G=>G.it.includes(r));const L=G&&G.it.length>1?lineLabel(G):null;if(L&&L.d<H*40){row=L.w.v;how="lined";}
+        else{const c=rowsT.slice().sort((a,b)=>Math.hypot(a.x-r.x,a.y-r.y)-Math.hypot(b.x-r.x,b.y-r.y))[0];if(c){row=c.v;how="guess";}}}
+      if(row&&(!out.has(name)||out.get(name).how==="guess"))out.set(name,{name,row,how,page:r.page,file:r.file,x:r.x,y:r.y,known:knownMap.has(nk(r.v))});});});
+  return [...out.values()].sort((a,b)=>natCmp(a.row,b.row)||natCmp(a.name,b.name));}
+function printRowsSheet(jid,opt){opt=opt||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())return;const names=cablesOf(j0).map(c=>c.name);
+  const box=h("div",{class:"full stack",style:"gap:10px"}),note=h("div",{class:"status"}),res=h("div",{class:"stack",style:"gap:6px"});let found=[];
+  const fileIn=h("input",{type:"file",accept:"application/pdf,.pdf",multiple:true,onchange:async()=>{const fs=[...fileIn.files];if(!fs.length)return;res.textContent="";
+    try{let pages=[];for(const f of fs)pages=pages.concat(await pdfTokens(f,t=>note.textContent=t));
+      found=rowsFromTokens(pages,names);const nr=pages.reduce((n,p)=>n+p.filter(t=>t.k==="row").length,0),nt=pages.reduce((n,p)=>n+p.length,0);
+      note.textContent=found.length?"Found "+found.length+" racks in "+new Set(found.map(f=>f.row)).size+" rows. Check the list, fix any row, then use them.":!nt?"No text in that PDF. It's probably a scan/picture, so the app can't read the tags. Ask for the CAD-exported PDF.":!nr?"No ROW labels (like ROW-40) found on those pages.":"Couldn't match rack tags to rows on those pages.";
+      drawRes();}catch(e){note.textContent="Couldn't read that PDF ("+(e&&e.message||e)+")";}}});
+  const drawRes=()=>{res.textContent="";if(!found.length)return;const HOW={beside:"label beside it",lined:"lined up with the row label",guess:"closest label · check"};
+    const known=found.filter(f=>f.known),extra=found.filter(f=>!f.known);
+    const row=f=>{const inp=h("input",{type:"text",value:f.row,style:"max-width:110px","aria-label":"Row for "+f.name,oninput:()=>{f.row=inp.value.trim();}});
+      const cb=f.known||opt.draft?null:h("input",{type:"checkbox",checked:!!f.add,onchange:()=>{f.add=cb.checked;}});
+      return h("div",{class:"rnr pr"+(f.how==="guess"?" bad":"")},cb||h("span",{},"✓"),h("strong",{},f.name),inp,h("small",{class:"status"},HOW[f.how]+" · p"+f.page));};
+    if(known.length)res.append(h("strong",{},"On this job ("+known.length+")"),...known.map(row));
+    if(extra.length)res.append(h("strong",{},"On the prints but not on this job ("+extra.length+")"+(opt.draft?"":" · tick to add")),...extra.map(row));
+    /* job racks with made-up names ("Row 40 · Rack 1"): offer the real tags from the prints, paired by row and order along the row */
+    if(opt.draft&&!known.length&&extra.length){const rn=v=>(String(v||"").match(/row[\s\-_#]*0*(\d+)/i)||[])[1]||"";const rk=v=>+((String(v||"").match(/rack[\s\-_#]*(\d+)/i)||[])[1]||0);
+      const byRow={};opt.draft.forEach(r=>{const k=rn(r.row)||rn(r.old);if(k)(byRow[k]=byRow[k]||{job:[],pr:[]}).job.push(r);});extra.forEach(f=>{const k=rn(f.row);if(k&&byRow[k])byRow[k].pr.push(f);});
+      const pairs=[];Object.values(byRow).forEach(g=>{if(!g.pr.length)return;g.job.sort((a,b)=>rk(a.old)-rk(b.old)||natCmp(a.old,b.old));const sx=Math.max(...g.pr.map(f=>f.x))-Math.min(...g.pr.map(f=>f.x)),sy=Math.max(...g.pr.map(f=>f.y))-Math.min(...g.pr.map(f=>f.y));
+        const pr=g.pr.slice().sort((a,b)=>sx>=sy?a.x-b.x:a.y-b.y);if(opt.flip)pr.reverse();g.job.forEach((r,i)=>{if(pr[i])pairs.push([r,pr[i]]);});});
+      if(pairs.length){res.append(h("div",{class:"panel",style:"padding:10px"},h("strong",{},"Name your racks from the prints?"),
+        h("p",{class:"status",style:"margin:4px 0"},"Your racks have made-up names. Matched by row, and Rack 1, 2… in order along the row"+(opt.flip?" (from the other end)":"")+":"),
+        h("div",{class:"stack",style:"gap:2px;max-height:240px;overflow:auto"},pairs.map(([r,f])=>h("div",{class:"small"},r.old+"  →  ",h("strong",{},f.name)))),
+        h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"},h("button",{type:"button",class:"btn small",onclick:()=>{pairs.forEach(([r,f])=>{r.name=f.name;if(rn(r.row)!==rn(f.row))r.row=f.row;});closeSheet();toast(pairs.length+" names filled in · check, then Save");setTimeout(()=>opt.after&&opt.after(),50);}},"Use these names"),
+          h("button",{type:"button",class:"btn ghost small",onclick:()=>{opt.flip=!opt.flip;drawRes();}},"↔ Count from the other end"))));}}
+    const missing=names.filter(n=>!found.some(f=>f.known&&f.name===n));if(missing.length&&known.length)res.append(h("p",{class:"status",style:"margin:0"},"Not found on the prints: "+missing.slice(0,20).join(", ")+(missing.length>20?" +"+(missing.length-20)+" more":"")));
+    res.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},h("button",{type:"button",class:"btn",onclick:apply},opt.draft?"Put these rows in the list":"Save these rows"),opt.draft||!extra.length?null:h("button",{type:"button",class:"btn ghost small",onclick:()=>{extra.forEach(f=>f.add=true);drawRes();}},"Tick all new ones")));};
+  const apply=async()=>{const byN=new Map(found.map(f=>[f.name,f]));
+    if(opt.draft){let n=0;const dn=v=>(String(v||"").match(/(\d+)/)||[])[1]||"";opt.draft.forEach(r=>{const f=byN.get(r.old)||byN.get(r.name);if(f&&f.row){if(dn(r.row)!==dn(f.row))r.row=f.row;n++;}});
+      closeSheet();toast(n+" rows filled in · check, then Save");setTimeout(()=>{opt.after&&opt.after();},50);return;}
+    const j=S.jobs.find(x=>x.id===jid);await saveVersion(j,"Before: rows from prints");const nid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+    const cables=cablesOf(j).map(c=>{const f=byN.get(c.name);return f&&f.row?Object.assign({},c,{rack:f.row}):c;});
+    found.filter(f=>!f.known&&f.add).forEach(f=>cables.push({id:nid("c"),name:f.name,rack:f.row}));
+    try{await db.collection("jobs").doc(jid).update({cables,updatedAt:Date.now()});toast("Rows saved");closeSheet();}catch(e){writeErr(e);}};
+  box.append(h("p",{class:"status",style:"margin:0"},"Pick the floor plan PDF(s). The app reads the text on this device (nothing is uploaded), finds the rack tags and the ROW labels, and works out which row each rack is in: a ROW label right beside the tag, or racks lined up with a row label. Works on CAD-exported PDFs, not scanned pictures."),fileIn,note,res);
+  openView("📄 Rack rows from prints · "+j0.name,[box]);}
 function rackSetupSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())return;const isR=isRackJob(j0);
+  const easier=isR&&cablesOf(j0).length?h("div",{class:"full",style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center"},h("button",{type:"button",class:"btn small",onclick:()=>{closeSheet();setTimeout(()=>renameRacksSheet(jid),60);}},"✏️ Rename racks one by one"),h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>printRowsSheet(jid),60);}},"📄 Rows from prints"),h("small",{class:"status"},"Easier than editing the text box below")):null;
   const start=isR?cablesOf(j0).map(c=>c.name+(c.label||c.rack?"\t"+(c.label||""):"")+(c.rack?"\t"+c.rack:"")):cabsOf(j0);
   const ta=h("textarea",{rows:"10",placeholder:"One rack per line: rack ⇥ label ⇥ row (paste up to 3 columns from Excel), or a run: KNC3A-L1-43-G to 75",style:"font-family:var(--mono,monospace);font-size:.85rem"});ta.value=start.join("\n");
   const cnt=h("div",{class:"status"});
@@ -9967,7 +10089,7 @@ function rackSetupSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())
   const have=new Set(stepsOf(j0).map(x=>rackKind(x.name)).filter(Boolean));
   const picks=[["Set rack",true],["Label",true],["Verify",have.has("verify")]].map(([n,on])=>{const cb=h("input",{type:"checkbox",checked:isR?have.has(rackKind(n))||(!stepsOf(j0).length&&on):on});return {n,cb};});
   const sysT=tasksOf(j0).filter(t=>!t.doneOn&&t.scope&&t.scope.type).length;
-  openSheet(isR?"Racks & labels · "+j0.name:"Make it a rack install · "+j0.name,[
+  openSheet(isR?"Racks & labels · "+j0.name:"Make it a rack install · "+j0.name,[easier,
     h("div",{class:"field full"},h("label",{},"Racks"),ta,cnt,h("div",{class:"status",style:"font-size:.8rem"},"Columns: rack name (e.g. SFBR-JU2-BLK5), its label (e.g. MCI12-1-315-62), and the row (e.g. ROW-40) if you want them grouped by row. Check-offs stay with a rack as long as its name doesn't change.")),
     h("div",{class:"field full"},h("label",{},"Tasks (one per step, each covers every rack)"),h("div",{class:"chips",style:"gap:8px"},picks.map(x=>h("label",{class:"check"},x.cb,x.n==="Set rack"?" Set racks":" "+x.n+" racks")))),
     !isR&&sysT?h("p",{class:"status full",style:"margin:0"},"The "+sysT+" open cabinet/system tasks (BMS, Cameras, WAPs…) come off this job. A copy is saved first, and done tasks stay in its history."):null,
