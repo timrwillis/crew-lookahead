@@ -383,7 +383,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .ckrow.have{border-left:4px solid var(--ok,#2f9e44)}.ckrow.missing{border-left:4px solid var(--over);background:color-mix(in srgb,var(--over) 8%,var(--panel))}
 .ckmain{display:grid;gap:2px;min-width:0}.ckcells{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:.86rem}.ckcells small{color:var(--muted)}.ckbtns{display:flex;gap:6px}
 .cknote{grid-column:1/-1}@media(max-width:520px){.ckrow{grid-template-columns:1fr}.ckbtns{justify-content:flex-start}}
-.attb.rc{white-space:nowrap}@media (max-width:520px){.attb.rc .rcw{display:none}}.attb.rc[aria-pressed="true"]{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}
+.attb.rc,.attb.ci{white-space:nowrap}@media (max-width:520px){.attb.rc .rcw,.attb.ci .rcw{display:none}}.attb.ci[aria-pressed="true"]{border-color:var(--over,#dc2626);color:var(--over,#dc2626)}.attb.rc[aria-pressed="true"]{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}
 .rollbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:var(--bg);margin-top:4px}
 .movehere{border:1px dashed var(--accent);background:transparent;color:var(--accent);border-radius:8px;padding:7px;font-weight:600;font-size:.85rem;width:100%}
 .hint{position:sticky;top:calc(env(safe-area-inset-top,0px) + 54px);z-index:4;background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
@@ -3894,13 +3894,19 @@ function rcBtn(tc,d,redraw){if(!MGR())return null;const L=rechargeOn(tc.id,d);
         if(c==null)return;const n=parseFloat(c);if(isNaN(n)){toast("Type a number");return;}
         try{if(n<=0)await softDelete("timeoff",o.id,"Recharge · "+tc.name);else await db.collection("timeoff").doc(o.id).update({hours:n,updatedAt:Date.now()});}catch(e){writeErr(e);}if(redraw)setTimeout(redraw,300);return;}
       rechargeForm({techId:tc.id,date:d,when:d===TODAY()&&new Date().getHours()<10?"Start of day":"",after:redraw});}},L.length?"⏱ "+rcHrs(L)+"h":h("span",{},"⏱",h("span",{class:"rcw"}," Recharge")));}
+/* ☎ Call in from roll call (Dec 8): opens the call-in form for that person and day; shows "☎ Called in" once one is logged */
+const callInOn=(tid,d)=>S.timeoff.filter(o=>o.techId===tid&&CALLIN_TYPES.includes(o.type)&&!o.deleted&&o.start<=d&&d<=(o.end||o.start));
+function ciBtn(tc,d,redraw){if(!MGR())return null;const L=callInOn(tc.id,d);
+  return h("button",{type:"button",class:"attb ci","aria-pressed":String(!!L.length),"aria-label":"Call in for "+tc.name,title:L.length?tc.name+" called in · "+offLabel(L[0]):"Log a call-in",
+    onclick:()=>{if(L.length){const o=L[0];if(confirm(tc.name+" called in ("+offLabel(o)+(o.note?" · "+o.note:"")+").\n\nRemove this call-in?"))softDelete("timeoff",o.id,"Call-in · "+tc.name).then(()=>redraw&&setTimeout(redraw,300)).catch(writeErr);return;}
+      callInForm(tc.id,d,redraw);}},h("span",{},"☎",h("span",{class:"rcw"},L.length?" Called in":" Call in")));}
 function rollList(d,onlyOpen,max,noBtn){const box=h("div",{class:"rl"});
   const draw=()=>{box.textContent="";const r=rollCall(d);let list=onlyOpen?[...r.unk,...r.out]:[...r.unk,...r.here,...r.out];const more=max&&list.length>max?list.length-max:0;if(more)list=list.slice(0,max);
     if(more)setTimeout(()=>box.append(h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>daySheet("Roll call",()=>secRoll(d,true))},"+"+more+" more ›")),0);
     if(r.unk.length&&!noBtn&&(!onlyOpen||max))box.append(h("button",{type:"button",class:"btn small",style:"justify-self:start",onclick:async()=>{await setAttMany(d,r.unk.map(t=>t.id),"here");draw();}},r.unk.length===r.here.length+r.out.length+r.unk.length?"✓ Everyone's here":"✓ Rest are here ("+r.unk.length+")"));
     list.forEach(t=>{const a=attOf(t.id,d),st=a?a.s:"";
       box.append(h("div",{class:"rlrow"},h("span",{class:"rln"},h("span",{},t.name,rcNote(t.id,d)),h("small",{},assignLabel(t.id,d)||"Not assigned")),
-        h("span",{class:"attbtns"},rcBtn(t,d,draw),h("button",{type:"button",class:"attb here","aria-pressed":String(st==="here"),onclick:async()=>{await setAtt(t.id,d,st==="here"?null:"here");draw();}},"✓ Here"),
+        h("span",{class:"attbtns"},rcBtn(t,d,draw),ciBtn(t,d,draw),h("button",{type:"button",class:"attb here","aria-pressed":String(st==="here"),onclick:async()=>{await setAtt(t.id,d,st==="here"?null:"here");draw();}},"✓ Here"),
           h("button",{type:"button",class:"attb late","aria-pressed":String(st==="late"),"aria-label":t.name+" came in late",onclick:async()=>{await setAtt(t.id,d,st==="late"?null:"late");draw();}},st==="late"&&a.at?"⏰ Late "+fmtTime(a.at):"⏰ Late"),
           h("button",{type:"button",class:"attb out","aria-pressed":String(st==="out"),onclick:async()=>{await setAtt(t.id,d,st==="out"?null:"out");draw();}},"✗ Out"))));});
     if(r.off.length)box.append(h("div",{class:"status"},"Off today: "+r.off.map(t=>t.name).join(", ")));};
@@ -4540,7 +4546,7 @@ function techToday(tc,d){const o=offOn(d).filter(x=>x.techId===tc.id),full=o.fin
   if(isLeadTech(tc))return{cls:"",txt:(/super/i.test(tc.role||"")||roleFor(tc.uid||"")==="boss"?"Superintendent":"Running the crew")+(part?" · "+offLabel(part):"")};
   return{cls:"free",txt:"Free · not assigned"+(part?" · "+offLabel(part):"")};}
 function attBtns(tc,d){const a=attOf(tc.id,d),st=a?a.s:"";
-  return h("span",{class:"attbtns"},rcBtn(tc,d,()=>render()),
+  return h("span",{class:"attbtns"},rcBtn(tc,d,()=>render()),ciBtn(tc,d,()=>render()),
     h("button",{type:"button",class:"attb here","aria-pressed":String(st==="here"),"aria-label":tc.name+" is here",onclick:()=>setAtt(tc.id,d,st==="here"?null:"here")},"✓ Here"),
     h("button",{type:"button",class:"attb late","aria-pressed":String(st==="late"),"aria-label":tc.name+" came in late",title:st==="late"&&a.at?"Marked late "+fmtTime(a.at):"Came in late",onclick:()=>setAtt(tc.id,d,st==="late"?null:"late")},st==="late"&&a.at?"⏰ Late "+fmtTime(a.at):"⏰ Late"),
     h("button",{type:"button",class:"attb out","aria-pressed":String(st==="out"),"aria-label":tc.name+" is not here",onclick:()=>setAtt(tc.id,d,st==="out"?null:"out")},"✗ Out"));}
@@ -10474,17 +10480,17 @@ async function addSelfOff(body,notifyTitle,text){
   logEvent(text,{ev:"timeoff"});const ms=mgrUids();if(ms.length)logEvent(text,{ev:"notice",notify:ms,title:notifyTitle});
   tellToFile(body);
   toast("Logged");}
-function callInForm(preTech){if(typeof preTech!=="string")preTech="";
+function callInForm(preTech,preDate,after){if(typeof preTech!=="string")preTech="";if(typeof preDate!=="string")preDate="";
   const num=((crewDoc.links||{}).callLine||"").trim();
   const nodes=[!preTech&&num?h("p",{class:"full",style:"margin:0;padding:10px;border-radius:8px;background:var(--bg)"},"Calling in today? Also call the site call-in line: ",h("a",{href:"tel:"+num.replace(/[^\d+]/g,"")},num),". Then fill out Workday to get paid. No TOR needed."):null,
-    whoField("ciTech",preTech?"Who's out":"Who's calling in",preTech),field({id:"ciDate",label:"Day",type:"date",value:TODAY()}),
+    whoField("ciTech",preTech?"Who's out":"Who's calling in",preTech),field({id:"ciDate",label:"Day",type:"date",value:preDate||TODAY()}),
     field({id:"ciType",label:"Reason",type:"select",value:"Call-in",options:["Call-in","Sick"]}),
     field({id:"ciWhen",label:"Out",type:"select",value:"",options:[["","All day"],["Late start","Late start"],["Leaving early","Leaving early"],["Part of the day","Part of the day"]]}),
     hoursField("ciHrs","",true),field({id:"ciNote",label:"Note",value:"",full:true,placeholder:"Optional"})].filter(Boolean);
   openSheet("Call in",nodes,async()=>{const techId=val("ciTech"),d=val("ciDate");if(!techId||!d){formErr("Pick who and which day.");return false;}
     const when=val("ciWhen"),hrs=when?hrsVal("ciHrs"):0;if(when&&!hrs){formErr("How many hours will they miss?");return false;}
     const body={techId,start:d,end:d,type:val("ciType"),hours:hrs||"",when:when||"",note:val("ciNote")};
-    const r=await addSelfOff(body,"Call-in",techName(techId)+" called in"+(d===TODAY()?" today":" for "+fmtS(d))+" · "+offLabel(body)+(body.note?" · "+body.note:""));if(r===false)return false;});}
+    const r=await addSelfOff(body,"Call-in",techName(techId)+" called in"+(d===TODAY()?" today":" for "+fmtS(d))+" · "+offLabel(body)+(body.note?" · "+body.note:""));if(r===false)return false;if(typeof after==="function")setTimeout(after,300);});}
 function rechargeForm(pre){pre=pre||{};const ym=TODAY().slice(0,7),me=myTech();
   const info=h("p",{class:"status full",style:"margin:0"});
   const upd=()=>{const tid=val("rcTech")||(me||{}).id,d=val("rcDate")||TODAY(),used=tid?rechargeUsed(tid,d.slice(0,7)):0,left=rechargeCap()-used,want=hrsVal("rcHrs");
