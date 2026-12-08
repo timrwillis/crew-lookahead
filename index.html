@@ -1074,6 +1074,7 @@ button.mgall:hover{border-color:var(--accent);color:var(--accent)}.mgall.done{bo
 .caass{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between}
 .carow.on{border-color:var(--accent,#ff7a1a);box-shadow:inset 3px 0 0 var(--accent,#ff7a1a)}.carow.on .cawho{color:var(--accent,#ff7a1a);font-weight:700}.carow.done{opacity:.6}.carow:disabled{cursor:default}
 .cagrp{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}.caline{color:var(--accent,#ff7a1a)!important;font-weight:600}
+.qnote{display:block;white-space:pre-wrap;color:var(--ink);opacity:.85;margin-top:2px}
 </style>
 <link rel="stylesheet" href="theme.css">
 </head>
@@ -3587,8 +3588,9 @@ function quickArchive(qd){const box=h("div",{});
   if(quickArchOpen){box.append(h("div",{class:"tlist"},qd.slice(0,quickArchN).map(j=>{const q=j.quick||{},crew=crewOn(j,doneDate(j));
       const by=(j.marks&&j.marks.done&&j.marks.done.by)||j.doneBy;
       return h("div",{class:"titem done"},h("span",{class:"st done"},"Done"),
-        h("span",{class:"nm"},j.name,h("small",{},[qTag(j),"Done "+fmtS(doneDate(j),{weekday:"short",month:"short",day:"numeric"}),by?"by "+(names[by]||chatName(by)):"",q.askedBy?"asked by "+(names[q.askedBy]||chatName(q.askedBy)):"",crew.length?"crew: "+crewNames(crew):""].filter(Boolean).join(" · "))),
-        h("span",{class:"ac"},h("button",{type:"button",class:"btn ghost small",onclick:()=>quickForm(j)},MGR()?"Open":"Details")));})));
+        h("span",{class:"nm"},j.name,h("small",{},[qTag(j),"Done "+fmtS(doneDate(j),{weekday:"short",month:"short",day:"numeric"}),qWhoDid(j)?"completed by "+qWhoDid(j):by?"by "+(names[by]||chatName(by)):"",q.askedBy?"asked by "+(names[q.askedBy]||chatName(q.askedBy)):"",!qWhoDid(j)&&crew.length?"crew: "+crewNames(crew):""].filter(Boolean).join(" · ")),
+          qClose(j)&&qClose(j).note?h("small",{class:"qnote"},"📝 "+qClose(j).note):null),
+        h("span",{class:"ac"},MGR()?h("button",{type:"button",class:"btn ghost small",title:"Who completed it and close-out notes",onclick:()=>quickDone(j,true)},"📝 Close-out"):null,h("button",{type:"button",class:"btn ghost small",onclick:()=>quickForm(j)},MGR()?"Open":"Details")));})));
     if(qd.length>quickArchN)box.append(h("button",{type:"button",class:"btn ghost small",style:"margin-top:6px",onclick:()=>{quickArchN+=20;render();}},"Show more ("+(qd.length-quickArchN)+")"));}
   return box;}
 function quickCard(j){const q=j.quick||{},dd=doneDate(j),act=quickActive(j);
@@ -3597,26 +3599,44 @@ function quickCard(j){const q=j.quick||{},dd=doneDate(j),act=quickActive(j);
     h("div",{class:"top"},h("strong",{},j.name),h("span",{style:"display:flex;gap:4px;flex-wrap:wrap"},...(dd?[]:qBadges(j)),h("span",{class:"pill "+(dd?"good":act?"pri0":"plain")},dd?"Done "+fmtS(dd):act?"Now":(q.due?"By "+fmtS(q.due):"Later")))),
     h("div",{class:"status"},[q.askedBy?"From "+(names[q.askedBy]||"the boss"):"",crew.length?"Crew: "+crewNames(crew):"No one assigned",j.site,dd&&q.startedAt&&j.marks&&j.marks.done?"took "+durTxt(j.marks.done.at-q.startedAt):""].filter(Boolean).join(" · ")),
     j.notes?h("div",{class:"small"},j.notes):null,
+    dd&&qClose(j)?h("div",{class:"small qnote"},[qWhoDid(j)?"✓ Completed by "+qWhoDid(j):"",qClose(j).note?"📝 "+qClose(j).note:""].filter(Boolean).join(" · ")):null,
     (()=>{const n=docsFor(j.id).length,canDone=!dd&&(MGR()||(act&&on)),start=!dd&&!act&&MGR();
       return h("div",{class:"acts"},
         start?h("button",{class:"btn small",type:"button",style:"background:var(--quick);color:#fff",onclick:()=>quickStart(j)},"Start now"):null,
         canDone&&!start?h("button",{class:"btn "+(act?"":"ghost ")+"small",type:"button",onclick:()=>quickDone(j)},"Done"):null,
         n?h("button",{class:"btn ghost small",type:"button",onclick:()=>docsGallery(j.id)},"Docs ("+n+")"):null,
-        moreBtn(j.name,[canDone&&start?["✓","Mark done",()=>quickDone(j)]:null,!n&&CAN_POST()?["📎","Add documents",()=>docsGallery(j.id)]:null,MGR()?["✏️",dd?"Details":"Edit",()=>quickForm(j)]:null]));})());}
+        moreBtn(j.name,[canDone&&start?["✓","Mark done",()=>quickDone(j)]:null,dd&&MGR()?["📝","Close-out notes",()=>quickDone(j,true)]:null,!n&&CAN_POST()?["📎","Add documents",()=>docsGallery(j.id)]:null,MGR()?["✏️",dd?"Details":"Edit",()=>quickForm(j)]:null]));})());}
 function quickNotify(j,ids,head){const d=TODAY(),tg=qTag(j);if(tg)head=tg.charAt(0).toUpperCase()+tg.slice(1)+" · "+head;
   notifyTechs(withJob(j,()=>ids.map(tid=>[tid,head+" "+(assignOn(tid,d)===S.jobs.find(x=>x.id===j.id)||(assignOn(tid,d)||{}).id===j.id?"Drop what you're on and start now.":"You'll start it when you're free.")])),"Quick task");}
 async function quickStart(j){const d=TODAY();if(!crewOn(j,d).length){toast("Assign someone first.");quickForm(j);return;}
   const patch={start:d,quick:Object.assign({},j.quick||{},{urgency:"now",startedAt:Date.now()}),updatedAt:Date.now()};
   try{await db.collection("jobs").doc(j.id).update(patch);const jj=Object.assign({},j,patch);
     quickNotify(jj,crewOn(j,d),"Quick task: "+j.name+".");logEvent("Quick task started: "+j.name+" · "+crewNames(crewOn(j,d)),{ev:"quick",jobId:j.id});}catch(err){writeErr(err);}}
-async function quickDone(j){const d=TODAY(),crew=crewOn(j,d),q=j.quick||{};
-  try{if(MGR())await db.collection("jobs").doc(j.id).update({doneOn:d,doneBy:myId||"",updatedAt:Date.now()});
-    else await db.collection("jobs").doc(j.id).update({"marks.done":{at:Date.now(),by:myId||""},updatedAt:Date.now()});
+/* Dec 8: quick task close-out = who completed it + notes. Managers: j.closeout {note,techIds,at,by}; crew (marks only): marks.done {at,by,note,techIds} */
+const qClose=j=>{const c=j&&j.closeout,m=j&&j.marks&&j.marks.done;if(c)return c;if(m&&(m.note||(m.techIds&&m.techIds.length)))return {note:m.note||"",techIds:m.techIds||[],at:m.at,by:m.by};return null;};
+const qWhoDid=j=>{const c=qClose(j);return c&&c.techIds&&c.techIds.length?c.techIds.map(techName).join(", "):"";};
+function quickDone(j,edit){const d=edit?(doneDate(j)||TODAY()):TODAY(),crew=crewOn(j,d),me=(myTech()||{}).id,c0=qClose(j)||{};
+  const pre=new Set(c0.techIds&&c0.techIds.length?c0.techIds:crew.length?crew:me?[me]:[]);
+  const pool=activeTechs().slice().sort((a,b)=>(pre.has(b.id)?1:0)-(pre.has(a.id)?1:0)||String(a.name).localeCompare(String(b.name)));
+  let showAll=false;const who=h("div",{class:"chips"});
+  const drawWho=()=>{who.textContent="";(showAll?pool:pool.filter(t=>pre.has(t.id)||crew.includes(t.id)||t.id===me)).forEach(t=>who.append(h("button",{type:"button",class:"chipbtn","aria-pressed":String(pre.has(t.id)),onclick:()=>{pre.has(t.id)?pre.delete(t.id):pre.add(t.id);drawWho();}},(pre.has(t.id)?"✓ ":"")+t.name)));
+    if(!showAll)who.append(h("button",{type:"button",class:"linkbtn",onclick:()=>{showAll=true;drawWho();}},"＋ Someone else"));};
+  drawWho();
+  const ta=h("textarea",{id:"qcNote",rows:"4",placeholder:"What was done, anything left, parts used, who to follow up with… (optional)"});ta.value=c0.note||"";
+  openSheet((edit?"Close-out · ":"Done · ")+j.name,[h("div",{class:"field full"},h("label",{},"Who completed it"),who),h("div",{class:"field full"},h("label",{for:"qcNote"},"Close-out notes"),ta),
+      edit?null:h("p",{class:"status full",style:"margin:0"},"Tap Save to mark it done. Notes are optional.")].filter(Boolean),
+    async()=>{const ids=[...pre],note=ta.value.trim();await quickFinish(j,ids,note,edit);});}
+async function quickFinish(j,ids,note,edit){const d=edit?(doneDate(j)||TODAY()):TODAY(),crew=crewOn(j,d),q=j.quick||{};
+  const co={note,techIds:ids,at:Date.now(),by:myId||""};
+  try{if(edit){if(MGR())await db.collection("jobs").doc(j.id).update({closeout:co,updatedAt:Date.now()});else await db.collection("jobs").doc(j.id).update({"marks.done":Object.assign({},(j.marks||{}).done||{},{note,techIds:ids}),updatedAt:Date.now()});toast("Close-out saved");return;}
+    if(MGR())await db.collection("jobs").doc(j.id).update({doneOn:d,doneBy:myId||"",closeout:co,updatedAt:Date.now()});
+    else await db.collection("jobs").doc(j.id).update({"marks.done":{at:Date.now(),by:myId||"",note,techIds:ids},updatedAt:Date.now()});
     const jj=Object.assign({},j,{doneOn:d});
     const took=q.startedAt?" in "+durTxt(Date.now()-q.startedAt):"";
     notifyTechs(withJob(jj,()=>crew.filter(tid=>!offRec(tid,d)).map(tid=>{const now=assignLabel(tid,d);return [tid,"Quick task done: "+j.name+". "+(now?"Back to "+now+".":"Check with your lead for what's next.")];})),"Quick task done");
-    if(q.askedBy&&q.askedBy!==myId)logEvent("Quick task done: "+j.name+took+" ("+(crewNames(crew)||"crew")+")",{ev:"notice",notify:[q.askedBy],title:"Quick task done"});
-    logEvent("Quick task done: "+j.name+took,{ev:"quick",jobId:j.id});toast(j.name+" done");}
+    const whoTxt=ids.length?ids.map(techName).join(", "):(crewNames(crew)||"crew");
+    if(q.askedBy&&q.askedBy!==myId)logEvent("Quick task done: "+j.name+took+" ("+whoTxt+")"+(note?" · "+note:""),{ev:"notice",notify:[q.askedBy],title:"Quick task done"});
+    logEvent("Quick task done: "+j.name+took+" · by "+whoTxt+(note?" · "+note:""),{ev:"quick",jobId:j.id});toast(j.name+" done");}
   catch(err){writeErr(err);}}
 function quickForm(j){const q=(j&&j.quick)||{},ro=!MGR(),d=TODAY(),wasActive=j&&quickActive(j);
   let urg=j?(q.urgency||"later"):"now";const set=new Set(j?crewOn(j,d):[]);
@@ -3629,7 +3649,9 @@ function quickForm(j){const q=(j&&j.quick)||{},ro=!MGR(),d=TODAY(),wasActive=j&&
   const cliWrap=h("div",{class:"full",hidden:!q.client},field({id:"qClientName",label:"Client / who asked",value:q.clientName||"",placeholder:"e.g. Google DC ops · Mike"}));
   cli.addEventListener("change",()=>{cliWrap.hidden=!cli.checked;if(cli.checked&&pri==="normal"||cli.checked&&pri==="low"){priCtl.querySelector('[data-v="high"]').click();}});
   const people=S.people.filter(p=>roleFor(p.id)!=="pending");
-  openSheet(j?(ro?"Quick task":"Edit quick task"):"Quick task",[
+  openSheet(j?(ro?"Quick task":"Edit quick task"):"Quick task",[j&&doneDate(j)?h("div",{class:"panel full",style:"padding:8px 10px"},h("strong",{},"✓ Done "+fmtS(doneDate(j),{weekday:"short",month:"short",day:"numeric"})),
+      h("div",{class:"status",style:"color:var(--ink)"},qWhoDid(j)?"Completed by "+qWhoDid(j):"Nobody named yet"),qClose(j)&&qClose(j).note?h("div",{class:"qnote"},"📝 "+qClose(j).note):null,
+      MGR()?h("button",{type:"button",class:"linkbtn",onclick:()=>{closeSheet();setTimeout(()=>quickDone(S.jobs.find(x=>x.id===j.id)||j,true),60);}},qClose(j)?"Edit close-out":"＋ Add who did it / close-out notes"):null):null,
     field({id:"qName",label:"What needs doing",value:j?.name||"",full:true,placeholder:"e.g. Move 2 racks in MDF-2"}),
     field({id:"qNotes",label:"Details",type:"textarea",value:j?.notes||"",full:true,placeholder:"Anything they need to know"}),
     field({id:"qWhere",label:"Where",value:j?.site||"",full:true,placeholder:"e.g. KNC3A · DC1 · B Side MDF-2"}),
@@ -5628,7 +5650,7 @@ function field(spec){const {id,label,type="text",value="",full,options,placehold
   return h("div",{class:"field"+(full?" full":"")},h("label",{for:id},label),inp);}
 function openSheet(title,nodes,onSave,onDelete,readOnly){fireSheetClose();pageOff();nextAfterSave=null;sheetBack=null;liveSheet=null;
   const rw=canWrite&&!readOnly;
-  $("#sheetTitle").textContent=title;const f=$("#form");f.textContent="";nodes.forEach(n=>f.append(n));
+  $("#sheetTitle").textContent=title;const f=$("#form");f.textContent="";nodes.filter(n=>n!=null&&n!==false).forEach(n=>f.append(n));
   if(!rw)f.querySelectorAll("input,select,textarea,button").forEach(e=>e.disabled=true);
   const err=h("p",{class:"err",id:"formErr",hidden:true});f.append(err);
   let armed=false;const del=onDelete&&rw?h("button",{type:"button",class:"btn ghost",onclick:async()=>{if(!armed){armed=true;del.textContent="Tap again to delete";del.className="btn danger";return;}try{await onDelete();closeSheet();}catch(e){writeErr(e);}}},"Delete"):null;
