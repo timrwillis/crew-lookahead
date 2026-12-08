@@ -6589,14 +6589,14 @@ function keepPhotoAsk(c,lines){return new Promise(resolve=>{
 /* steps a cable's scans should have checked off but haven't yet. cable = serial (or label QR); src / dst = enclosures */
 function scanStepsDue(j,cid,ck){const sC=scanStepFor(j,"cable"),sS=scanStepFor(j,"src"),sD=scanStepFor(j,"dst"),want=new Set(),sn=snFromUrl(ck.qr);
   const cableBad=ck.serial&&ck.qr&&sn&&sn!==String(ck.serial).trim(),encBad=ck.src&&ck.dst&&ck.src.trim()===ck.dst.trim();
-  if(sC&&ck.serial&&ck.qr&&!cableBad)want.add(sC);
+  if(sC&&(ck.serial||sn)&&!cableBad)want.add(sC);/* Dec 8: the S/N alone (typed or scanned) checks the cable scan step; a QR that disagrees still blocks it */
   if(sS&&sS===sD){if(ck.src&&ck.dst&&!encBad)want.add(sS);}
   else{if(sS&&ck.src)want.add(sS);if(sD&&ck.dst&&!encBad)want.add(sD);}
   return [...want].filter(id=>!markOf(j,cid,id)).map(id=>stepsOf(j).find(x=>x.id===id)).filter(Boolean);}
 /* the scan steps a cable's scans say should be checked (both ways: missing scans un-check them) */
 function scanStepsOn(j,ck){const sC=scanStepFor(j,"cable"),sS=scanStepFor(j,"src"),sD=scanStepFor(j,"dst"),on=new Set(),sn=snFromUrl(ck.qr);
   const cableBad=ck.serial&&ck.qr&&sn&&sn!==String(ck.serial).trim(),encBad=ck.src&&ck.dst&&ck.src.trim()===ck.dst.trim();
-  if(sC&&ck.serial&&ck.qr&&!cableBad)on.add(sC);
+  if(sC&&(ck.serial||sn)&&!cableBad)on.add(sC);
   if(sS&&sS===sD){if(ck.src&&ck.dst&&!encBad)on.add(sS);}else{if(sS&&ck.src)on.add(sS);if(sD&&ck.dst&&!encBad)on.add(sD);}
   return {on,ids:[sC,sS,sD].filter(Boolean)};}
 const scanKindsFor=(j,sid)=>{const out=[];if(scanStepFor(j,"cable")===sid)out.push("serial","qr");if(scanStepFor(j,"src")===sid)out.push("src");if(scanStepFor(j,"dst")===sid)out.push("dst");return out;};
