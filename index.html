@@ -2410,7 +2410,7 @@ function renderTasks(v){
     const seg=(k,l)=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(tv===k),onclick:()=>{try{localStorage.setItem("cl_taskview",k);}catch(e){}render();}},l);
     v.append(h("div",{class:"chips",style:"gap:6px;margin-bottom:10px"},seg("board","▦ Board"),seg("list","☰ By job")));
     if(tv==="board"){v.append(taskBoard(list));return;}}
-  if(taskJob&&list.length===1){const j=list[0];focusCheck();v.append(h("div",{class:"jobgrid"},h("div",{class:"jobleft"},...[cablesBigBtn(j),dupStepsBar(j),stageBar(j),nowCard(j)].filter(Boolean)),h("div",{class:"jobright"},jobPanel(j))));return;}
+  if(taskJob&&list.length===1){const j=list[0];focusCheck();v.append(h("div",{class:"jobgrid"},h("div",{class:"jobleft"},...[cablesBigBtn(j),dupStepsBar(j),rackDoublesBar(j),stageBar(j),nowCard(j)].filter(Boolean)),h("div",{class:"jobright"},jobPanel(j))));return;}
   v.append(h("div",{class:"stack"},list.map(jobPanel)));
 }
 /* Dec 6: cable grid toolbar learns: the 3 tools tapped most show up front, the rest sit under "🧰 Tools". Counts per device (localStorage cl_tooluse). */
@@ -4397,6 +4397,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
         h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,"",mgF.cab?{cab:mgF.cab}:undefined),60);}},"🧰 Labels, notes, report…")],()=>drawHead())].filter(Boolean));};
   const drawTable=()=>{const j=job();if(!j){closeSheet();return;}
     {const ob=box.querySelector(".dupbar");if(ob)ob.remove();const db_=dupStepsBar(j);if(db_){db_.classList.add("dupbar");box.insertBefore(db_,tableBox);}}
+    {const ob=box.querySelector(".rkdbl");if(ob)ob.remove();const rb=rackDoublesBar(j);if(rb){rb.classList.add("rkdbl");box.insertBefore(rb,tableBox);}}
     /* keep the spot: a check-off redraws the table, so remember where the list and the page were scrolled */
     const osc=tableBox.querySelector(".mgscroll"),keep=osc?[osc.scrollTop,osc.scrollLeft]:null,sh=$(".sheet"),shTop=sh?sh.scrollTop:0,scr=$("#scrim"),scrTop=scr?scr.scrollTop:0,winY=window.scrollY,ae=document.activeElement,keepH=tableBox.offsetHeight;
     if(keepH)tableBox.style.minHeight=keepH+"px";
@@ -6144,6 +6145,7 @@ function jobEditMenu(j){if(!j)return;if(!MGR()){jobForm(j);return;}const go=f=>(
     opt("🔁","Job type",KIND_NAMES[jobKindOf(j)]+" · change it if the job was made as the wrong type",()=>changeTypeSheet(j.id)),
     opt("🔗","Linked jobs",linksOf(j).length?linksOf(j).map(id=>(S.jobs.find(x=>x.id===id)||{}).name).join(", "):(isRackJob(j)?"Tie these racks to the pull job that ports into them":"Tie this job to the rack install for its racks"),()=>linkSheet(j.id)),
     cn||cabsOf(j).length?opt("✏️",isRackJob(j)?"Rename racks":"Rename cabinets",isRackJob(j)?"One box per rack, find & replace, rows from prints":"One box per cabinet; cables, phases and tasks follow",()=>renameRacksSheet(j.id)):null,
+    isRackJob(j)&&rackDoubles(j)?opt("🔗","Merge double racks","Racks on the job twice (made-up name + name from the prints)",()=>mergeRacksSheet(j.id)):null,
     isRackJob(j)?opt("📄","Rack rows from prints","Read the floor plan PDF and fill in each rack's row",()=>printRowsSheet(j.id)):null,
     isRackJob(j)?opt("🗄","Racks & labels",cn+" racks · "+stepsOf(j).map(x=>x.name).join(" / "),()=>rackSetupSheet(j.id),true):null,
     !isRackJob(j)&&!cn&&cabsOf(j).length?opt("🗄","Make it a rack install","Racks + labels, and just Set / Label (/ Verify) tasks. No systems.",()=>rackSetupSheet(j.id)):null,
@@ -10010,6 +10012,50 @@ function renameRacksSheet(jid,keep){const j0=S.jobs.find(x=>x.id===jid);if(!j0||
         await db.collection("jobs").doc(jid).update(up);}
       logEvent("Renamed "+ch+" "+noun+(ch>1?"s":"")+": "+j.name,{ev:"cables",jobId:jid});toast(ch+" renamed");});
   draw();}
+/* ===== MERGE DOUBLE RACKS (Dec 8): racks with made-up names ("Row 40 · Rack 1", checked off) + the same racks added again from prints (real tags) ===== */
+const rkTag=n=>{RACK_RX.lastIndex=0;const u=String(n||"").toUpperCase().trim(),m=u.match(RACK_RX);return !!m&&m[0]===u;};
+const rkRowNo=v=>(String(v||"").match(/row[\s\-_#.]*0*(\d+)/i)||[])[1]||"";
+const rkNo=v=>+((String(v||"").match(/rack[\s\-_#]*(\d+)/i)||[])[1]||0);
+function rkDone(j,c){return stepsOf(j).filter(st=>{const m=rawMark(j,c.id,st.id);return m&&m.done!==false;}).length;}
+function rackDoubles(j,flip){if(!j||!isRackJob(j))return null;const cs=cablesOf(j),ph=cs.filter(c=>!rkTag(c.name)),tg=cs.filter(c=>rkTag(c.name));if(!ph.length||!tg.length)return null;
+  const rows={};const rowOf=c=>rkRowNo(c.rack)||rkRowNo(c.name);ph.forEach(c=>{const k=rowOf(c);if(k)(rows[k]=rows[k]||{ph:[],tg:[]}).ph.push(c);});tg.forEach(c=>{const k=rowOf(c);if(k&&rows[k])rows[k].tg.push(c);});
+  const out=[];Object.keys(rows).sort((a,b)=>a-b).forEach(k=>{const g=rows[k];if(!g.tg.length)return;g.ph.sort((a,b)=>rkNo(a.name)-rkNo(b.name)||natCmp(a.name,b.name));const t=g.tg.slice().sort((a,b)=>natCmp(a.name,b.name));if(flip&&flip[k])t.reverse();
+    out.push({row:k,ph:g.ph,tg:t,pairs:g.ph.map((c,i)=>[c,t[i]||null])});});
+  return out.length?out:null;}
+function rackDoublesBar(j){if(!MGR())return null;const d=rackDoubles(j);if(!d)return null;const n=d.reduce((a,g)=>a+g.pairs.filter(p=>p[1]).length,0);if(!n)return null;
+  return h("div",{class:"alert",style:"display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0"},h("span",{},"⚠ "+n+" racks look like they're on this job twice: your checked-off ones (like “"+d[0].ph[0].name+"”) and the same racks from the prints (like “"+(d[0].tg[0]||{}).name+"”)."),
+    h("button",{type:"button",class:"btn small",onclick:()=>mergeRacksSheet(j.id)},"Merge them"));}
+function mergeRacksSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())return;const flip={};let pick=null;const box=h("div",{class:"full stack",style:"gap:10px"});
+  const allTg=cablesOf(j0).filter(c=>rkTag(c.name));
+  const draw=()=>{const j=S.jobs.find(x=>x.id===jid)||j0,d=rackDoubles(j,flip);box.textContent="";if(!d){box.append(h("p",{class:"status"},"No doubles left to merge."));return;}
+    if(!pick){pick={};d.forEach(g=>g.pairs.forEach(([a,b])=>{pick[a.id]=b?b.id:"";}));}
+    const used=()=>{const u={};Object.values(pick).forEach(v=>{if(v)u[v]=(u[v]||0)+1;});return u;};const U=used();
+    box.append(h("p",{class:"status",style:"margin:0"},"Each rack you already checked off gets the real name from the prints. Its check-offs, crew and assignments stay; the extra copy from the prints is removed (anything checked on it is copied over first). Racks are matched by row, Rack 1, 2… in name order. Change any match with its drop-down, or ↔ to flip a row. A copy of the job is saved first."));
+    d.forEach(g=>{box.append(h("div",{class:"panel",style:"padding:8px 10px"},h("div",{style:"display:flex;gap:8px;align-items:center;justify-content:space-between"},h("strong",{},"Row "+g.row),
+        g.tg.length>1?h("button",{type:"button",class:"btn ghost small",onclick:()=>{flip[g.row]=!flip[g.row];const t=g.tg.slice().reverse();g.ph.forEach((c,i)=>{pick[c.id]=t[i]?t[i].id:"";});draw();}},"↔ Flip this row"):null),
+      g.pairs.map(([a])=>{const sel=h("select",{"aria-label":"Real name for "+a.name,onchange:()=>{pick[a.id]=sel.value;draw();}},
+          h("option",{value:""},"— leave it as is —"),...g.tg.map(t=>h("option",{value:t.id,selected:pick[a.id]===t.id},t.name+(t.label?" · "+t.label:""))),
+          ...allTg.filter(t=>!g.tg.includes(t)).map(t=>h("option",{value:t.id,selected:pick[a.id]===t.id},t.name+" (row "+(rkRowNo(t.rack)||"?")+")")));
+        const dup=pick[a.id]&&U[pick[a.id]]>1,dn=rkDone(j,a),tot=stepsOf(j).length;
+        return h("div",{class:"rnr pr"+(dup?" bad":""),style:"grid-template-columns:1fr auto 1.3fr"},h("span",{},a.name,h("small",{class:"status"}," ✓ "+dn+"/"+tot)),h("span",{},"→"),sel);})));});
+    const n=Object.values(pick).filter(Boolean).length,bad=Object.values(U).some(v=>v>1);
+    box.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center"},h("button",{type:"button",class:"btn",disabled:!n||bad,onclick:()=>mergeRacks(jid,pick).then(ok=>{if(ok)closeSheet();})},"Merge "+n+" rack"+(n===1?"":"s")),
+      bad?h("span",{class:"status",style:"color:var(--over)"},"⚠ A print name is picked twice (red). Fix it first."):null));};
+  openView("🔗 Merge double racks · "+j0.name,[box]);liveSheet=null;draw();}
+async function mergeRacks(jid,pick){const j=S.jobs.find(x=>x.id===jid);if(!j||!MGR())return false;const cs=cablesOf(j),by=new Map(cs.map(c=>[c.id,c]));
+  const pairs=Object.entries(pick).filter(([a,b])=>b&&by.has(a)&&by.has(b)&&a!==b);if(!pairs.length){toast("Nothing picked");return false;}
+  if(!confirm("Merge "+pairs.length+" racks? Each keeps its check-offs and gets the name from the prints.\n\nA copy of the job is saved first."))return false;
+  await saveVersion(j,"Before: merge double racks");const up={},drop=new Set(),ren=new Map();let copied=0;
+  pairs.forEach(([a,b])=>{const A=by.get(a),B=by.get(b);ren.set(a,B);drop.add(b);
+    stepsOf(j).forEach(st=>{const ma=rawMark(j,a,st.id),mb=rawMark(j,b,st.id);if(mb&&mb.done!==false&&!(ma&&ma.done!==false)){up["marks."+a+"."+st.id]=mb;copied++;}});
+    const mb=(j.marks||{})[b];if(mb&&typeof mb==="object"&&mb._ck&&!((j.marks||{})[a]||{})._ck)up["marks."+a+"._ck"]=mb._ck;
+    if((j.marks||{})[b]!==undefined)up["marks."+b]=firebase.firestore.FieldValue.delete();});
+  up.cables=cs.filter(c=>!drop.has(c.id)).map(c=>{const B=ren.get(c.id);if(!B)return c;const o=Object.assign({},c,{name:B.name});if(!o.label&&B.label)o.label=B.label;if(!o.rack&&B.rack)o.rack=B.rack;
+    if(B.extra)o.extra=Object.assign({},B.extra,c.extra||{});return o;});
+  if(j.cabAssign){const ca={};Object.entries(j.cabAssign).forEach(([sid,m])=>{const o=Object.assign({},m||{});pairs.forEach(([a,b])=>{if(o[b]&&o[b].length&&!(o[a]&&o[a].length))o[a]=o[b];delete o[b];});ca[sid]=o;});up.cabAssign=ca;}
+  if(j.focus&&Array.isArray(j.focus.ids)){const back=new Map(pairs.map(([a,b])=>[b,a]));up.focus=Object.assign({},j.focus,{ids:[...new Set(j.focus.ids.map(x=>back.get(x)||x))]});}
+  up.updatedAt=Date.now();
+  try{await db.collection("jobs").doc(jid).update(up);logEvent("Merged "+pairs.length+" double racks: "+j.name,{ev:"cables",jobId:jid});toast(pairs.length+" racks merged"+(copied?" · "+copied+" check-off"+(copied>1?"s":"")+" copied":""));return true;}catch(e){writeErr(e);return false;}}
 /* ===== RACK ROWS FROM PRINTS (Dec 8): read PDF text on the device, find rack tags and ROW labels, work out which row each rack is in ===== */
 const ROW_RX=/\bROW[\s\-_#.]*0*([0-9]{1,3}[A-Z]?)\b/gi;
 const RACK_RX=/\b[A-Z][A-Z0-9]{1,}(?:[\-_.][A-Z0-9]+){2,}\b/g;
@@ -10044,6 +10090,7 @@ function rowsFromTokens(pages,known){const out=new Map();const nk=s=>String(s||"
       if(row&&(!out.has(name)||out.get(name).how==="guess"))out.set(name,{name,row,how,page:r.page,file:r.file,x:r.x,y:r.y,known:knownMap.has(nk(r.v))});});});
   return [...out.values()].sort((a,b)=>natCmp(a.row,b.row)||natCmp(a.name,b.name));}
 function printRowsSheet(jid,opt){opt=opt||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())return;const names=cablesOf(j0).map(c=>c.name);
+  if(!opt.draft&&isRackJob(j0)&&cablesOf(j0).some(c=>!rkTag(c.name))&&cablesOf(j0).filter(c=>!rkTag(c.name)).length*2>=cablesOf(j0).length){const rows=cablesOf(j0).map(c=>({id:c.id,old:c.name,name:c.name,label:c.label||"",row:c.rack||"",oL:c.label||"",oR:c.rack||""}));opt.draft=rows;opt.after=()=>renameRacksSheet(jid,rows);}
   const box=h("div",{class:"full stack",style:"gap:10px"}),note=h("div",{class:"status"}),res=h("div",{class:"stack",style:"gap:6px"});let found=[];
   const fileIn=h("input",{type:"file",accept:"application/pdf,.pdf",multiple:true,onchange:async()=>{const fs=[...fileIn.files];if(!fs.length)return;res.textContent="";
     try{let pages=[];for(const f of fs)pages=pages.concat(await pdfTokens(f,t=>note.textContent=t));
