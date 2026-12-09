@@ -10593,7 +10593,7 @@ function stageLine(j,cs){if(!cs||!cs.length||!stepsOf(j).length)return null;cons
   const t=stageTally(j,cs),nb=cs.filter(c=>blkOpen(j,c).length).length;
   return h("div",{class:"stgline",onclick:e=>e.stopPropagation()},t.map(x=>h("span",{class:"stgchip"+(x.st?"":" done")},(x.st?x.st.name:"✓ Done")+" "+x.n)),nb?h("span",{class:"stgchip blk"},"🚧 "+nb+" blocked"):null);}
 /* job-level: where the fibers are, by step */
-function stageBar(j){const cs=fview(j)?cablesOf(j).filter(c=>fview(j).ids.includes(c.id)):cablesOf(j);if(!cs.length||!stepsOf(j).length||j.doneOn)return null;const m=MGR(),t=stageTally(j,cs);
+function stageBar(j){const fv=fview(j),cs=fv?cablesOf(j).filter(c=>fv.ids.has(c.id)):cablesOf(j);if(!cs.length||!stepsOf(j).length||j.doneOn)return null;const m=MGR(),t=stageTally(j,cs);
   const behind=cs.filter(c=>stageInfo(j,c).skipped.length),blk=cs.filter(c=>blkOpen(j,c).length);
   const top=t.filter(x=>x.st).sort((a,b)=>b.n-a.n)[0];
   const chip=(lbl,key,cls,tip)=>h("button",{type:"button",class:"chipbtn"+(cls?" "+cls:""),title:tip||"",onclick:()=>markGrid(j.id,{stage:key})},lbl);
