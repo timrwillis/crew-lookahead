@@ -1387,6 +1387,8 @@ const taskRank=x=>{const o=(typeof crewDoc!=="undefined"&&crewDoc&&crewDoc.order
 const byPri=(a,b)=>(jobRank(a)-jobRank(b))||(priOf(a)-priOf(b))||(a.start<b.start?-1:a.start>b.start?1:0)||(a.name||"").localeCompare(b.name||"");
 function jobsOn(d){const k="j"+d;return memo[k]||(memo[k]=S.jobs.filter(j=>jobOn(j,d)).sort(byPri));}
 // A tech on several jobs works the highest-priority open one until it's done.
+/* drop empty entries (null/holes) from a job's lists on load so one bad entry can't crash the job page (Dec 9) */
+function cleanJob(j){["cables","steps","phases","tasks","sections"].forEach(k=>{if(Array.isArray(j[k])&&j[k].some(x=>!x||typeof x!=="object")){diagAdd("Job "+(j.name||j.id)+": "+j[k].filter(x=>!x||typeof x!=="object").length+" empty entr(ies) in "+k+" skipped");j[k]=j[k].filter(x=>x&&typeof x==="object");}});}
 const tasksOf=j=>Array.isArray(j.tasks)?j.tasks:[];
 // On hold applies to today and going forward; past days keep their record.
 const heldOn=(x,d)=>!!(x&&x.hold&&x.hold.at)&&d>=TODAY();
@@ -2035,7 +2037,8 @@ function render(){memo={};navTrack();renderTabs();renderNotifPill();if(teamLoade
   {const gs=groupStrip();if(gs)v.append(gs);}
   if(focusN&&focusN.tab===tab){const fb=focusBar();if(fb)v.append(fb);}
   if(MGR())S.jobs.forEach(j=>{maybeFixStepTasks(j);maybeScopeTasks(j);});
-  ({home:renderHome,board:renderBoard,jobs:renderJobs,tasks:renderTasks,crew:renderCrew,off:renderOff,messages:renderMessages,chat:renderChat,material:renderMaterial}[tab])(v);
+  try{({home:renderHome,board:renderBoard,jobs:renderJobs,tasks:renderTasks,crew:renderCrew,off:renderOff,messages:renderMessages,chat:renderChat,material:renderMaterial}[tab])(v);}
+  catch(e){console.error("render",e);v.append(partErr("This screen",e));}
   window.scrollTo(0,y);}
 
 /* ===== SCHEDULE ===== */
@@ -2410,7 +2413,7 @@ function renderTasks(v){
     const seg=(k,l)=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(tv===k),onclick:()=>{try{localStorage.setItem("cl_taskview",k);}catch(e){}render();}},l);
     v.append(h("div",{class:"chips",style:"gap:6px;margin-bottom:10px"},seg("board","▦ Board"),seg("list","☰ By job")));
     if(tv==="board"){v.append(taskBoard(list));return;}}
-  if(taskJob&&list.length===1){const j=list[0];focusCheck();v.append(h("div",{class:"jobgrid"},h("div",{class:"jobleft"},...[cablesBigBtn(j),dupStepsBar(j),rackDoublesBar(j),stageBar(j),nowCard(j)].filter(Boolean)),h("div",{class:"jobright"},jobPanel(j))));return;}
+  if(taskJob&&list.length===1){const j=list[0];try{focusCheck();}catch(e){console.error("focusCheck",e);diagAdd("focusCheck: "+(e&&e.message||e));}v.append(h("div",{class:"jobgrid"},h("div",{class:"jobleft"},...[safePart("Cables button",()=>cablesBigBtn(j)),safePart("Doubled steps",()=>dupStepsBar(j)),safePart("Double racks",()=>rackDoublesBar(j)),safePart("Where the cables are",()=>stageBar(j)),safePart("Now card",()=>nowCard(j))].filter(Boolean)),h("div",{class:"jobright"},safePart("Job details",()=>jobPanel(j)))));return;}
   v.append(h("div",{class:"stack"},list.map(jobPanel)));
 }
 /* Dec 6: cable grid toolbar learns: the 3 tools tapped most show up front, the rest sit under "🧰 Tools". Counts per device (localStorage cl_tooluse). */
@@ -8395,6 +8398,13 @@ function slColName(nm,vals){const xs=vals.length&&vals.every(v=>/^x$/i.test(v)),
   if(/^(count|fiber count|ftb)$/i.test(base))return "FTB Fiber Count"+tail;
   if(/^structured$/i.test(base))return "SPP Structured"+tail;if(/^rack\s*ta\w?$/i.test(base))return "Rack Tag"+tail;return nm;}
 const DIAG_KEY="cl_diag";
+/* a part of a screen that crashes shows a red box with the error instead of blanking the whole screen (Dec 9) */
+function partErr(name,e){const msg=(e&&(e.message||e))+"",st=((e&&e.stack)||"").split("\n").slice(0,3).join(" | ");const key=name+": "+msg;
+  if(!partErr.seen)partErr.seen=new Set();if(!partErr.seen.has(key)){partErr.seen.add(key);diagAdd("Draw error · "+key+" · "+st);}
+  return h("div",{class:"alert",style:"margin:6px 0"},h("strong",{},"⚠ "+name+" couldn't load"),h("div",{class:"small",style:"word-break:break-word"},msg),
+    h("button",{type:"button",class:"btn ghost small",style:"margin-top:6px",onclick:()=>{const t="Crew Lookahead error · "+name+" · "+(S.jobs&&taskJob?((S.jobs.find(x=>x.id===taskJob)||{}).name||""):"")+"\n"+msg+"\n"+((e&&e.stack)||"");
+      (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast("Copied · paste it to Claude"),()=>prompt("Copy this:",t));}},"📋 Copy the error for Claude"));}
+function safePart(name,fn){try{return fn();}catch(e){console.error(name,e);return partErr(name,e);}}
 function diagAdd(msg){try{const a=JSON.parse(localStorage.getItem(DIAG_KEY)||"[]");a.push({t:Date.now(),msg:String(msg).slice(0,300),where:($("#sheetTitle")&&!$("#scrim").hidden?$("#sheetTitle").textContent:tab)||""});localStorage.setItem(DIAG_KEY,JSON.stringify(a.slice(-30)));}catch(e){}}
 function diagList(){try{return JSON.parse(localStorage.getItem(DIAG_KEY)||"[]");}catch(e){return [];}}
 window.addEventListener("error",e=>diagAdd("Error: "+(e.message||e)+(e.lineno?" @"+e.lineno:"")));
@@ -11048,7 +11058,7 @@ function startData(){if(dataOn||!teamLoaded)return;if(!isOwner&&myRole()==="pend
   const timer=setTimeout(()=>{$("#status").textContent="Can't reach the board yet. It may be out of date.";},10000);
   /* crew only get their own time off and requests; the database refuses anyone else's */
   const src=col=>!MGR()&&col==="timeoff"?db.collection("timeoff").where("uid","==",myId):!MGR()&&col==="offreq"?db.collection("offreq").where("by","==",myId):db.collection(col);
-  Object.keys(S).forEach(col=>{unsubs.push(src(col).onSnapshot(snap=>{if(col==="jobs"){jobAlerts(snap);setTimeout(healFeeds,0);}S[col]=snap.docs.map(d=>Object.assign({id:d.id},d.data()));if(col==="material"){SPOOLS=S.material.filter(m=>m.kind==="spool");CHECKLISTS=S.material.filter(m=>m.kind==="checklist").sort((a,b)=>(b.at||0)-(a.at||0));S.material=S.material.filter(m=>m.kind!=="spool"&&m.kind!=="checklist");}if(col==="jobs")S.jobs.forEach(applyCrewDone);if((col==="timeoff"||col==="techs")&&MGR())syncOffUids();
+  Object.keys(S).forEach(col=>{unsubs.push(src(col).onSnapshot(snap=>{if(col==="jobs"){jobAlerts(snap);setTimeout(healFeeds,0);}S[col]=snap.docs.map(d=>Object.assign({id:d.id},d.data()));if(col==="material"){SPOOLS=S.material.filter(m=>m.kind==="spool");CHECKLISTS=S.material.filter(m=>m.kind==="checklist").sort((a,b)=>(b.at||0)-(a.at||0));S.material=S.material.filter(m=>m.kind!=="spool"&&m.kind!=="checklist");}if(col==="jobs"){S.jobs.forEach(cleanJob);S.jobs.forEach(applyCrewDone);}if((col==="timeoff"||col==="techs")&&MGR())syncOffUids();
       if(!snap.metadata.fromCache){clearTimeout(timer);$("#status").textContent="Live";}
       if(col==="people")resolveNames();if(col==="asks")asksLoaded=true;if(col==="messages")msgsLoaded=true;if(col==="asks"||col==="jobs"||col==="people"||col==="messages")checkAlerts();schedule();},
     err=>{clearTimeout(timer);if(err&&err.code==="permission-denied"){dataOn=false;schedule();return;}$("#status").textContent="Lost connection. Reload to try again.";}));});
