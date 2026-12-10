@@ -1085,6 +1085,23 @@ button.mgall:hover{border-color:var(--accent);color:var(--accent)}.mgall.done{bo
 .rncell{display:flex;flex-direction:column;min-width:0}.rnno{color:var(--muted);font-size:.8rem;text-align:right}.rnr.chg{border-color:var(--accent,#ff7a1a)}.rnr.bad{border-color:var(--over,#dc2626);background:color-mix(in srgb,var(--over,#dc2626) 10%,transparent)}
 .rnr.pr{grid-template-columns:24px 1fr 110px auto}
 @media (max-width:520px){.rnr.rnhead{display:none}.rnr.r{grid-template-columns:24px 1fr 1fr;}.rnr.r .rnrow{grid-column:2/-1}.rnr.pr{grid-template-columns:24px 1fr 90px}.rnr.pr small{grid-column:2/-1}}
+/* job finder (Dec 10) */
+.jpswitch{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:10px;font:inherit;font-size:1.05rem;text-align:left;padding:10px 14px;border:1px solid var(--accent);border-radius:var(--r-ctl,10px);background:var(--panel);color:var(--ink);cursor:pointer}
+.jpswitch>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:520px){.jpsht{display:none}.jpswitch{font-size:.98rem;padding:9px 10px}}
+.jpsw2{flex:none;color:var(--accent);font-weight:600;font-size:.9rem}
+.jpfind{display:block;width:100%;text-align:left;font:inherit;font-size:1rem;padding:12px 14px;margin:2px 0 8px;border:1px solid var(--line);border-radius:var(--r-ctl,10px);background:var(--panel);color:var(--ink);cursor:pointer}
+.jpchips{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px}
+.jpchips .chipbtn{max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jplist{margin-top:6px}
+.jprow{display:flex;align-items:stretch;gap:6px;border:1px solid var(--line);border-radius:var(--r-ctl,10px);margin-bottom:6px;background:var(--panel)}
+.jprow.cur{border-color:var(--accent)}
+.jpgo{flex:1;min-width:0;display:flex;gap:10px;align-items:center;font:inherit;text-align:left;padding:10px 12px;background:none;border:0;color:var(--ink);cursor:pointer}
+.jpic{font-size:1.3rem;flex:none}
+.jptx{display:flex;flex-direction:column;min-width:0}
+.jptx strong{font-size:1.02rem}
+.jptx .status{font-size:.85rem}
+.jpstar{flex:none;width:48px;font-size:1.2rem;background:none;border:0;border-left:1px solid var(--line);cursor:pointer;color:var(--ink)}
 </style>
 <link rel="stylesheet" href="theme.css">
 </head>
@@ -2161,6 +2178,8 @@ function renderJobs(v){
   v.append(h("div",{class:"sechead"},subnav(jobSeg,[["open","Open"],["done","Done",nDone,true],["projects","Projects"]],k=>jobSeg=k),
     MGR()?(jobSeg==="projects"?h("button",{class:"btn",type:"button",onclick:()=>projectForm(null)},"+ New project"):h("span",{style:"display:flex;gap:6px"},h("button",{class:"btn ghost",type:"button",onclick:openPrioBoard},"↕ Priorities"),h("button",{class:"btn",type:"button",onclick:()=>jobWizard()},"+ Add job"))):null));
   if(jobSeg==="projects"){renderProjects(v);return;}
+  v.append(h("button",{type:"button",class:"jpfind",onclick:jobPicker},"🔍 Find a job… ",h("span",{class:"status"},"type any part of the name, client or site")));
+  {const ch=jpChips();if(ch)v.append(ch);}
   const t=TODAY(),done=jobSeg==="done";
   if(!done){const qs=S.jobs.filter(j=>isQuick(j)&&!doneDate(j)).sort(qSort);
     if(qs.length||MGR())v.append(h("div",{class:"sechead",style:"margin:4px 0 6px"},h("h2",{},"Quick tasks"),MGR()?h("button",{class:"btn ghost small",type:"button",onclick:()=>quickForm(null)},"+ Quick task"):null));
@@ -2392,15 +2411,55 @@ function jobPanel(j){
       if(isOpen)box.append(h("div",{class:"tlist"},done.map(t=>doneRow(j,t))));}}
   const gen=crewOn(j,d);if(gen.length)box.append(h("div",{class:"status"},"Whole-job crew: "+crewNames(gen)));
   return box;}
+/* ===== JOB FINDER (Dec 10): Tim found the long job drop-down hard to pick from. Pinned + recent jobs one tap away, search by any word. ===== */
+const JP_PIN="cl_pinjobs",JP_REC="cl_recentjobs";
+const jpGet=k=>{try{const v=JSON.parse(localStorage.getItem(k)||"[]");return Array.isArray(v)?v:[];}catch(e){return [];}};
+const jpSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}};
+const jpPinned=()=>jpGet(JP_PIN).filter(id=>S.jobs.some(j=>j.id===id));
+const jpRecent=()=>jpGet(JP_REC).filter(id=>S.jobs.some(j=>j.id===id));
+function jpTouch(id){if(!id)return;const r=jpGet(JP_REC).filter(x=>x!==id);r.unshift(id);jpSet(JP_REC,r.slice(0,8));}
+function jpTogglePin(id){const p=jpGet(JP_PIN);jpSet(JP_PIN,p.includes(id)?p.filter(x=>x!==id):[...p,id]);}
+const jpIcon=j=>isQuick(j)?"⚡":({fiber:"🧵",cat6:"🔌",racks:"🗄",other:"🧰"})[jobKindOf(j)]||"🧰";
+function goJob(id){taskJob=id;jpTouch(id);closeSheet();setTab("tasks",true);}
+function jpText(j){return [j.name,...Object.values(j).filter(v=>typeof v==="string"&&v.length<80),KIND_NAMES[jobKindOf(j)]||""].join(" ").toLowerCase();}
+function jpRow(j,redraw){const d=TODAY(),pct=jobPct(j),who=j.doneOn?[]:membersOn(j,d).map(t=>techName(t).split(" ")[0]),pin=jpPinned().includes(j.id),held=!j.doneOn&&heldOn(j,d);
+  const sub=[j.client,j.site||j.building,j.doneOn?"✓ Done "+j.doneOn:pct!=null?pct+"%":"",held?"⏸ On hold":"",who.length?"👷 "+who.slice(0,4).join(", ")+(who.length>4?" +"+(who.length-4):""):""].filter(Boolean).join(" · ");
+  return h("div",{class:"jprow"+(j.id===taskJob?" cur":"")},
+    h("button",{type:"button",class:"jpgo",onclick:()=>goJob(j.id)},h("span",{class:"jpic"},jpIcon(j)),h("span",{class:"jptx"},h("strong",{},j.name),sub?h("span",{class:"status"},sub):null)),
+    h("button",{type:"button",class:"jpstar","aria-label":(pin?"Unpin ":"Pin ")+j.name,title:pin?"Unpin":"Pin to the top",onclick:()=>{jpTogglePin(j.id);redraw();}},pin?"⭐":"☆"));}
+function jobPicker(){let q="";const res=h("div",{class:"jplist"});
+  const inp=h("input",{type:"search",class:"full-in",placeholder:"Type any part of the name, client or site…","aria-label":"Find a job",autocomplete:"off"});
+  const draw=()=>{res.textContent="";const all=S.jobs.filter(j=>!j.deleted),words=q.toLowerCase().split(/\s+/).filter(Boolean);
+    const sec=(title,js)=>{if(!js.length)return;res.append(h("div",{class:"flabel",style:"margin:10px 0 4px"},title),...js.map(j=>jpRow(j,draw)));};
+    if(words.length){const hit=all.filter(j=>{const t=jpText(j);return words.every(w=>t.includes(w));}).sort((a,b)=>(!!a.doneOn-!!b.doneOn)||byPri(a,b));
+      if(!hit.length)res.append(h("p",{class:"status"},"No job matches “"+q+"”."));else sec(hit.length+" match"+(hit.length>1?"es":""),hit.slice(0,40));return;}
+    const byId=id=>all.find(j=>j.id===id),pins=jpPinned().map(byId).filter(Boolean),rec=jpRecent().map(byId).filter(j=>j&&!pins.includes(j)).slice(0,5);
+    const open=realJobs().filter(j=>j.start&&!j.doneOn).sort(byPri),d=TODAY();
+    sec("⭐ Pinned",pins);sec("🕘 Recently opened",rec);
+    sec("▶ Being worked today",open.filter(j=>!heldOn(j,d)&&membersOn(j,d).length));
+    sec("Open, nobody on it today",open.filter(j=>!heldOn(j,d)&&!membersOn(j,d).length));
+    sec("⏸ On hold",open.filter(j=>heldOn(j,d)));
+    sec("⚡ Quick tasks",all.filter(j=>isQuick(j)&&!doneDate(j)));
+    if(!pins.length)res.append(h("p",{class:"status",style:"margin-top:10px"},"Tip: tap ☆ on the jobs you use most to keep them at the top."));};
+  inp.addEventListener("input",()=>{q=inp.value;draw();});
+  inp.addEventListener("keydown",e=>{if(e.key==="Enter"){const b=res.querySelector(".jpgo");if(b)b.click();}});
+  openView("📂 Find a job",[inp,res]);draw();setTimeout(()=>inp.focus(),60);}
+/* one-tap chips: pinned first, then recent (not the one open now) */
+function jpChips(){const ids=[...new Set([...jpPinned(),...jpRecent()])].filter(id=>id!==taskJob).slice(0,6);if(!ids.length)return null;
+  return h("div",{class:"jpchips"},ids.map(id=>{const j=S.jobs.find(x=>x.id===id);return h("button",{type:"button",class:"chipbtn",onclick:()=>goJob(id)},(jpPinned().includes(id)?"⭐ ":"")+jpIcon(j)+" "+j.name);}));}
 function renderTasks(v){
   const open=realJobs().filter(j=>j.start&&!j.doneOn).sort(byPri);
   if(taskJob&&!S.jobs.some(j=>j.id===taskJob))taskJob="";
   const sel=h("select",{id:"taskJobSel","aria-label":"Job",style:"font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);max-width:100%"},
     h("option",{value:""},"All open jobs, every task ("+open.length+")"),
     [...open,...S.jobs.filter(j=>j.doneOn&&j.id===taskJob)].map(j=>h("option",{value:j.id,selected:j.id===taskJob},j.name+(jobPct(j)!=null?" · "+jobPct(j)+"%":""))));
-  sel.addEventListener("change",()=>{taskJob=sel.value;render();});
-  v.append(h("div",{class:"sechead"},h("div",{class:"tools"},h("button",{type:"button",class:"btn ghost small",onclick:()=>{taskJob="";setTab("jobs",true);}},"‹ Jobs"),sel),
+  sel.addEventListener("change",()=>{taskJob=sel.value;jpTouch(taskJob);render();});
+  if(taskJob)jpTouch(taskJob);
+  const curJ=taskJob&&S.jobs.find(j=>j.id===taskJob),pinB=curJ?h("button",{type:"button",class:"btn ghost small",title:"Pin this job to the top of the finder",onclick:()=>{jpTogglePin(curJ.id);render();}},jpPinned().includes(curJ.id)?"⭐":"☆",h("span",{class:"jpsht"},jpPinned().includes(curJ.id)?" Pinned":" Pin")):null;
+  const swB=h("button",{type:"button",class:"jpswitch",onclick:jobPicker,"aria-label":"Switch job"},curJ?h("span",{},jpIcon(curJ)+" ",h("strong",{},curJ.name),jobPct(curJ)!=null?h("span",{class:"status"}," · "+jobPct(curJ)+"%"):null):h("span",{},"📂 Pick a job…"),h("span",{class:"jpsw2"},h("span",{class:"jpsht"},"Switch "),"▾"));
+  v.append(h("div",{class:"sechead"},h("div",{class:"tools",style:"flex:1;min-width:0"},h("button",{type:"button",class:"btn ghost small",onclick:()=>{taskJob="";setTab("jobs",true);}},"‹ Jobs"),swB,pinB),
     MGR()&&!taskJob?h("button",{class:"btn",type:"button",onclick:()=>jobWizard()},"+ Add job"):null));
+  {const ch=jpChips();if(ch)v.append(ch);}
   if(!taskJob&&false){const qs=S.jobs.filter(j=>isQuick(j)&&!doneDate(j)).sort(qSort);
     const qd=quickArchList();
     v.append(h("div",{class:"sechead",style:"margin-top:4px"},h("h2",{},"Quick tasks"),MGR()?h("button",{class:"btn ghost small",type:"button",onclick:()=>quickForm(null)},"+ Quick task"):null));
