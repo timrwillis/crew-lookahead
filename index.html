@@ -1111,6 +1111,7 @@ button.mgall:hover{border-color:var(--accent);color:var(--accent)}.mgall.done{bo
 .sg2row .sg2go{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
 .sg2foot{margin-top:6px}
 .wherer{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left}
+.stnow{display:block;color:var(--accent);font-weight:600}
 </style>
 <link rel="stylesheet" href="theme.css">
 </head>
@@ -1453,7 +1454,26 @@ const workingOn=(j,d)=>membersOn(j,d).filter(t=>assignOn(t,d)===j);
 const queuedOn=(j,d)=>membersOn(j,d).filter(t=>{const a=assignOn(t,d);return a&&a!==j;});
 function crewGroups(j,d,ids){const g=[];tasksOf(j).forEach(t=>{const m=ids.filter(x=>{const tf=taskFor(j,x,d);return tf&&tf.id===t.id;});if(m.length)g.push([t.name,m]);});
   const rest=ids.filter(x=>!taskFor(j,x,d));if(rest.length)g.push(["",rest]);return g;}
-const assignLabel=(tid,d)=>{const a=assignOn(tid,d);if(!a)return"";const t=taskFor(a,tid,d);return a.name+(t?" · "+t.name:"");};
+const assignLabel=(tid,d)=>{const a=assignOn(tid,d);if(!a)return"";const t=taskFor(a,tid,d);let dt="";try{dt=doingTxt(a,t,tid);}catch(e){}return a.name+(t?" · "+t.name:"")+(dt?" → "+dt:"");};
+/* Dec 10 (Tim: "it says Dress at rack, we're past that, onto porting — which cabinet / step are they on?"):
+   what someone is really doing = their open cable assignments ("👷 Ported CCB-3, CCB-4"), else where the task's cables are now
+   ("now at Ported · CCB-3, CCB-4 +2") when that isn't the task's own step. "" when the task name already says it. */
+function stageNow(j,t){const k="sn|"+j.id+"|"+(t?t.id:"");if(memo[k]!==undefined)return memo[k];
+  const L=t?taskLink(j,t):null,cs=L?L.cables:cablesOf(j);let out="";
+  const work=stepsOf(j).filter(x=>!/^scan_/.test(x.id||"")&&!/scan/i.test(x.name||""));
+  const wst=c=>{let last=-1;work.forEach((st,i)=>{if(markOf(j,c.id,st.id))last=i;});return work.slice(last+1).find(st=>!markOf(j,c.id,st.id))||work.find(st=>!markOf(j,c.id,st.id))||null;};
+  if(cs.length&&work.length){const open=cs.map(c=>[c,wst(c)]).filter(x=>x[1]);
+    if(!open.length)out="✓ all cables done";
+    else{const cnt=new Map();open.forEach(([c,st])=>{const e=cnt.get(st.id)||{st,cs:[]};e.cs.push(c);cnt.set(st.id,e);});
+      const top=[...cnt.values()].sort((a,b)=>b.cs.length-a.cs.length)[0];
+      if(!(L&&L.step&&top.st.id===L.step.id)){const cabs=[...new Set(top.cs.map(c=>c.rack||c.name))];
+        out="now at "+top.st.name+" · "+cabs.slice(0,3).join(", ")+(cabs.length>3?" +"+(cabs.length-3):"");}}}
+  return memo[k]=out;}
+function doingTxt(j,t,tid){const mine=tid?caMine(j,tid,true):new Map();
+  if(mine.size){const by=new Map();mine.forEach((sids,cid)=>sids.forEach(sid=>{if(!by.has(sid))by.set(sid,[]);by.get(sid).push(cid);}));
+    return "👷 "+[...by].map(([sid,cids])=>{const st=stepsOf(j).find(x=>x.id===sid),nm=cids.map(id=>(cablesOf(j).find(c=>c.id===id)||{}).name).filter(Boolean);
+      return (st?st.name+" ":"")+nm.slice(0,3).join(", ")+(nm.length>3?" +"+(nm.length-3):"");}).join(" · ");}
+  return stageNow(j,t);}
 const projById=id=>S.projects.find(p=>p.id===id);
 // Cable tracker: every cable on a job goes through the same ordered steps.
 const stepsOf=j=>Array.isArray(j.steps)?j.steps:[];
@@ -4229,7 +4249,8 @@ function assignRow(x,d,ap){const pr=taskProg(x.job,x.task),g=x.task&&needTotal(x
   const none=x.task&&!x.ids.length&&!ap;
   return h("div",{class:"brow"+(none?" noone":"")+(isPushTarget(ap,x)?" pushrow":"")},
     h("button",{type:"button",class:"bmain",title:"Open this task",onclick:()=>goTask(x)},
-      h("span",{class:"bname"},h("strong",{},x.task?x.task.name:x.job.name),h("small",{},(x.task?x.job.name:"Whole job")+(x.more&&x.more.length?" · ＋"+x.more.length+" more task"+(x.more.length>1?"s":"")+" up next":""))),
+      h("span",{class:"bname"},h("strong",{},x.task?x.task.name:x.job.name),h("small",{},(x.task?x.job.name:"Whole job")+(x.more&&x.more.length?" · ＋"+x.more.length+" more task"+(x.more.length>1?"s":"")+" up next":"")),
+        (()=>{let sn="";try{sn=stageNow(x.job,x.task);}catch(e){}return sn?h("small",{class:"stnow"},"▶ "+sn):null;})()),
       h("span",{class:"bwho"+(x.ids.length?"":" none")},x.ids.length?crewNames(x.ids):pausedFor(ap,x,d).length?"⏸ Paused for all hands":"⏸ Waiting · nobody on it",
         x.task&&needTotal(x.task)?h("small",{class:g.length?"needwarn":"needok"}," · 👥 "+x.ids.length+"/"+needTotal(x.task)+(g.length?" ⚠":" ✓")):null,
         stale?h("small",{class:"needwarn",title:lm?"No check-offs since "+fmtS(iso(new Date(lm)),{month:"short",day:"numeric"}):"Nothing checked off yet"}," · ⚠ no check-offs"):null),
