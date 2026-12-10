@@ -6297,12 +6297,13 @@ function materialImport(){
 }
 
 /* ---- tracker ---- */
-async function setMarks(j,pairs,on,byUid){if(!pairs.length)return;const by=byUid||myId||"";
+async function setMarks(j,pairs,on,byUid,opt){opt=opt||{};if(!pairs.length)return;const by=byUid||myId||"";
   const upd={updatedAt:Date.now()};
   j.marks=Object.assign({},j.marks||{});
   pairs.forEach(([cid,sid])=>{const raw=rawMark(j,cid,sid),keep=raw&&raw.parts&&raw.parts.length;
     let val=on?(keep?Object.assign({},raw,{done:true,at:Date.now(),by}):{at:Date.now(),by}):(keep?Object.assign({},raw,{done:false}):null);
     {const ca=on?caOf(j,sid,cid):[];if(val&&ca.length)val=Object.assign({},val,{techIds:ca.slice()});}
+    if(val&&on&&opt.techIds&&opt.techIds.length)val=Object.assign({},val,{techIds:opt.techIds.slice()});if(val&&on&&opt.fromCk)val=Object.assign({},val,{fromCk:true});
     if(on&&blkOf(j,cid)[sid])upd["marks."+cid+"._blk."+sid]=null;/* Dec 8: who was assigned = who did it, for the report and checklist */
     j.marks[cid]=Object.assign({},j.marks[cid]||{},{[sid]:val});upd["marks."+cid+"."+sid]=val;});
   {const hit=new Set(pairs.map(p=>p[0]+"|"+p[1]));tasksOf(j).forEach(t=>{const L=taskLink(j,t);if(!L||!L.cables.some(c=>L.steps.some(st=>hit.has(c.id+"|"+st.id))))return;
@@ -6841,11 +6842,16 @@ function ckSheet(jid,cid,back,focus){if(back)ckBack={cid,fn:back};else if(!ckBac
       box.append(h("div",{class:"ckrow"+(it&&it.at?" ok":"")},h("div",{class:"ckl"},h("div",{},txt),
           it&&it.at?h("div",{class:"status",style:"color:var(--ok)"},"✓ "+ckWho(it)+" · "+ckDate(it.at)+(it.remark?" · "+it.remark:"")+(it.auto?" (from scans)":"")+(it.fromSteps?" (from "+it.fromSteps+")":"")):(can?rIn:null),
           !(it&&it.at)&&n>=2&&n<=4?(()=>{const st=n===4?ckVflStep(S.jobs.find(x=>x.id===jid)):ckPortStep(S.jobs.find(x=>x.id===jid));return h("div",{class:"status small"},st?"Fills in by itself when “"+st.name+"” is checked off on this cable (with who did it)":"No step on this job matches this item, so sign it here");})():null),
-        can?h("div",{class:"ckb"},it&&it.at?((mine||MGR())&&!it.fromSteps?h("button",{type:"button",class:"linkbtn",onclick:async()=>{const j2=S.jobs.find(x=>x.id===jid),cur=JSON.parse(JSON.stringify(ckOf(j2,cid)));cur.items=cur.items||{};delete cur.items[n];await saveCk(j2,cid,cur);draw();}},"Undo"):null)
+        can?h("div",{class:"ckb"},it&&it.at?((mine||MGR())&&!it.fromSteps?h("button",{type:"button",class:"linkbtn",onclick:async()=>{const j2=S.jobs.find(x=>x.id===jid),cur=JSON.parse(JSON.stringify(ckOf(j2,cid)));cur.items=cur.items||{};delete cur.items[n];await saveCk(j2,cid,cur);
+            const st=n===4?ckVflStep(j2):n===2||n===3?ckPortStep(j2):null,rm=st&&rawMark(j2,cid,st.id);if(rm&&rm.fromCk){const j3=S.jobs.find(x=>x.id===jid);await setMarks(j3,[[cid,st.id]],false);toast("Also un-checked “"+st.name+"” on "+c.name);}draw();}},"Undo"):null)
           :h("button",{type:"button",class:"btn small",onclick:async()=>{const j2=S.jobs.find(x=>x.id===jid),cur=JSON.parse(JSON.stringify(ckOf(j2,cid)));cur.items=cur.items||{};
             const tid=techSel?techSel.value:(me?me.id:"");
             if(n===5){const i4=cur.items[4];if(i4&&i4.techId&&i4.techId===tid&&!confirmed5){confirmed5=true;toast("Item 5 should be a 2nd person. Tap again to sign it anyway.");return;}}
             cur.items[n]={by:myId||"",techId:tid,at:Date.now(),remark:rIn.value.trim()};confirmed5=false;await saveCk(j2,cid,cur);
+            {const j3=S.jobs.find(x=>x.id===jid)||j2,st=n===4?ckVflStep(j3):n===2||n===3?ckPortStep(j3):null;
+              if(st&&!markOf(j3,cid,st.id)&&(n===4||[2,3].every(k=>cur.items[k]&&cur.items[k].at))){const ids=[...new Set((n===4?[tid]:[cur.items[2].techId,cur.items[3].techId]).filter(Boolean))];
+                await setMarks(j3,[[cid,st.id]],true,null,{techIds:ids,fromCk:true});toast("“"+st.name+"” checked off on "+c.name+" too");}
+              else if(st&&!markOf(j3,cid,st.id)&&(n===2||n===3))toast("Sign item "+(n===2?3:2)+" too and “"+st.name+"” checks off by itself");}
             logEvent((tid?techName(tid):meName())+" checked off item "+n+" for "+c.name,{ev:"cables",jobId:jid});draw();}},techSel?"Sign off":"I did this")):null));});
     box.append(h("div",{class:"panel stack",style:"margin-top:6px"},h("strong",{},"Copy to the company sheet"),
       h("div",{class:"status"},"Open this cable's tab in the Google Sheet. Click cell B2 and paste the serials. Then click C7 and paste the check list."),
