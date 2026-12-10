@@ -1105,6 +1105,12 @@ button.mgall:hover{border-color:var(--accent);color:var(--accent)}.mgall.done{bo
 .jptx strong{font-size:1.02rem}
 .jptx .status{font-size:.85rem}
 .jpstar{flex:none;width:48px;font-size:1.2rem;background:none;border:0;border-left:1px solid var(--line);cursor:pointer;color:var(--ink)}
+.sugg2 .sg2head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.sg2row{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
+.sg2nm{min-width:88px}
+.sg2row .sg2go{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.sg2foot{margin-top:6px}
+.wherer{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left}
 </style>
 <link rel="stylesheet" href="theme.css">
 </head>
@@ -4092,6 +4098,7 @@ function taskProg(j,t){if(!t)return null;const L=taskLink(j,t);if(!L)return null
   let gl=L.cables,ss=L.steps;{const fo=focusOf(j);if(fo){const ids=new Set(fo.ids),g2=gl.filter(c=>ids.has(c.id));if(g2.length){gl=g2;const fs=new Set(focusSteps(j).map(x=>x.id)),s2=ss.filter(st=>fs.has(st.id));if(s2.length)ss=s2;}}}if(!gl.length||!ss.length)return null;
   const tot=gl.length*ss.length,done=gl.reduce((a,c)=>a+ss.filter(st=>markOf(j,c.id,st.id)).length,0),left=gl.filter(c=>!ss.every(st=>markOf(j,c.id,st.id))).length;
   return {pct:Math.round(done*100/tot),left,n:gl.length};}
+const SUGG_MOVERS=false;
 function suggestAssign(d){const ap=activePush(),di=dayInfo(d),tg=liveTargets(d).filter(x=>x.task||!tasksOf(x.job).length),cnt=new Map(tg.map(x=>[x,x.ids.length])),out=[];
   const score=(x,from)=>{const j=x.job,t=x.task,n=cnt.get(x);let s=0;const why=[];
     if(!n){s+=50;why.push("no one on it");}
@@ -4106,20 +4113,36 @@ function suggestAssign(d){const ap=activePush(),di=dayInfo(d),tg=liveTargets(d).
     s-=n*8;return [s,why];};
   const fin=new Set(tg.filter(x=>{const pr=taskProg(x.job,x.task);return pr&&pr.pct>=100;}));
   const best=(from,skip)=>{let b=null;tg.forEach(x=>{if(x===skip||fin.has(x))return;const [sc,why]=score(x,from);if(!b||sc>b.sc)b={x,sc,why};});return b;};
-  // 1) people on tasks that are done or almost done → next task
-  tg.forEach(x=>{if(!x.task||!x.ids.length)return;const pr=taskProg(x.job,x.task);if(!pr)return;
+  // 1) (off since Dec 10: Tim — someone already on a task stays put; the app's % can't see the real world) people on tasks that are done or almost done → next task
+  if(SUGG_MOVERS)tg.forEach(x=>{if(!x.task||!x.ids.length)return;const pr=taskProg(x.job,x.task);if(!pr)return;
     const movers=pr.pct>=100?x.ids.slice():pr.pct>=85&&x.ids.length>1?x.ids.slice(Math.max(1,Math.ceil(pr.left/6))):[];
     movers.forEach(id=>{const tc=techById(id);if(!tc||isLeadTech(tc))return;const b=best(x,x);if(!b||b.sc<0||(ap&&isPushTarget(ap,x)))return;
       out.push({tc,x:b.x,from:x,why:[pr.pct>=100?x.task.name+" is done":x.task.name+" is "+pr.pct+"% done ("+pr.left+" cables left)",...b.why]});cnt.set(b.x,cnt.get(b.x)+1);cnt.set(x,cnt.get(x)-1);});});
   // 2) free people → where they're needed most
   di.idle.forEach(tc=>{const b=best(null,null);if(b){out.push({tc,x:b.x,why:b.why});cnt.set(b.x,cnt.get(b.x)+1);}});
   return out;}
-function suggBox(d){const sg=suggestAssign(d);if(!sg.length)return null;
-  const pairs=g=>({tid:g.tc.id,jobId:g.x.job.id,taskId:g.x.task?g.x.task.id:""});
-  return h("div",{class:"sugg"},h("div",{style:"display:flex;justify-content:space-between;align-items:center;gap:8px"},h("strong",{},"💡 Suggested moves"),
-      sg.length>1?h("button",{type:"button",class:"btn small",onclick:async e=>{e.target.disabled=true;const n=await moveMany(sg.map(pairs));toast("Moved "+n+" people");}},"Do all "+sg.length):null),
-    sg.map(g=>h("div",{class:"arow"+(g.from?" mv":"")},h("span",{},h("strong",{},g.tc.name+(g.from?" · "+g.from.task.name:"")+" → "+(g.x.task?g.x.task.name:g.x.job.name)),h("small",{},g.why.join(" · ")||"best fit right now")),
-      h("span",{style:"display:flex;gap:6px"},h("button",{type:"button",class:"btn small",onclick:async()=>{await moveMany([pairs(g)]);toast(g.tc.name+" → "+targetLabel(g.x.job,g.x.task));}},"Do it"),h("button",{type:"button",class:"btn ghost small",onclick:()=>pickTarget(g.tc.id)},"Other")))));}
+function suggBox(d){const sg=suggestAssign(d);
+  const where=h("button",{type:"button",class:"linkbtn",onclick:()=>whereSheet(d)},"👥 Where's everyone? Change anyone ›");
+  if(!sg.length)return h("div",{class:"sugg sugg2"},h("div",{class:"sg2head"},h("span",{class:"status"},"✓ Everyone here has work."),where));
+  const pairs=g=>({tid:g.tc.id,jobId:g.x.job.id,taskId:g.x.task?g.x.task.id:""});let all=false;
+  const box=h("div",{class:"sugg sugg2"});
+  const draw=()=>{box.textContent="";const show=all?sg:sg.slice(0,3);
+    box.append(...[h("div",{class:"sg2head"},h("strong",{},"🙋 "+sg.length+" free "+(sg.length===1?"person":"people")+" · nothing to do yet"),
+      sg.length>1?h("button",{type:"button",class:"btn small",onclick:async e=>{e.target.disabled=true;const n=await moveMany(sg.map(pairs));toast("Placed "+n+" people");}},"Use all "+sg.length+" ideas"):null),
+      ...show.map(g=>h("div",{class:"sg2row"},h("strong",{class:"sg2nm"},g.tc.name.split(" ")[0]+" "+((g.tc.name.split(" ")[1]||"")[0]||"")),
+        h("button",{type:"button",class:"btn ghost small sg2go",title:(g.why||[]).join(" · "),onclick:async()=>{await moveMany([pairs(g)]);toast(g.tc.name+" → "+targetLabel(g.x.job,g.x.task));}},"→ ",h("strong",{},g.x.task?g.x.task.name:g.x.job.name),g.x.task?h("span",{class:"status"}," · "+g.x.job.name):null),
+        h("button",{type:"button",class:"btn ghost small",onclick:()=>pickTarget(g.tc.id)},"Pick…"))),
+      sg.length>3?h("button",{type:"button",class:"linkbtn",onclick:()=>{all=!all;draw();}},all?"Show less":"Show "+(sg.length-3)+" more"):null,
+      h("div",{class:"sg2foot"},where)].filter(Boolean));};
+  draw();return box;}
+/* Dec 10: one place to fix where everyone is. Changing someone here changes it everywhere (job page, crew board, Who's on what, their phone). */
+function whereSheet(d){d=d||TODAY();const draw=()=>{const di=dayInfo(d),free=new Set(di.idle.map(t=>t.id));
+    const ppl=activeTechs().filter(t=>!awayOn(t.id,d)).sort((a,b)=>(free.has(b.id)-free.has(a.id))||natCmp(a.name,b.name));
+    return [h("p",{class:"status full",style:"margin:0"},"Everyone here today and what the app has them on. If it doesn't match the real world, tap the person and pick where they really are. It updates everywhere."),
+      h("div",{class:"full stack",style:"gap:6px"},ppl.map(t=>h("button",{type:"button",class:"moreitem wherer",onclick:()=>pickTarget(t.id)},
+        h("span",{},h("strong",{},t.name),h("small",{},free.has(t.id)?"Free · nothing assigned":assignLabel(t.id,d)||"—")),
+        free.has(t.id)?h("span",{class:"pill likely"},"Free"):isLeadTech(t)?h("span",{class:"pill plain"},"Lead"):h("span",{class:"status"},"Change ›"))))];};
+  openView("👥 Where's everyone today?",draw());liveSheet=()=>{const f=$("#form");const act=f.querySelector(".actions");f.textContent="";draw().forEach(n=>f.append(n));if(act)f.append(act);};}
 function pickTech(target){const d=TODAY(),di=dayInfo(d),free=new Set(di.idle.map(t=>t.id)),sel=new Set();
   const here=activeTechs().filter(t=>!awayOn(t.id,d)&&!target.ids.includes(t.id)&&!isLeadTech(t)).sort((a,b)=>(free.has(b.id)?1:0)-(free.has(a.id)?1:0)||a.name.localeCompare(b.name));
   const box=h("div",{class:"full stack",style:"gap:8px"}),go=h("button",{type:"button",class:"btn",disabled:true},"Pick people");
