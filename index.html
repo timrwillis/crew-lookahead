@@ -1093,6 +1093,9 @@ button.mgall:hover{border-color:var(--accent);color:var(--accent)}.mgall.done{bo
 .jpfind{display:block;width:100%;text-align:left;font:inherit;font-size:1rem;padding:12px 14px;margin:2px 0 8px;border:1px solid var(--line);border-radius:var(--r-ctl,10px);background:var(--panel);color:var(--ink);cursor:pointer}
 .jpchips{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 12px}
 .jpchips .chipbtn{max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jpwrap{grid-column:1/-1;display:block;width:100%}
+.jpsearch{position:sticky;top:0;z-index:2;background:var(--panel);padding:2px 0 8px}
+.jpsearch input{width:100%;box-sizing:border-box;height:auto;font-size:1.05rem;padding:12px 14px}
 .jplist{margin-top:6px}
 .jprow{display:flex;align-items:stretch;gap:6px;border:1px solid var(--line);border-radius:var(--r-ctl,10px);margin-bottom:6px;background:var(--panel)}
 .jprow.cur{border-color:var(--accent)}
@@ -2443,7 +2446,7 @@ function jobPicker(){let q="";const res=h("div",{class:"jplist"});
     if(!pins.length)res.append(h("p",{class:"status",style:"margin-top:10px"},"Tip: tap ☆ on the jobs you use most to keep them at the top."));};
   inp.addEventListener("input",()=>{q=inp.value;draw();});
   inp.addEventListener("keydown",e=>{if(e.key==="Enter"){const b=res.querySelector(".jpgo");if(b)b.click();}});
-  openView("📂 Find a job",[inp,res]);draw();setTimeout(()=>inp.focus(),60);}
+  openView("📂 Find a job",[h("div",{class:"full jpwrap"},h("div",{class:"jpsearch"},inp),res)]);draw();setTimeout(()=>inp.focus(),60);}
 /* one-tap chips: pinned first, then recent (not the one open now) */
 function jpChips(){const ids=[...new Set([...jpPinned(),...jpRecent()])].filter(id=>id!==taskJob).slice(0,6);if(!ids.length)return null;
   return h("div",{class:"jpchips"},ids.map(id=>{const j=S.jobs.find(x=>x.id===id);return h("button",{type:"button",class:"chipbtn",onclick:()=>goJob(id)},(jpPinned().includes(id)?"⭐ ":"")+jpIcon(j)+" "+j.name);}));}
