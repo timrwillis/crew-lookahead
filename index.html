@@ -1512,14 +1512,19 @@ async function linkFinish(j,t){const L=taskLink(j,t);if(!L)return true;const pai
   if(!pairs.length)return true;const n=new Set(pairs.map(p=>p[0])).size,what=L.steps.map(x=>x.name).join(" + ");
   /* Dec 5: choose: mark the rest done, or finish with some left open (reason -> left-open alert note that blocks closing the job) */
   const left=[...new Set(pairs.map(p=>p[0]))].map(id=>L.cables.find(c=>c.id===id)).filter(Boolean);
+  /* Dec 10: cables blocked on that step (🚧, e.g. obstacle) are never marked done by "mark all" */
+  const isBlk=pr=>{try{return !!(blkOf(j,pr[0])||{})[pr[1]];}catch(e){return false;}},okPairs=pairs.filter(pr=>!isBlk(pr)),blkCabs=[...new Set(pairs.filter(isBlk).map(p=>p[0]))].map(id=>L.cables.find(c=>c.id===id)).filter(Boolean),nOk=new Set(okPairs.map(p=>p[0])).size;
   const pick=await new Promise(res=>{const done=v=>{sheetCloseCb=null;res(v);};
     openView("Finish "+t.name+"?",[h("div",{class:"full stack"},
       h("p",{style:"margin:0"},(n===1?"Cable "+left[0].name+" isn't":n+" cables aren't")+" checked off for "+what+" yet."),
-      h("button",{type:"button",class:"btn",onclick:()=>{done("all");closeSheet();}},"✓ Mark "+(n===1?"it":"all "+n)+" done too"),
+      blkCabs.length?h("p",{class:"status",style:"margin:0;color:var(--over)"},"🚧 "+blkCabs.length+" of them "+(blkCabs.length===1?"is":"are")+" blocked: "+blkCabs.map(c=>c.name).slice(0,6).join(", ")+(blkCabs.length>6?" +"+(blkCabs.length-6):"")+". Those stay open."):null,
+      blkCabs.length?(nOk?h("button",{type:"button",class:"btn",onclick:()=>{done("okopen");}},"✓ Mark the other "+nOk+" done · leave the "+blkCabs.length+" blocked open"):null)
+        :h("button",{type:"button",class:"btn",onclick:()=>{done("all");closeSheet();}},"✓ Mark "+(n===1?"it":"all "+n)+" done too"),
       h("button",{type:"button",class:"btn ghost",onclick:()=>{done("open");}},"⚠ Finish, but leave "+(n===1?"it":"them")+" open (add a reason)"),
       h("button",{type:"button",class:"linkbtn",onclick:()=>{done(false);closeSheet();}},"Cancel"))]);
     sheetCloseCb=()=>res(false);});
   if(pick==="all"){await setMarks(j,pairs,true);return true;}
+  if(pick==="okopen"){await setMarks(j,okPairs,true);return await leftOpenSheet(S.jobs.find(x=>x.id===j.id)||j,t,blkCabs);}
   if(pick==="open")return await leftOpenSheet(j,t,left);
   return false;}
 /* reason sheet: what's left + why. Saves an urgent note (kind "leftopen") the job can't close over. Resolves true when saved. */
