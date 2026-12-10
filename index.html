@@ -329,7 +329,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .attb.out[aria-pressed="true"]{background:var(--over);border-color:var(--over);color:#fff}
 .phsteps{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px 52px}.phstep{font:inherit;font-size:.85rem;padding:5px 10px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;min-height:34px}.phstep.on{background:var(--ok,#16a34a);border-color:var(--ok,#16a34a);color:#fff}.phstep.part{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}.phstep:disabled{opacity:.6;cursor:default}@media (max-width:520px){.phsteps{padding-left:12px}}
 .endbox{display:grid;gap:8px;margin-top:6px}.endrow{display:grid;grid-template-columns:minmax(90px,auto) 1fr auto;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px}.endact{display:flex;gap:6px;align-items:center}.endact select{max-width:170px}@media (max-width:520px){.endrow{grid-template-columns:1fr}}
-.jobgrid{display:grid;grid-template-columns:minmax(300px,2fr) 3fr;gap:14px;align-items:start}.jobleft{display:flex;flex-direction:column;gap:12px;position:sticky;top:8px}@media (max-width:900px){.jobgrid{grid-template-columns:1fr}.jobleft{position:static}}
+.setupcard{padding:0;overflow:hidden}.setupcard .suhd{display:flex;align-items:center;gap:10px;width:100%;padding:12px 14px;background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer}.setupcard .sucount{font-family:var(--f-mono,monospace);color:var(--muted)}.setupcard .subar{flex:1;height:6px;border-radius:3px;background:var(--line,#232d3a);overflow:hidden}.setupcard .subar i{display:block;height:100%;background:var(--accent,#ff7a1a)}.setupcard.ok .subar i{background:var(--ok)}.setupcard .sulist{display:flex;flex-direction:column;border-top:1px solid var(--line,#232d3a)}.surow{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line,#232d3a)}.surow:last-child{border-bottom:0}.surow .suic{font-size:1.1rem;width:1.2em;text-align:center}.surow .sutx{flex:1;min-width:0;display:flex;flex-direction:column}.surow .sutx small{color:var(--muted)}.surow.done .sutx>span,.surow.skip .sutx>span{color:var(--muted)}.surow.done .suic{color:var(--ok)}.setupcard .sumore{align-self:flex-start;padding:8px 14px}.surow .subtns{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}@media (max-width:520px){.surow{flex-wrap:wrap}.surow .subtns{width:100%;justify-content:flex-start;padding-left:calc(1.2em + 10px)}}.jobgrid{display:grid;grid-template-columns:minmax(300px,2fr) 3fr;gap:14px;align-items:start}.jobleft{display:flex;flex-direction:column;gap:12px;position:sticky;top:8px}@media (max-width:900px){.jobgrid{grid-template-columns:1fr}.jobleft{position:static}}
 .bigcab{display:grid;gap:4px;text-align:left;padding:16px 18px;border-radius:14px;border:2px solid var(--accent);background:var(--panel);color:var(--ink);font:inherit;cursor:pointer}.bigcab .bc1{font-size:1.35rem;font-weight:700}.bigcab .bc2{color:var(--muted)}.bigcab:hover{background:var(--accent);color:#fff}.bigcab:hover .bc2{color:#fff}
 .nowcard{display:flex;flex-direction:column;gap:10px}.nowhd{display:flex;justify-content:space-between;align-items:baseline}.nowhd h2{margin:0}.nowtask{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px}.nowtop{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}.nowwho{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.nowacts{display:flex;flex-wrap:wrap;gap:6px}.nextrow{display:flex;gap:8px;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}.nowalert{font:inherit;text-align:left;padding:10px;border-radius:10px;border:1px solid var(--over);color:var(--over);background:transparent;cursor:pointer;font-weight:600}
 .tboard{display:grid;grid-template-columns:repeat(4,minmax(200px,1fr));gap:10px;align-items:start;overflow-x:auto}.tbcol{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:8px;min-height:120px}.tbcol.drop{outline:2px dashed var(--accent);outline-offset:-4px}.tbhd{display:flex;justify-content:space-between;align-items:center;padding:2px 4px}
@@ -2506,7 +2506,7 @@ function renderTasks(v){
     const seg=(k,l)=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(tv===k),onclick:()=>{try{localStorage.setItem("cl_taskview",k);}catch(e){}render();}},l);
     v.append(h("div",{class:"chips",style:"gap:6px;margin-bottom:10px"},seg("board","▦ Board"),seg("list","☰ By job")));
     if(tv==="board"){v.append(taskBoard(list));return;}}
-  if(taskJob&&list.length===1){const j=list[0];try{focusCheck();}catch(e){console.error("focusCheck",e);diagAdd("focusCheck: "+(e&&e.message||e));}v.append(h("div",{class:"jobgrid"},h("div",{class:"jobleft"},...[safePart("Cables button",()=>cablesBigBtn(j)),safePart("Doubled steps",()=>dupStepsBar(j)),safePart("Double racks",()=>rackDoublesBar(j)),safePart("Where the cables are",()=>stageBar(j)),safePart("Now card",()=>nowCard(j))].filter(Boolean)),h("div",{class:"jobright"},safePart("Job details",()=>jobPanel(j)))));return;}
+  if(taskJob&&list.length===1){const j=list[0];try{focusCheck();}catch(e){console.error("focusCheck",e);diagAdd("focusCheck: "+(e&&e.message||e));}v.append(h("div",{class:"jobgrid"},h("div",{class:"jobleft"},...[safePart("Job setup",()=>setupCard(j)),safePart("Cables button",()=>cablesBigBtn(j)),safePart("Doubled steps",()=>dupStepsBar(j)),safePart("Double racks",()=>rackDoublesBar(j)),safePart("Where the cables are",()=>stageBar(j)),safePart("Now card",()=>nowCard(j))].filter(Boolean)),h("div",{class:"jobright"},safePart("Job details",()=>jobPanel(j)))));return;}
   v.append(h("div",{class:"stack"},list.map(jobPanel)));
 }
 /* Dec 6: cable grid toolbar learns: the 3 tools tapped most show up front, the rest sit under "🧰 Tools". Counts per device (localStorage cl_tooluse). */
@@ -4228,6 +4228,46 @@ function prepItems(j){const out=[],st=j.start||TODAY();
   if(!docsFor(j.id).length)out.push(["No prints or documents",()=>docsGallery(j.id),"Docs"]);
   const kits=stepsOf(j).some(s=>stepKit(s.name).length);if(!splitTools(j.tools).length&&!kits)out.push(["No tools listed",()=>jobForm(j,"details"),"Tools"]);
   return out;}
+/* ===== Job setup checklist (Dec 10, Tim's walkthrough): what's still missing before/while a job runs.
+   Auto items tick themselves from the job's data; the rest are ticked by hand (✓ Done / Skip), saved in j.setup {key:{s:"done"|"skip",at,by}}. Managers only. */
+function setupItems(j){if(!j||isQuick(j))return [];const k=jobKindOf(j),cs=cablesOf(j),rack=k==="racks",cable=k==="cat6"||k==="fiber",st=j.start||TODAY(),S0=j.setup||{},out=[];
+  const add=(key,label,auto,go,btn,sub)=>{const m=S0[key]||null;out.push({key,label,auto:!!auto,st:auto?"done":m?m.s:"",m,go,btn,sub:sub||""});};
+  if(rack)add("racks","Racks & labels loaded",cs.length,()=>rackSetupSheet(j.id),"Racks");
+  else if(cable){add("cables","Cable list loaded",cs.length,()=>cableEditor(j),"Cables");
+    add("steps","Steps set",stepsOf(j).length,()=>cableEditor(j),"Steps");
+    if(k==="cat6"){const np=cs.filter(c=>!c.pull).length;add("pulls","Pulls built",cs.length&&!np,()=>pullBuilder(j.id),"Build pulls",cs.length&&np?np+" of "+cs.length+" not in a pull yet":"");}
+    else add("order","Pull order set (priority first, then longest)",!!j.pullSort,()=>cableTable(j.id),"Table","Sort the table, then “Use this as the pull order”");}
+  if(cable)add("labels","Labels printed",false,()=>cableLabels(j.id),"Labels","Ticks itself when you download the label file");
+  if(rack)add("labels","Rack labels printed",false,()=>rackSetupSheet(j.id),"Racks");
+  add("prints","Prints / documents loaded",docsFor(j.id).length,()=>docsGallery(j.id),"Docs");
+  const kits=stepsOf(j).some(s=>stepKit(s.name).length);add("tools","Tools listed",splitTools(j.tools).length||kits,()=>jobForm(j,"details"),"Tools");
+  add("crew","Crew lined up",crewOn(j,st).length||tasksOf(j).some(t=>crewOn(t,st).length),()=>jobForm(j,"crew"),"Crew");
+  add("conf","Locked in on the schedule",j.conf==="locked",()=>jobForm(j,"details"),"Details");
+  if(cable)add("rack","Linked to its rack job",linksOf(j).some(id=>isRackJob(S.jobs.find(x=>x.id===id))),()=>linkSheet(j.id),"Link","So you can see which racks are set before pulling to them");
+  if(k==="fiber")add("spools","Spools checked",false,()=>openSpools(j.id),"Spools");
+  else if(cable||rack)add("material","Material on site",false,()=>{closeSheet();setTab("material",true);render();},"Material");
+  return out;}
+const setupLeft=j=>setupItems(j).filter(x=>!x.st);
+async function setupMark(j,key,s,quiet){if(!MGR())return;const v=s?{s,at:Date.now(),by:myId||""}:firebase.firestore.FieldValue.delete();
+  try{await db.collection("jobs").doc(j.id).update({["setup."+key]:v,updatedAt:Date.now()});if(!quiet)toast(s==="done"?"Ticked off":s==="skip"?"Skipped for this job":"Back on the list");}catch(e){if(!quiet)writeErr(e);}}
+function setupAuto(j,key){if(!MGR()||!j)return;const cur=S.jobs.find(x=>x.id===j.id)||j;if(((cur.setup||{})[key]||{}).s)return;setupMark(cur,key,"done",true);}
+let jsuOpen={};
+function setupCard(j){if(!MGR()||!j||j.doneOn||isQuick(j))return null;const it=setupItems(j);if(!it.length)return null;
+  const left=it.filter(x=>!x.st),done=it.length-left.length,open=jsuOpen[j.id]!==undefined?jsuOpen[j.id]:left.length>0;
+  const row=x=>{const ic=x.st==="done"?"☑":x.st==="skip"?"⤼":"☐",who=x.m&&x.m.by?(realName(x.m.by)||"").split(" ")[0]:"";
+    return h("div",{class:"surow"+(x.st?" "+x.st:"")},h("span",{class:"suic","aria-hidden":"true"},ic),
+      h("div",{class:"sutx"},h("span",{},x.label),x.st==="skip"?h("small",{},"Skipped"+(who?" by "+who:"")):x.st==="done"&&!x.auto?h("small",{},"Ticked"+(who?" by "+who:"")):x.sub&&!x.st?h("small",{},x.sub):null),
+      h("div",{class:"subtns"},
+        !x.st||x.st==="skip"?h("button",{type:"button",class:"btn ghost small",onclick:x.go},x.btn+" ›"):null,
+        !x.st&&!x.auto?h("button",{type:"button",class:"btn ghost small",onclick:()=>setupMark(j,x.key,"done")},"✓ Done"):null,
+        !x.st?h("button",{type:"button",class:"linkbtn",onclick:()=>setupMark(j,x.key,"skip")},"Skip"):null,
+        x.st&&x.m?h("button",{type:"button",class:"linkbtn",onclick:()=>setupMark(j,x.key,null)},"Undo"):null));};
+  const tog=()=>{jsuOpen[j.id]=!open;render();};
+  return h("section",{class:"panel setupcard"+(left.length?"":" ok")},
+    h("button",{type:"button",class:"suhd","aria-expanded":String(open),onclick:tog},
+      h("strong",{},left.length?"🧰 Job setup":"✓ Job setup complete"),h("span",{class:"sucount"},done+"/"+it.length),
+      h("span",{class:"subar"},h("i",{style:"width:"+Math.round(done/it.length*100)+"%"})),h("span",{class:"suchev"},open?"▾":"▸")),
+    open?h("div",{class:"sulist"},...left.map(row),done?(jsuOpen["d_"+j.id]?[...it.filter(x=>x.st).map(row),h("button",{type:"button",class:"linkbtn sumore",onclick:()=>{jsuOpen["d_"+j.id]=false;render();}},"Hide what's done")]:h("button",{type:"button",class:"linkbtn sumore",onclick:()=>{jsuOpen["d_"+j.id]=true;render();}},"✓ "+done+" done · show")):null):null);}
 function flowCard(n,title,state,body,opts){opts=opts||{};
   return h("section",{class:"flow"+(state==="done"?" done":state==="warn"?" warn":"")},
     h("div",{class:"flowhd"},h("span",{class:"flown"},state==="done"?"✓":String(n)),h("strong",{},title),opts.chip?h("span",{class:"flowchip"},opts.chip):null),body);}
@@ -8424,7 +8464,7 @@ function labelRows(ls){ls=ls.filter(l=>l[0]||l[1]);if(ls.every(l=>!l[1]))return 
 async function labelsExcel(j,cabs){try{const X=await loadXlsx();
   const rows=labelRows(cabs.map(c=>labelLines(j,c)));if(!rows.length){toast("No labels to put on the sheet");return;}
   const ws=X.utils.aoa_to_sheet(rows);ws["!cols"]=rows[0].length>1?[{wch:34},{wch:34}]:[{wch:34}];const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,"Labels");
-  X.writeFile(wb,(j.name||"cables").replace(/[^\w\- ]+/g,"").trim()+" labels.xlsx");toast("Label sheet downloaded");}
+  X.writeFile(wb,(j.name||"cables").replace(/[^\w\- ]+/g,"").trim()+" labels.xlsx");setupAuto(j,"labels");toast("Label sheet downloaded");}
   catch(e){toast("Couldn't make the Excel file. Check your signal and try again.");}}
 /* print-ready label workbook for the EZ-Mark, laid out like the label workbook that came in:
    one sheet per cabinet + system ("1.14 BMS"), labels in pull order (row 39, row 41…, number order inside a pull), no header, no extra columns.
@@ -8451,7 +8491,7 @@ async function pullLabelWorkbook(j,o){o=o||{};try{const X=await loadXlsx();if(!c
     if(withOwn){const f=labelFmt(j),sw=swapOf(f,{type:g.type});
       add(g.rack+" AP Labels",ord.filter(hasOwnLines).map(c=>{const l=[c.label[0]||"",c.label[1]||""];return sw?[l[1],l[0]]:l;}),true);}});
   if(!nSheets){toast(o.loose?"Nothing to put on the sheets":"No pulls yet in what you picked. Build pulls first, or include labels not in a pull.");return;}
-  X.writeFile(wb,(j.name||"job").replace(/[^\w\- ]+/g,"").trim()+" EZ-Mark labels by pull.xlsx");toast(nLab+" labels on "+nSheets+" sheet"+(nSheets>1?"s":"")+" downloaded");}
+  X.writeFile(wb,(j.name||"job").replace(/[^\w\- ]+/g,"").trim()+" EZ-Mark labels by pull.xlsx");setupAuto(j,"labels");toast(nLab+" labels on "+nSheets+" sheet"+(nSheets>1?"s":"")+" downloaded");}
   catch(e){toast("Couldn't make the Excel file. Check your signal and try again.");}}
 function pullLabelSheet(jid,pre){const j=S.jobs.find(x=>x.id===jid);if(!j)return;
   const gs=pullLabelGroups(j),sel=new Set(pre&&pre.length?pre:[]);let loose=false;
@@ -10287,7 +10327,7 @@ function printRowsSheet(jid,opt){opt=opt||{};const j0=S.jobs.find(x=>x.id===jid)
 function rackSetupSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())return;const isR=isRackJob(j0);
   const easier=isR&&cablesOf(j0).length?h("div",{class:"full",style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center"},h("button",{type:"button",class:"btn small",onclick:()=>{closeSheet();setTimeout(()=>renameRacksSheet(jid),60);}},"✏️ Rename racks one by one"),h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>printRowsSheet(jid),60);}},"📄 Rows from prints"),h("small",{class:"status"},"Easier than editing the text box below")):null;
   const start=isR?cablesOf(j0).map(c=>c.name+(c.label||c.rack?"\t"+(c.label||""):"")+(c.rack?"\t"+c.rack:"")):cabsOf(j0);
-  const ta=h("textarea",{rows:"10",placeholder:"One rack per line: rack ⇥ label ⇥ row (paste up to 3 columns from Excel), or a run: KNC3A-L1-43-G to 75",style:"font-family:var(--mono,monospace);font-size:.85rem"});ta.value=start.join("\n");
+  const ta=h("textarea",{rows:"10",placeholder:"One rack per line: rack ⇥ label ⇥ row (paste up to 3 columns from Excel), or a run: KNC3A-L1-43-G to 75",style:"font-family:var(--f-mono,monospace);font-size:.85rem"});ta.value=start.join("\n");
   const cnt=h("div",{class:"status"});
   const parse=()=>{const out=[],seen=new Set();ta.value.split(/\r?\n/).forEach(l=>{const cells=l.split(/\t|\s{2,}|\s*[|;]\s*/).map(x=>x.trim()).filter(Boolean);if(!cells.length)return;
       const sr=cells.length===1?cabSeries(cells[0]):null;(sr||[cells[0]]).forEach(n=>{if(seen.has(n))return;seen.add(n);out.push({name:n,label:sr?"":(cells[1]||""),row:sr?"":(cells[2]||"")});});});return out;};
