@@ -6336,6 +6336,11 @@ async function flushMarks(){const q=markQ;if(!q)return;clearTimeout(q.t);markQ=n
 let trackGroup="",trackSort="";
 try{trackSort=localStorage.getItem("ctSort")||"";trackGroup=localStorage.getItem("ctGroup")||"";}catch(e){}
 const partWho=p=>p.techId&&techById(p.techId)?techName(p.techId):(names[p.by]||"Someone");
+/* Dec 10: which ends a two-end step is done at. Torpedo fiber comes pre-terminated at the source, so its port/terminate step is destination only.
+   st.ends = "both" | "src" | "dst" (set by managers in the sign-off popup); unset = torpedo jobs' port/term/splice steps → dst, else both */
+const isTorpedo=j=>/torpedo/i.test((j&&(j.profile||""))+" "+(j&&j.name||""))||(stepsOf(j).some(s=>s.id==="scan_src")&&stepsOf(j).some(s=>s.id==="scan_dst"));
+function stepEnds(j,st){const e=st&&st.ends;if(e==="src")return["src"];if(e==="dst")return["dst"];if(e==="both")return["src","dst"];
+  return isTorpedo(j)&&/port|term|splic|fan.?out|connector/i.test(st&&st.name||"")?["dst"]:["src","dst"];}
 const endNamesOf=j=>{const e=(j&&j.endNames)||{};return {src:String(e.src||"").trim()||"Source",dst:String(e.dst||"").trim()||"Destination"};};
 const partTxt=p=>[p.what,p.from||p.to?"#"+(p.from||"?")+(p.to&&p.to!==p.from?"–"+p.to:""):"",p.note].filter(Boolean).join(" · ");
 async function writeMark(j,cid,sid,val){j.marks=Object.assign({},j.marks||{});j.marks[cid]=Object.assign({},j.marks[cid]||{},{[sid]:val});
@@ -6345,7 +6350,7 @@ function signOff(jid,cid,sid){
   const wrap=h("div",{class:"popwrap"}),pop=h("div",{class:"pop",role:"dialog","aria-modal":"true","aria-label":"Sign off"});wrap.append(pop);
   const esc=e=>{if(e.key==="Escape")close();};const close=()=>{wrap.remove();document.removeEventListener("keydown",esc);};
   document.addEventListener("keydown",esc);wrap.addEventListener("click",e=>{if(e.target===wrap)close();});
-  const pick=new Set();let who=(myTech()||{}).id||"",fin=false,note="",rf="",rt="";
+  const pick=new Set(),endPick={ids:new Set()};let who=(myTech()||{}).id||"",fin=false,note="",rf="",rt="";
   const draw=()=>{const j=S.jobs.find(x=>x.id===jid),c=j&&cablesOf(j).find(x=>x.id===cid),st=j&&stepsOf(j).find(x=>x.id===sid);if(!c||!st){close();return;}
     const m=markOf(j,cid,sid),parts=partsOf(j,cid,sid),can=CAN_POST();pop.textContent="";
     pop.append(h("div",{style:"display:flex;justify-content:space-between;align-items:flex-start;gap:8px"},
@@ -6368,18 +6373,33 @@ function signOff(jid,cid,sid){
     /* Dec 5: one row per end: who did it. Signing both ends finishes the step. Old parts "ODF side"/"FBR side" count as source/destination. */
     if(isSplit(st)){const endOf=(p,k)=>{const w=[].concat(p.what||[]).join(", ");if(/whole cable/i.test(w))return true;const names=k==="src"?[en.src,"Source","ODF side"]:[en.dst,"Destination","FBR side"];return w.split(/,\s*/).some(x=>names.some(nm=>x.trim().toLowerCase()===nm.toLowerCase()));};
       const techs=S.techs.filter(t=>t.active!==false).sort((a,b)=>natCmp(a.name,b.name)),me=(myTech()||{}).id||"";
-      const signEnd=async(k,tid,btn)=>{if(!tid){toast("Pick who did the "+en[k].toLowerCase()+" end");return;}btn.disabled=true;
-        const jj=S.jobs.find(x=>x.id===jid)||j,raw=rawMark(jj,cid,sid)||{},part={by:myId||"",techId:tid,at:Date.now(),what:en[k],from:"",to:"",note:""},np=[...(raw.parts||[]),part];
-        const both=["src","dst"].every(x=>np.some(p=>endOf(p,x))),wasDone=raw.at&&raw.done!==false,finish=both||wasDone;
+      const signEnd=async(k,tid,btn)=>{const tids=[].concat(tid||[]).filter(Boolean);if(!tids.length){toast("Pick who did the "+en[k].toLowerCase()+" end");return;}btn.disabled=true;tid=tids[0];
+        const jj=S.jobs.find(x=>x.id===jid)||j,raw=rawMark(jj,cid,sid)||{},now=Date.now(),np=[...(raw.parts||[]),...tids.map(t=>({by:myId||"",techId:t,at:now,what:en[k],from:"",to:"",note:""}))];
+        const both=stepEnds(jj,st).every(x=>np.some(p=>endOf(p,x))),wasDone=raw.at&&raw.done!==false,finish=both||wasDone;
         await writeMark(jj,cid,sid,{parts:np,done:!!finish,at:wasDone?raw.at:Date.now(),by:wasDone&&raw.by?raw.by:(myId||"")});
-        logEvent(techName(tid)+" did the "+en[k].toLowerCase()+" end: "+st.name.toLowerCase()+" on "+c.name+(finish&&!wasDone?" · step complete":""),{ev:"cables",jobId:j.id});
-        toast(finish&&!wasDone?st.name+" complete on "+c.name:"Signed "+en[k].toLowerCase()+" end");draw();};
+        logEvent(tids.map(techName).join(", ")+" did the "+en[k].toLowerCase()+" end: "+st.name.toLowerCase()+" on "+c.name+(finish&&!wasDone?" · step complete":""),{ev:"cables",jobId:j.id});
+        endPick.ids.clear();toast(finish&&!wasDone?st.name+" complete on "+c.name:"Signed "+en[k].toLowerCase()+" end");draw();};
       const endRow=k=>{const did=parts.filter(p=>endOf(p,k)),sel=MGR()?h("select",{"aria-label":"Who did the "+en[k]+" end"},h("option",{value:""},"Who did it?"),(()=>{const asg=caOf(S.jobs.find(x=>x.id===jid)||{},sid,cid),pick=asg.length?asg[k==="dst"&&asg.length>1?1:0]:me;return techs.map(t=>h("option",{value:t.id,selected:!did.length&&t.id===pick},t.name+(asg.includes(t.id)?" 👷":"")));})()):null;
         const b=h("button",{type:"button",class:"btn small"+(did.length?" ghost":""),onclick:()=>signEnd(k,sel?sel.value:me,b)},did.length?"＋ Add":"✓ Sign");
         return h("div",{class:"endrow"},h("strong",{class:"endnm"},en[k]),
           h("div",{class:"enddid"},did.length?did.map(p=>h("span",{class:"pill good",style:"margin-right:4px"},"✓ "+partWho(p))):h("span",{class:"status"},"Not done yet")),
           h("div",{class:"endact"},sel,b));};
-      pop.append(h("div",{class:"flabel",style:"margin-top:14px"},"Each end · who did it"),h("div",{class:"endbox"},endRow("src"),endRow("dst")));}
+      const ends=stepEnds(j,st);
+      const oneRow=k=>{const did=parts.filter(p=>endOf(p,k)),asg=caOf(j,sid,cid).filter(t=>techById(t)),didIds=new Set(did.map(p=>p.techId));
+        if(!endPick.init){endPick.init=1;(asg.length?asg:me?[me]:[]).filter(t=>!didIds.has(t)).forEach(t=>endPick.ids.add(t));}
+        const pool=MGR()?techs:techs.filter(t=>t.id===me);
+        const b=h("button",{type:"button",class:"btn small",onclick:()=>signEnd(k,[...endPick.ids].filter(t=>!didIds.has(t)),b)},did.length?"＋ Add "+(endPick.ids.size||""):"✓ Sign"+(endPick.ids.size>1?" ("+endPick.ids.size+")":""));
+        return h("div",{class:"endrow",style:"display:block"},h("strong",{class:"endnm"},en[k]+" end"),
+          h("div",{class:"enddid",style:"margin:4px 0;display:flex;flex-wrap:wrap;gap:4px"},did.length?did.map(p=>h("span",{class:"pill good",style:"margin-right:4px"},"✓ "+partWho(p))):h("span",{class:"status"},"Not done yet")),
+          h("div",{style:"flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;margin-top:6px"},h("span",{class:"status"},did.length?"Add more people:":"Who did it (pick one or more):"),
+            pool.filter(t=>!didIds.has(t.id)).map(t=>h("button",{type:"button",class:"skill","aria-pressed":String(endPick.ids.has(t.id)),onclick:()=>{endPick.ids.has(t.id)?endPick.ids.delete(t.id):endPick.ids.add(t.id);draw();}},t.name.split(" ")[0]+(asg.includes(t.id)?" 👷":"")))),
+          h("div",{class:"endact",style:"margin-top:6px"},b));};
+      const endsPick=MGR()?h("div",{style:"display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px"},h("span",{class:"status"},"This step is done at:"),
+        [["both","Both ends"],["dst",en.dst+" only"],["src",en.src+" only"]].map(([v,l])=>h("button",{type:"button",class:"skill","aria-pressed":String((ends.length===2?"both":ends[0])===v),onclick:async()=>{
+          const jj=S.jobs.find(x=>x.id===jid);const steps=stepsOf(jj).map(x=>x.id===sid?Object.assign({},x,{ends:v}):x);
+          try{await db.collection("jobs").doc(jid).update({steps,updatedAt:Date.now()});jj.steps=steps;toast(st.name+": "+l.toLowerCase()+" on every cable of this job");draw();}catch(e){writeErr(e);}}},l))):null;
+      pop.append(h("div",{class:"flabel",style:"margin-top:14px"},ends.length===2?"Each end · who did it":en[ends[0]]+" end · who did it"),endsPick,
+        h("div",{class:"endbox"},...(ends.length===2?[endRow("src"),endRow("dst")]:[oneRow(ends[0])])));}
     pop.append(...[h("div",{class:"flabel",style:"margin-top:14px"},MGR()?"Or sign off for (whole cable, ports, notes)":"Or sign off your part (whole cable, ports, notes)"),
       techSel?techSel:h("div",{class:"status"},(myTech()||{}).name||names[myId]||"You"),
       h("div",{class:"skillpick",style:"margin-top:8px;align-items:center"},chips.map(x=>h("button",{type:"button",class:"skill","aria-pressed":String(pick.has(x)),onclick:()=>{pick.has(x)?pick.delete(x):pick.add(x);if(x==="Whole cable"&&pick.has(x))fin=true;draw();}},x)),
