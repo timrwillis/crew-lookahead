@@ -4355,6 +4355,9 @@ function assignOneCable(jid,cid,back){const j0=S.jobs.find(x=>x.id===jid),c0=j0&
       back?h("button",{type:"button",class:"btn small",onclick:()=>{closeSheet();setTimeout(back,60);}},"Done"):null));};
   openView("👷 "+c0.name+" · who does what",[box]);liveSheet=draw;draw();}
 /* who did a step: the people assigned when it was checked off (or the people who signed parts), else who tapped it */
+function stepWho(j,cid,sid){const m=rawMark(j,cid,sid);if(!m)return "";const pp=partsOf(j,cid,sid);
+  const nm=[...(Array.isArray(m.techIds)?m.techIds.filter(t=>techById(t)).map(techName):[]),...pp.map(partWho).filter(x=>x&&x!=="Someone")];
+  const u=[...new Set(nm)];return u.length?u.join(", "):(m.by?realName(m.by)||"":"");}
 function markWhoTxt(j,cid,sid){const m=rawMark(j,cid,sid);if(!m)return "";const pp=partsOf(j,cid,sid),fromParts=[...new Set(pp.map(p=>p.techId?techName(p.techId):"").filter(Boolean))];
   const did=(Array.isArray(m.techIds)&&m.techIds.length?m.techIds.map(techName):fromParts.length?fromParts:[]);const by=m.by?realName(m.by)||"":"";
   return did.length?did.join(", ")+(by&&!did.some(n=>n===by)?" (checked off by "+by.split(" ")[0]+")":""):by;}
@@ -6406,10 +6409,10 @@ const ckRaw=(j,cid)=>((j.marks||{})[cid]||{})._ck||{};
    2 + 3 = whoever signed off Ported, 4 = whoever signed off VFL (or Tested),
    5 = the lead/super who recorded those sign-offs, once 1-4 are all done. Never saved: undoing a step clears them. */
 const isMgrUid=u=>!!u&&(u===ownerUid||!!(roles[u]&&["boss","lead"].includes(roles[u].role)));
-const ckPortStep=j=>stepsOf(j).find(s=>/port|fan.?out|plug/i.test(s.name||""));
+const ckPortStep=j=>{const ss=stepsOf(j).filter(s=>!/scan/i.test(s.name||"")&&!/^scan_/.test(s.id||""));return ss.find(s=>/port|fan.?out|plug/i.test(s.name||""))||ss.find(s=>/termin|splic|connector/i.test(s.name||""));};
 const ckVflStep=j=>stepsOf(j).find(s=>/vfl|light/i.test(s.name||""))||stepsOf(j).find(s=>/test/i.test(s.name||"")&&!/scan/i.test(s.name||""));
-function ckStepItem(j,cid,st){if(!st)return null;const pp=partsOf(j,cid,st.id);let m=markOf(j,cid,st.id);
-  if((!m||!m.at)&&pp.length){const l=pp.reduce((a,b)=>(b.at||0)>(a.at||0)?b:a);m={at:l.at,by:l.by};}if(!m||!m.at)return null;
+function ckStepItem(j,cid,st){if(!st)return null;const pp=partsOf(j,cid,st.id);let m=markOf(j,cid,st.id);const rm=rawMark(j,cid,st.id);if(rm&&rm.done===false)return null;
+  if((!m||!m.at)&&pp.length&&!rm){const l=pp.reduce((a,b)=>(b.at||0)>(a.at||0)?b:a);m={at:l.at,by:l.by};}if(!m||!m.at)return null;
   let nm=[...new Set(pp.map(partWho).filter(x=>x&&x!=="Someone"))],tids=[...new Set(pp.map(p=>p.techId).filter(Boolean))];
   if(!nm.length){const did=(Array.isArray(m.techIds)&&m.techIds.length?m.techIds:caOf(j,st.id,cid)).filter(t=>techById(t));if(did.length){tids=did.slice();nm=did.map(techName);}}
   return{at:m.at,by:m.by||"",techId:tids.length===1?tids[0]:"",name:nm.length?nm.join(", "):realName(m.by),fromSteps:st.name,signers:[...pp.map(p=>p.by),m.by].filter(Boolean)};}
@@ -6836,7 +6839,8 @@ function ckSheet(jid,cid,back,focus){if(back)ckBack={cid,fn:back};else if(!ckBac
       const rIn=h("input",{type:"text",class:"full-in",placeholder:"Remarks (if any)",value:(it&&it.remark)||""});
       const mine=it&&(it.by===myId);
       box.append(h("div",{class:"ckrow"+(it&&it.at?" ok":"")},h("div",{class:"ckl"},h("div",{},txt),
-          it&&it.at?h("div",{class:"status",style:"color:var(--ok)"},"✓ "+ckWho(it)+" · "+ckDate(it.at)+(it.remark?" · "+it.remark:"")+(it.auto?" (from scans)":"")+(it.fromSteps?" (from "+it.fromSteps+")":"")):(can?rIn:null)),
+          it&&it.at?h("div",{class:"status",style:"color:var(--ok)"},"✓ "+ckWho(it)+" · "+ckDate(it.at)+(it.remark?" · "+it.remark:"")+(it.auto?" (from scans)":"")+(it.fromSteps?" (from "+it.fromSteps+")":"")):(can?rIn:null),
+          !(it&&it.at)&&n>=2&&n<=4?(()=>{const st=n===4?ckVflStep(S.jobs.find(x=>x.id===jid)):ckPortStep(S.jobs.find(x=>x.id===jid));return h("div",{class:"status small"},st?"Fills in by itself when “"+st.name+"” is checked off on this cable (with who did it)":"No step on this job matches this item, so sign it here");})():null),
         can?h("div",{class:"ckb"},it&&it.at?((mine||MGR())&&!it.fromSteps?h("button",{type:"button",class:"linkbtn",onclick:async()=>{const j2=S.jobs.find(x=>x.id===jid),cur=JSON.parse(JSON.stringify(ckOf(j2,cid)));cur.items=cur.items||{};delete cur.items[n];await saveCk(j2,cid,cur);draw();}},"Undo"):null)
           :h("button",{type:"button",class:"btn small",onclick:async()=>{const j2=S.jobs.find(x=>x.id===jid),cur=JSON.parse(JSON.stringify(ckOf(j2,cid)));cur.items=cur.items||{};
             const tid=techSel?techSel.value:(me?me.id:"");
@@ -6999,7 +7003,7 @@ function cableRows(j,asText){const cs=cablesOf(j),ss=stepsOf(j),who=u=>u?realNam
   const rows=cs.map(c=>{const ck=ckOf(j,c.id),done=ss.filter(st=>markOf(j,c.id,st.id)).length;
     const r=[c.name,stateOf(c),done+"/"+ss.length,rowOf(c),c.rack||"",c.pull||"",c.len||"",c.type||"",c.from||"",c.to||"",c.note||"",
       ck.serial||"",who(ck.serialBy),D(ck.serialAt),ck.qr||"",who(ck.qrBy),D(ck.qrAt),ck.src||"",who(ck.srcBy),D(ck.srcAt),ck.dst||"",who(ck.dstBy),D(ck.dstAt),[...ckProblems(ck),...issuesOf(j,c.id).map(i=>"⚠ "+issueTxt(j,i))].join(" "),(ck.photos||[]).length||""];
-    ss.forEach(st=>{const m=markOf(j,c.id,st.id),pp=partsOf(j,c.id,st.id);r.push(m?"✓":"",m&&m.at?D(m.at):"",m?who(m.by):"");
+    ss.forEach(st=>{const m=markOf(j,c.id,st.id),pp=partsOf(j,c.id,st.id);r.push(m?"✓":"",m&&m.at?D(m.at):"",m?stepWho(j,c.id,st.id):"");
       if(isSplit(st))r.push(pp.map(p=>partWho(p)+(partTxt(p)?" ("+partTxt(p)+")":"")+" "+fmt(new Date(p.at),{month:"numeric",day:"numeric"})).join("; "));});
     CK_ITEMS.forEach((_,i)=>{const it=(ck.items||{})[i+1];r.push(it&&it.at?ckWho(it):"",it&&it.at?D(it.at):"",it&&it.at?(it.remark||""):"");});
     return r;});
@@ -7019,7 +7023,7 @@ function cableData(j){const cs=cablesOf(j),ss=stepsOf(j),who=u=>u?realName(u):""
   const T=at=>{if(!at)return"";const d=new Date(at);return (d.getMonth()+1)+"/"+d.getDate()+"/"+d.getFullYear()+" "+fmtTime(at);};
   const cables=cs.map(c=>{const ck=ckOf(j,c.id),st=cabState(j,c,ss),done=ss.filter(x=>markOf(j,c.id,x.id)).length;
     const hist=[];
-    ss.forEach(x=>{const m=markOf(j,c.id,x.id);if(m&&m.at)hist.push([m.at,x.name,who(m.by),""]);partsOf(j,c.id,x.id).forEach(p=>hist.push([p.at,x.name+" (part)",partWho(p),partTxt(p)]));});
+    ss.forEach(x=>{const m=markOf(j,c.id,x.id);if(m&&m.at)hist.push([m.at,x.name,stepWho(j,c.id,x.id),m.by&&!stepWho(j,c.id,x.id).includes(who(m.by))?"checked off by "+who(m.by):""]);partsOf(j,c.id,x.id).forEach(p=>hist.push([p.at,x.name+" (part)",partWho(p),partTxt(p)]));});
     CK_SCANS.forEach(([k,l])=>{if(ck[k]&&ck[k+"At"])hist.push([ck[k+"At"],"Scanned "+l,who(ck[k+"By"]),ck[k]]);});
     CK_ITEMS.forEach((t,i)=>{const it=(ck.items||{})[i+1];if(it&&it.at&&!it.fromSteps)hist.push([it.at,"Check "+(i+1),ckWho(it),(it.remark||"")+(it.auto?" (from scans)":"")]);});
     issuesOf(j,c.id).forEach(i=>hist.push([i.at,"Problem reported",i.techId&&techById(i.techId)?techName(i.techId):who(i.by),issueTxt(j,i)+((i.photos||[]).length?" · "+i.photos.length+" photo(s) in the app":"")]));
@@ -7029,7 +7033,7 @@ function cableData(j){const cs=cablesOf(j),ss=stepsOf(j),who=u=>u?realName(u):""
       last:last?T(last[0])+" · "+last[2]:"",
       info:[["Cable ID",c.name],["Row",rowOf(c)],["Rack",c.rack||""],["Pull",c.pull||""],["Length",c.len||""],["Cable type",c.type||""],["Source (from)",c.from||""],["Destination (to)",c.to||""],["Notes",c.note||""]],
       scans:CK_SCANS.map(([k,l])=>[l,ck[k]||"",who(ck[k+"By"]),T(ck[k+"At"])]),
-      steps:ss.map(x=>{const m=markOf(j,c.id,x.id),pp=partsOf(j,c.id,x.id);return[x.name,m?"✓":"",m?T(m.at):"",m?who(m.by):"",pp.map(p=>partWho(p)+(partTxt(p)?" ("+partTxt(p)+")":"")).join("; ")];}),
+      steps:ss.map(x=>{const m=markOf(j,c.id,x.id),pp=partsOf(j,c.id,x.id);return[x.name,m?"✓":"",m?T(m.at):"",m?stepWho(j,c.id,x.id):"",pp.map(p=>partWho(p)+(partTxt(p)?" ("+partTxt(p)+")":"")).join("; ")];}),
       checks:CK_ITEMS.map((t,i)=>{const it=(ck.items||{})[i+1];return[t,it&&it.at?ckWho(it):"",it&&it.at?T(it.at):"",it&&it.at?(it.remark||"")+(it.auto?" (from scans)":""):""];}),
       history:hist.map(r=>[T(r[0]),r[1],r[2],r[3]]),
       /* laid out like the company check list: serials go at B2, check list at C7 */
