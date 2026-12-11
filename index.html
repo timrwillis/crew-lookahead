@@ -1463,12 +1463,30 @@ const atCabNow=(tid,d)=>{const a=assignOn(tid,d);return a?atCabOf(a,tid,d):"";};
 async function setAtCab(j,tid,cab){if(!MGR()||!j)return;try{await db.collection("jobs").doc(j.id).update({["atCab."+tid]:cab?{cab,d:TODAY(),at:Date.now(),by:myId||""}:firebase.firestore.FieldValue.delete(),updatedAt:Date.now()});}catch(e){writeErr(e);}}
 /* open work on a task, by cabinet: [{cab,open,stage (step name most of its open cables are at),n (that many),who:[techIds at it today]}] */
 function cabsOpenFor(j,t,d){if(!j)return [];const L=t?taskLink(j,t):null,cs=(L?L.cables:cablesOf(j)).filter(c=>!stepsOf(j).every(st=>markOf(j,c.id,st.id)));
-  const by=new Map();cs.forEach(c=>{const k=c.rack||"";if(!by.has(k))by.set(k,[]);by.get(k).push(c);});
+  const by=new Map(),side={},pst={};cs.forEach(c=>{const w=workLoc(j,c),k=w.loc;if(!by.has(k))by.set(k,[]);by.get(k).push(c);if(w.side){side[k]=w.side;(pst[k]=pst[k]||{})[w.st.name]=((pst[k]||{})[w.st.name]||0)+1;}});
   const at={};Object.entries(j.atCab||{}).forEach(([tid,x])=>{if(x&&x.d===(d||TODAY())&&x.cab)(at[x.cab]=at[x.cab]||[]).push(tid);});
-  return [...by.entries()].filter(([k])=>k).map(([cab,list])=>{const tl=stageTally(j,list).filter(x=>x.st).sort((a,b)=>b.n-a.n)[0];
-    return {cab,open:list.length,stage:tl?tl.st.name:"",n:tl?tl.n:0,who:at[cab]||[]};}).sort((a,b)=>natCmp(a.cab,b.cab));}
+  return [...by.entries()].filter(([k])=>k).map(([cab,list])=>{const tl=stageTally(j,list).filter(x=>x.st).sort((a,b)=>b.n-a.n)[0],ps=pst[cab]&&Object.entries(pst[cab]).sort((a,b)=>b[1]-a[1])[0];
+    /* at an enclosure the work is the port/splice step, even when the app's stage has moved on */
+    return {cab,side:side[cab]||"",open:list.length,stage:ps?ps[0]+(side[cab]==="dst"?" (dest. end)":side[cab]==="src"?" (source end)":""):tl?tl.st.name:"",n:ps?ps[1]:tl?tl.n:0,who:at[cab]||[]};}).sort((a,b)=>(a.side==="dst")-(b.side==="dst")||natCmp(a.cab,b.cab));}
+/* Dec 11 (Tim): where the work on a cable happens now. Porting / terminating / splicing on a fiber (non-Cat6) job happens at an enclosure:
+   source end still to do → the source enclosure (From, else the cabinet); source done, destination to do → the destination enclosure (To, without a ", SPP12" port part).
+   Every other step (pull, dress, label, test…) and Cat6 jobs stay at the cabinet. */
+const PORT_RX=/term|splic|port|connector|fan.?out|plug/i;
+function endSigned(j,c,st,k){const en=endNamesOf(j),names=k==="src"?[en.src,"Source","ODF side"]:[en.dst,"Destination","FBR side"];
+  return partsOf(j,c.id,st.id).some(p=>{const w=[].concat(p.what||[]).join(", ");return /whole cable/i.test(w)||w.split(/,\s*/).some(x=>names.some(nm=>x.trim().toLowerCase()===nm.toLowerCase()));});}
+const dstLoc=c=>String(c.to||"").split(/,\s*/)[0].trim();
+function workLoc(j,c){if(isCat6Job(j)||isRackJob(j))return {loc:c.rack||"",side:""};
+  const isPort=x=>x&&PORT_RX.test(x.name||"")&&!/^scan_/.test(x.id)&&!/scan/i.test(x.name||"");
+  /* a port step with one end signed and the other not is the work in progress, even if the app's "stage" has moved past it */
+  let st=stepsOf(j).find(x=>isPort(x)&&partsOf(j,c.id,x.id).length&&stepEnds(j,x).some(k=>!endSigned(j,c,x,k)));
+  if(!st){st=stageOf(j,c);if(!isPort(st))st=null;}
+  if(st){const ends=stepEnds(j,st),open=ends.filter(k=>!endSigned(j,c,st,k));
+    if(open[0]==="dst"&&dstLoc(c))return {loc:dstLoc(c),side:"dst",st};
+    if(open[0]==="src")return {loc:String(c.from||"").split(/,\s*/)[0].trim()||c.rack||"",side:"src",st};}
+  return {loc:c.rack||"",side:""};}
+const sideTag=x=>x.side==="dst"?" (destination)":x.side==="src"?" (source)":"";
 const cabLine=(j,t,d,max)=>{const cs=cabsOpenFor(j,t,d);if(!cs.length)return "";max=max||3;
-  return "📍 "+cs.slice(0,max).map(x=>x.cab+(x.stage?" · "+x.stage+" "+x.n:" · "+x.open+" open")).join("  ·  ")+(cs.length>max?"  +"+(cs.length-max)+" more":"");};
+  return "📍 "+cs.slice(0,max).map(x=>x.cab+(x.side==="dst"?" (dest.)":"")+(x.stage?" · "+x.stage+" "+x.n:" · "+x.open+" open")).join("  ·  ")+(cs.length>max?"  +"+(cs.length-max)+" more":"");};
 const assignLabel=(tid,d)=>{const a=assignOn(tid,d);if(!a)return"";const t=taskFor(a,tid,d);let dt="";try{dt=doingTxt(a,t,tid);}catch(e){}const ac=atCabOf(a,tid,d);if(ac){const c=cabsOpenFor(a,t,d).find(x=>x.cab===ac);dt=c?(c.stage?"next: "+c.stage+" · "+c.n+" open":c.open+" open"):"✓ done here";}return a.name+(t?" · "+t.name:"")+(ac?" · 📍 "+ac:"")+(dt?" → "+dt:"");};
 /* Dec 10 (Tim: "it says Dress at rack, we're past that, onto porting — which cabinet / step are they on?"):
    what someone is really doing = their open cable assignments ("👷 Ported CCB-3, CCB-4"), else where the task's cables are now
@@ -4325,9 +4343,9 @@ function pickTarget(tid){const d=TODAY(),tg=liveTargets(d),ap=activePush(),onPus
 function cabPick(tid,x,cs){const d=TODAY();
   const go=async cab=>{closeSheet();await moveTech(tid,{job:x.job,task:x.task});await setAtCab(x.job,tid,cab);toast(techName(tid)+" → "+targetLabel(x.job,x.task)+(cab?" · 📍 "+cab:""));};
   openView("📍 Where on "+(x.task?taskTitle(x.job,x.task):x.job.name)+"?",[h("div",{class:"full stack",style:"gap:8px"},
-    h("p",{class:"status",style:"margin:0"},"Pick the cabinet "+techName(tid)+" will be at. Each one shows the step most of its open cables are at."),
+    h("p",{class:"status",style:"margin:0"},"Pick where "+techName(tid)+" will be. Porting / splicing shows the enclosure they'll be at (source or destination end); everything else shows the cabinet."),
     ...cs.map(c=>h("button",{type:"button",class:"emenu",onclick:()=>go(c.cab)},h("span",{class:"ic","aria-hidden":"true"},"📍"),
-      h("span",{},h("strong",{},c.cab),h("small",{},(c.stage?"Next: "+c.stage+" · "+c.n+" of "+c.open+" open":c.open+" open")+(c.who.length?" · 👷 there: "+crewNames(c.who):" · nobody there yet"))),h("span",{class:"go"},"›"))),
+      h("span",{},h("strong",{},c.cab+sideTag(c)),h("small",{},(c.stage?"Next: "+c.stage+" · "+c.n+" of "+c.open+" open":c.open+" open")+(c.who.length?" · 👷 there: "+crewNames(c.who):" · nobody there yet"))),h("span",{class:"go"},"›"))),
     h("button",{type:"button",class:"btn ghost",onclick:()=>go("")},"Anywhere on this task"),
     h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>{closeSheet();setTimeout(()=>pickTarget(tid),60);}},"‹ Back to the list"))]);}
 function daySummary(d){const t0=parseD(d).getTime(),t1=t0+864e5,lines=[];
@@ -5280,7 +5298,7 @@ function renderMyWork(v){const d=TODAY(),me=myTech(),t=today();
     h("div",{class:"wtitle"},tk?taskTitle(j,tk):j.name),h("div",{class:"wsub"},[tk?j.name:"",j.site,j.loc].filter(Boolean).join(" · ")),
     atCabOf(j,me.id,d)?h("div",{class:"wat"},"📍 You're at "+atCabOf(j,me.id,d)):null,
     /* Dec 10: the thing a tech does most, right under the task name (the brick below stays too) */
-    tk&&CAN_POST()&&cablesOf(j).length&&stepsOf(j).length?h("button",{type:"button",class:"btn wcheck",onclick:()=>{const ts=tasksForTech(j,me.id,d);const ac=atCabOf(j,me.id,d);markGrid(j.id,Object.assign(isPullLead(j,me.id)?{tid:"",tids:null,plTids:ts.map(x=>x.id)}:{tid:tk.id,tids:ts.map(x=>x.id)},ac?{cab:ac}:{}));}},"✓ Check off "+(isRackJob(j)?"racks":"cables")):null,
+    tk&&CAN_POST()&&cablesOf(j).length&&stepsOf(j).length?h("button",{type:"button",class:"btn wcheck",onclick:()=>{const ts=tasksForTech(j,me.id,d);const ac=atCabOf(j,me.id,d);markGrid(j.id,Object.assign(isPullLead(j,me.id)?{tid:"",tids:null,plTids:ts.map(x=>x.id)}:{tid:tk.id,tids:ts.map(x=>x.id)},ac?(cablesOf(j).some(c=>c.rack===ac)?{cab:ac}:{q:ac}):{}));}},"✓ Check off "+(isRackJob(j)?"racks":"cables")):null,
     tk&&tk.due&&!tk.doneOn?h("div",{class:"duechip"+(tk.due<=TODAY()?" now":"")},"📅 Due "+(tk.due===TODAY()?"today":tk.due<TODAY()?"overdue ("+fmtS(tk.due)+")":fmtS(tk.due,{weekday:"short",month:"short",day:"numeric"}))):null,
     crew.length?h("div",{class:"status"},"With "+crewNames(crew)):null,
     (()=>{const ts=tk?tasksForTech(j,me.id,d):[],ms=ts.length?myStepIds(j,me.id,ts):null;
