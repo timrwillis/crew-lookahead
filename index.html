@@ -1496,13 +1496,39 @@ const routeLabel=(j,c)=>{const t=locTags(j),a=srcLabel(j,c),b=dstLabel(j,c);retu
 function stepAt(j,st){if(!st)return "";if(st.at)return st.at;const n=String(st.name||"");
   if(st.id==="scan_src"||/source|odf/i.test(n))return "src";if(st.id==="scan_dst"||/destination|\bcc\b|2.?post/i.test(n))return "dst";
   if(st.id==="scan_cable"||/pull/i.test(n))return "route";
+  if(/dress|vfl|otdr|test|light/i.test(n))return "route";/* Tim: dress = both ends + the tray across the hall; VFL is shot between the two enclosures */
   if(PORT_RX.test(n)){const e=stepEnds(j,st);return e.length===1?e[0]:"both";}return "both";}
-const AT_NAMES={src:"at the source",dst:"at the destination",both:"at both ends",route:"pulled from source to destination"};
+const AT_NAMES={src:"at the source",dst:"at the destination",both:"at both ends",route:"along the whole run (both ends + tray)"};
 /* where a cable's current step is done: "📍 ODF MCI12-4 · PP43" / "📍 CC CCB-3 · MCI12-1-283-162 · SPP29" / "ODF … → CC …" */
 function locLine(j,c){if(!locJobOk(j))return "";const st=stageOf(j,c);if(!st)return "";const t=locTags(j);let at=stepAt(j,st);
   if(at==="both"&&PORT_RX.test(st.name||"")){const open=stepEnds(j,st).filter(k=>!endSigned(j,c,st,k));if(open.length===1)at=open[0];}
   if(at==="src")return srcLabel(j,c)?"📍 "+t.src+" "+srcLabel(j,c):"";if(at==="dst")return dstLabel(j,c)?"📍 "+t.dst+" "+dstLabel(j,c):"";
   return routeLabel(j,c)?"↔ "+routeLabel(j,c):"";}
+/* Broken fibers (Tim: mark that an enclosure/cable has a broken fiber, with the tray and port): marks[cid]._bad {id:{end:"src"|"dst",tray,port,note,at,by,fixed:{at,by}}} (crew can write marks). */
+const badOf=(j,c,all)=>Object.entries((((j.marks||{})[c.id])||{})._bad||{}).map(([id,v])=>Object.assign({id},v)).filter(x=>all||!x.fixed).sort((a,b)=>(a.at||0)-(b.at||0));
+const badTxt=(j,b)=>{const t=locTags(j);return "🔴 "+(b.end==="src"?t.src:t.dst)+" · Tray "+(b.tray||"?")+" · Port "+(b.port||"?")+(b.note?" · "+b.note:"");};
+async function badSave(j,c,id,val){try{await db.collection("jobs").doc(j.id).update({["marks."+c.id+"._bad."+id]:val,updatedAt:Date.now()});}catch(e){writeErr(e);}}
+function badSheet(jid,cid){const draw=()=>{const j=S.jobs.find(x=>x.id===jid),c=j&&cablesOf(j).find(x=>x.id===cid);if(!j||!c)return;const t=locTags(j),box=h("div",{class:"full stack",style:"gap:10px"});
+    let end="dst";const all=badOf(j,c,true);
+    box.append(h("p",{class:"status",style:"margin:0"},h("strong",{style:"color:var(--ink)"},c.name)," · "+(routeLabel(j,c)||"")));
+    if(all.length)box.append(h("div",{class:"stack",style:"gap:4px"},all.map(b=>h("div",{class:"nextrow"},h("span",{style:b.fixed?"text-decoration:line-through;color:var(--muted)":"color:var(--over)"},badTxt(j,b).replace("🔴 ","")+" · "+(b.by?realName(b.by).split(" ")[0]+" ":"")+fmtS(new Date(b.at||Date.now()).toISOString().slice(0,10))),
+      h("button",{type:"button",class:"linkbtn",onclick:async()=>{const v=Object.assign({},b);delete v.id;v.fixed=b.fixed?null:{at:Date.now(),by:myId||""};await badSave(j,c,b.id,v);draw();}},b.fixed?"Reopen":"✓ Fixed")))));
+    const seg=h("div",{class:"seg-ctl"}),dr=()=>{seg.textContent="";[["src",t.src+(srcLabel(j,c)?" · "+srcLabel(j,c):"")],["dst",t.dst+(dstLabel(j,c)?" · "+dstLabel(j,c):"")]].forEach(([v,l])=>seg.append(h("button",{type:"button","aria-pressed":String(end===v),onclick:()=>{end=v;dr();}},l)));};dr();
+    const tray=h("input",{inputmode:"numeric",placeholder:"Tray #","aria-label":"Tray",style:"max-width:110px"}),port=h("input",{inputmode:"numeric",placeholder:"Port #","aria-label":"Port",style:"max-width:110px"}),note=h("input",{placeholder:"Note (optional) e.g. no light at VFL","aria-label":"Note"});
+    box.append(h("div",{class:"flabel"},"Report a broken fiber"),h("div",{class:"field"},h("label",{},"Which end / enclosure"),seg),h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},tray,port),note,
+      h("button",{type:"button",class:"btn",onclick:async()=>{if(!tray.value.trim()&&!port.value.trim()){toast("Add the tray and/or port");return;}
+        const id="b"+Date.now().toString(36);await badSave(j,c,id,{end,tray:tray.value.trim(),port:port.value.trim(),note:note.value.trim(),at:Date.now(),by:myId||""});
+        if(!MGR())try{logEvent("🔴 Broken fiber "+c.name+" · "+(end==="src"?t.src:t.dst)+" Tray "+tray.value.trim()+" Port "+port.value.trim(),{ev:"notice",notify:mgrUids(),title:"🔴 Broken fiber",jobId:j.id});}catch(e){}
+        toast("Saved");draw();}},"Save broken fiber"));
+    openView("🔴 Broken fiber · "+c.name,[box]);liveSheet=draw;};draw();}
+/* tasks by pull path (Tim: torpedo work splits by ODF → CC): one task per ODF → CC inside each ODF's phase; scope {rack,path}.
+   The old one-per-ODF task is removed when nobody is on it today and it has no state; otherwise it stays. */
+function pathTaskPlan(j){const nid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,7),ph=phasesOf(j).map(p=>Object.assign({},p)),tk=tasksOf(j).map(t=>Object.assign({},t)),d=TODAY(),add=[],drop=[];
+  const byCab=new Map();cablesOf(j).forEach(c=>{const dp=dstPlace(j,c);if(!c.rack||!dp)return;if(!byCab.has(c.rack))byCab.set(c.rack,new Set());byCab.get(c.rack).add(dp);});
+  byCab.forEach((dsts,cab)=>{let p=ph.find(x=>String(x.cab)===String(cab))||ph.find(x=>x.name===cab);if(!p){p={id:nid("p"),name:String(cab),cab};ph.push(p);}
+    [...dsts].sort(natCmp).forEach(dp=>{if(tk.some(t=>t.scope&&t.scope.rack===cab&&t.scope.path===dp))return;const t={id:nid("t"),name:cab+" → "+dp,phase:p.id,scope:{rack:cab,path:dp},allSteps:true};tk.push(t);add.push(t);});
+    tk.filter(t=>t.phase===p.id&&!t.doneOn&&!(t.scope&&t.scope.path)&&!workingOn(j,d).some(x=>onTaskNow(j,t,x,d))&&!(j.marks||{})["_task_"+t.id]).forEach(t=>drop.push(t));});
+  return {phases:ph,tasks:tk.filter(t=>!drop.includes(t)),add,drop};}
 function locSetupSheet(jid){const j=S.jobs.find(x=>x.id===jid);if(!j)return;const cols=cableCols(j,true).filter(c=>!/^_/.test(c.k)),cur=Object.assign({},locsOf(j)),tags=Object.assign({},endNamesOf(j));
   const tor=isTorpedo(j);if(!j.endNames&&tor){tags.src="ODF";tags.dst="CC";}
   const steps=stepsOf(j).map(st=>Object.assign({},st,{at:stepAt(j,st)})),box=h("div",{class:"full stack",style:"gap:10px"}),prev=h("div",{class:"panel stack",style:"gap:4px"});
@@ -1514,11 +1540,15 @@ function locSetupSheet(jid){const j=S.jobs.find(x=>x.id===jid);if(!j)return;cons
   box.append(h("p",{class:"status",style:"margin:0"},"Tell the app which columns hold each end of the cable. The pull shows "+(tor?"ODF → CC":"source → destination")+"; steps done at one end show that end's location."),
     h("div",{class:"flabel"},"End names"),h("div",{style:"display:flex;gap:10px;flex-wrap:wrap;align-items:center"},h("span",{},"Source end:"),tagIn("src"),h("span",{},"Destination end:"),tagIn("dst")),
     h("div",{class:"flabel"},"Which column holds…"),...LOC_FIELDS.map(([k,l])=>h("div",{class:"field"},h("label",{},l),sel(k))),prev,
-    h("div",{class:"flabel"},"Where is each step done?"),...steps.map(st=>{const seg=h("div",{class:"seg-ctl"});const dr=()=>{seg.textContent="";[["src",tags.src],["dst",tags.dst],["both","Both ends"],["route","Pulled between"]].forEach(([v,l])=>seg.append(h("button",{type:"button","aria-pressed":String(st.at===v),onclick:()=>{st.at=v;dr();}},l)));};dr();
+    h("div",{class:"flabel"},"Where is each step done?"),...steps.map(st=>{const seg=h("div",{class:"seg-ctl"});const dr=()=>{seg.textContent="";[["src",tags.src+" end"],["dst",tags.dst+" end"],["both","Both ends"],["route","Whole run (ends + tray)"]].forEach(([v,l])=>seg.append(h("button",{type:"button","aria-pressed":String(st.at===v),onclick:()=>{st.at=v;dr();}},l)));};dr();
       return h("div",{style:"display:flex;gap:10px;align-items:center;flex-wrap:wrap"},h("strong",{style:"min-width:150px"},st.name),seg);}),
+    (()=>{const cb=h("input",{type:"checkbox",id:"locPath",checked:!j.pathTasks&&tor});return h("label",{for:"locPath",style:"display:flex;gap:8px;align-items:flex-start"},cb,
+      h("span",{},h("strong",{},"Split the work into one task per pull path ("+tags.src+" → "+tags.dst+")"),h("small",{class:"status",style:"display:block"},j.pathTasks?"Already split. Tick to add tasks for any new paths.":"e.g. MCI12-4 → CCB-3. Each ODF keeps its phase; tasks nobody is on get replaced.")));})(),
     h("div",{style:"display:flex;gap:8px"},h("button",{type:"button",class:"btn",onclick:async()=>{
       try{await saveVersion(j,"Before source & destination setup");}catch(e){}
-      try{await db.collection("jobs").doc(j.id).update({locs:cur,endNames:tags,steps:steps.map(st=>st),updatedAt:Date.now()});closeSheet();toast("Saved: "+tags.src+" → "+tags.dst);}catch(e){writeErr(e);}}},"Save"),
+      const upd={locs:cur,endNames:tags,steps:steps.map(st=>st),updatedAt:Date.now()};let msg="Saved: "+tags.src+" → "+tags.dst;
+      if(($("#locPath")||{}).checked){const tj=tmp();locCache.delete(tj);const pl=pathTaskPlan(tj);upd.phases=pl.phases;upd.tasks=pl.tasks;upd.pathTasks=true;msg+=" · "+pl.add.length+" path task"+(pl.add.length===1?"":"s")+" added"+(pl.drop.length?", "+pl.drop.length+" old one"+(pl.drop.length===1?"":"s")+" replaced":"");}
+      try{await db.collection("jobs").doc(j.id).update(upd);closeSheet();toast(msg);}catch(e){writeErr(e);}}},"Save"),
       h("button",{type:"button",class:"btn ghost",onclick:closeSheet},"Cancel")));
   drawPrev();openView("📍 "+(tor?"ODF → CC":"Source & destination")+" · "+j.name,[box]);}
 
@@ -4412,6 +4442,7 @@ function daySummary(d){const t0=parseD(d).getTime(),t1=t0+864e5,lines=[];
 function dayIssues(){const out=[],d=TODAY();
   S.jobs.filter(j=>!j.doneOn&&!isQuick(j)).forEach(j=>{
     const bl=cablesOf(j).filter(c=>blkOpen(j,c).length),lo=leftOpenNotes(j),urg=openNotesOf(j).filter(n=>n.sev==="urgent"&&n.kind!=="leftopen"),held=tasksOf(j).filter(t=>!t.doneOn&&heldOn(t,d));
+    {const bf=cablesOf(j).flatMap(c=>badOf(j,c).map(b=>c.name+" "+badTxt(j,b).replace("🔴 ","")));if(bf.length)out.push({j,t:"🔴 "+bf.length+" broken fiber"+(bf.length>1?"s":"")+": "+bf.slice(0,4).join("; ")+(bf.length>4?" +"+(bf.length-4)+" more":"")});}
     if(bl.length)out.push({j,t:"🚧 "+bl.length+" "+itemNoun(j,bl.length)+" blocked ("+[...new Set(bl.flatMap(c=>blkOpen(j,c).map(([,v])=>v.reason||"blocked")))].join(", ")+")"});
     lo.forEach(n=>out.push({j,t:"⚠ Left open: "+(n.taskName||"")+(n.reason?" · "+n.reason:"")}));
     urg.forEach(n=>out.push({j,t:"‼ "+String(n.text||"").slice(0,140)}));
@@ -4865,7 +4896,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
         tb.append(tr);}
       list.slice(0,400).forEach(c=>{const all=ss.every(st=>markOf(j,c.id,st.id));
         tb.append(h("tr",{class:all?"rdone":""},h("th",{class:"mgc0"},h("button",{type:"button",class:"mgname",title:"Open "+c.name+" (details, scans, history)",onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,c.name),60);}},
-          h("strong",{},c.name),h("small",{},subOf(c)),(()=>{const st=stageOf(j,c);if(!st)return null;const w=stageWho(j,c,st);return h("small",{class:"stgsm"},"▶ "+st.name+(w.length?" · 👷 "+w.map(x=>techName(x).split(" ")[0]).join(", "):""));})(),(()=>{const ll=locLine(j,c);return ll?h("small",{class:"locln"},ll):null;})(),blkOpen(j,c).length?h("small",{class:"stgblk"},blkTxt(j,c)):null,caAny(j)&&caLine(j,c,ss.map(x=>x.id))?h("small",{class:"caline"},caLine(j,c,ss.map(x=>x.id))):null,spoolNo(j,c.id)?h("small",{style:"color:var(--over);font-weight:700"},"⚠ No spool"):null)),ss.map(st=>cell(c,st))));});});
+          h("strong",{},c.name),h("small",{},subOf(c)),(()=>{const st=stageOf(j,c);if(!st)return null;const w=stageWho(j,c,st);return h("small",{class:"stgsm"},"▶ "+st.name+(w.length?" · 👷 "+w.map(x=>techName(x).split(" ")[0]).join(", "):""));})(),(()=>{const ll=locLine(j,c);return ll?h("small",{class:"locln"},ll):null;})(),badOf(j,c).length?h("small",{class:"stgblk",style:"cursor:pointer",onclick:e=>{e.stopPropagation();badSheet(j.id,c.id);}},badOf(j,c).map(b=>badTxt(j,b)).join(" · ")):null,blkOpen(j,c).length?h("small",{class:"stgblk"},blkTxt(j,c)):null,caAny(j)&&caLine(j,c,ss.map(x=>x.id))?h("small",{class:"caline"},caLine(j,c,ss.map(x=>x.id))):null,spoolNo(j,c.id)?h("small",{style:"color:var(--over);font-weight:700"},"⚠ No spool"):null)),ss.map(st=>cell(c,st))));});});
     if(!cs.length)tableBox.append(h("div",{class:"status",style:"padding:10px"},V.hideDone?"Everything here is checked off ✓":"No cables match."));
     else tableBox.append(h("div",{class:"mgscroll"},tbl));
     tableBox.append(h("div",{class:"status mgkey"},isRackJob(j)?"Tap a box to check it off. Tap a ✓ to undo (it asks first).":"Tap a box to check it off. Tap a ✓ to undo (it asks first). ½ = one end signed off. 📷 = tap to scan that cable."));
@@ -8508,6 +8539,7 @@ function cableTracker(jid,q0,f0){
             onclick:e=>scanIds.has(st.id)?(closeSheet(),setTimeout(()=>ckSheet(j.id,c.id,backToCable(j.id,c.id),scanKindsFor(j,st.id)),60)):sp?signOff(j.id,c.id,st.id):queueMark(j,c.id,st.id,e.currentTarget,()=>recolor(el,j,c))},m?"✓ "+st.name:scanIds.has(st.id)?"📷 "+st.name:sp?(pp.length?"✎ "+st.name+" ("+pp.length+")":"✎ "+st.name):st.name);}));
         el.append(steps);
         if(locJobOk(j)&&routeLabel(j,c))el.append(h("div",{class:"cdet locdet"},h("span",{},routeLabel(j,c)),locLine(j,c)?h("small",{class:"status"}," · now: "+locLine(j,c).replace(/^[📍↔] /u,"")):null));
+        if(locJobOk(j)&&CAN_POST())el.append(h("div",{class:"cdet"},...badOf(j,c).map(b=>h("div",{style:"color:var(--over)"},badTxt(j,b))),h("button",{type:"button",class:"btn ghost small",onclick:()=>badSheet(j.id,c.id)},badOf(j,c).length?"🔴 Broken fibers ("+badOf(j,c).length+")":"🔴 Report a broken fiber (tray / port)")));
         {const ln=caLine(j,c);if(ln||MGR())el.append(h("div",{class:"cdet caass"},ln?h("span",{class:"caline"},ln):h("span",{class:"status"},"👷 Nobody assigned to this "+itemNoun(j,1)+" yet"),
           MGR()?h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>assignOneCable(j.id,c.id,backToCable(j.id,c.id)),60);}},"👷 Who does what"):null));}
         {const ck=ckOf(j,c.id),sn=ckScanN(ck),inn=ckItemN(ck);
@@ -8734,7 +8766,11 @@ function labelSide(txt,f){let t=String(txt||"").replace(/\([^)]*\)/g," ");if(!f.
 const isPortCable=c=>!!(c&&c.rack&&c.type&&!c.to);
 /* job.labelFmt.l1 / l2: which column fills each line ("" = automatic, "none" = blank, "x:<name>" = an imported column) */
 const colVal=(c,k)=>!k||k==="none"?"":k.indexOf("x:")===0?String((c.extra||{})[k.slice(2)]||"").trim():cabVal(c,k);
-function labelAuto(j,c,fm){let f=fm||labelFmt(j);if(/^rs[12]$/.test(f.l1||"")||/^rs[12]$/.test(f.l2||""))f=Object.assign({},f,{l1:/^rs[12]$/.test(f.l1||"")?"":f.l1,l2:/^rs[12]$/.test(f.l2||"")?"":f.l2});if(f.l1||f.l2){const b=labelAuto0(j,c,f);return [f.l1?colVal(c,f.l1):b[0],f.l2?colVal(c,f.l2):b[1]];}return labelAuto0(j,c,f);}
+/* Dec 11 (Tim: fiber + enclosure labels read "MCI12-1-283-162,SPP10" on top and "MCI12-4-18,SPP25" on the bottom, from the run-sheet data):
+   label line keys "loc:dst" = 2-post rack,SPP and "loc:src" = ODF rack,PP from the job's ODF → CC columns (locsOf), joined with "," and no space. */
+const locPair=(j,c,side)=>side==="dst"?[locVal(j,c,"dstRack")||locVal(j,c,"dstName"),locVal(j,c,"dstPort")].filter(Boolean).join(","):[locVal(j,c,"srcName"),locVal(j,c,"srcPort")].filter(Boolean).join(",");
+const lineVal=(j,c,k)=>k==="loc:dst"?locPair(j,c,"dst"):k==="loc:src"?locPair(j,c,"src"):colVal(c,k);
+function labelAuto(j,c,fm){let f=fm||labelFmt(j);if(/^rs[12]$/.test(f.l1||"")||/^rs[12]$/.test(f.l2||""))f=Object.assign({},f,{l1:/^rs[12]$/.test(f.l1||"")?"":f.l1,l2:/^rs[12]$/.test(f.l2||"")?"":f.l2});if(f.l1||f.l2){const b=labelAuto0(j,c,f);return [f.l1?lineVal(j,c,f.l1):b[0],f.l2?lineVal(j,c,f.l2):b[1]];}return labelAuto0(j,c,f);}
 function labelAuto0(j,c,fm){if(isPortCable(c))return [c.name,c.from||""];const f=fm||labelFmt(j),a=labelSide(c.from,f),b=labelSide(c.to,f);return f.top==="to"?[b,a]:[a,b];}
 const swapOf=(f,c)=>!!(f&&(f.swapSys?f.swapSys[(c&&c.type)||"_"]:f.swap));
 function labelLines(j,c,fm){const auto=labelAuto(j,c,fm),own=Array.isArray(c.label)?c.label:[],l=[own[0]||auto[0]||"",own[1]||auto[1]||""];return swapOf(fm||labelFmt(j),c)?[l[1],l[0]]:l;}
@@ -8747,6 +8783,8 @@ function labelRows(ls){ls=ls.filter(l=>l[0]||l[1]);if(ls.every(l=>!l[1]))return 
 async function labelsExcel(j,cabs){try{const X=await loadXlsx();
   const rows=labelRows(cabs.map(c=>labelLines(j,c)));if(!rows.length){toast("No labels to put on the sheet");return;}
   const ws=X.utils.aoa_to_sheet(rows);ws["!cols"]=rows[0].length>1?[{wch:34},{wch:34}]:[{wch:34}];const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,"Labels");
+  /* ODF ↔ CC labels: each end gets the inverse label, so add the flipped set as a 2nd tab */
+  {const f=labelFmt(j);if(/^loc:/.test(f.l1||"")&&/^loc:/.test(f.l2||"")&&rows[0].length>1){const ws2=X.utils.aoa_to_sheet(rows.map(r=>[r[1],r[0]]));ws2["!cols"]=[{wch:34},{wch:34}];X.utils.book_append_sheet(wb,ws2,"Other end (flipped)");}}
   X.writeFile(wb,(j.name||"cables").replace(/[^\w\- ]+/g,"").trim()+" labels.xlsx");setupAuto(j,"labels");toast("Label sheet downloaded");}
   catch(e){toast("Couldn't make the Excel file. Check your signal and try again.");}}
 /* print-ready label workbook for the EZ-Mark, laid out like the label workbook that came in:
@@ -9287,7 +9325,10 @@ function cableLabels(jid){const m=MGR();let q="",edits={},fmt=null,fCab="",fSys=
     opts.append(h("div",{class:"chips",style:"gap:6px;align-items:center;flex-basis:100%"},h("span",{class:"status"},"Swap line 1 and 2:"),shownSys.map(sy=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(cur(sy)),disabled:!m,
       title:"Flip line 1 and line 2 on every "+(sy==="_"?"":sy+" ")+"label",onclick:()=>{const base=fmt||labelFmt(job());const ss_={};allSys.forEach(x=>ss_[x]=base.swapSys?!!base.swapSys[x]:!!base.swap);ss_[sy]=!ss_[sy];
         fmt=Object.assign({},base,{swapSys:ss_});delete fmt.swap;drawOpts();drawList();drawFoot();}},"⇅ "+(sy==="_"?"All labels":sy)+(cur(sy)?" · flipped":"")))));
-    if(j&&cs.length){const cols=cableCols(j).filter(x=>x.k!=="_done").map(x=>[x.k,x.l]);
+    if(j&&cs.length){const lc=locJobOk(j)?[["loc:dst",endNamesOf(j).dst+" end: 2-post,SPP (e.g. "+locPair(j,cs[0],"dst")+")"],["loc:src",endNamesOf(j).src+" end: rack,PP (e.g. "+locPair(j,cs[0],"src")+")"]]:[];
+      const cols=[...lc,...cableCols(j).filter(x=>x.k!=="_done").map(x=>[x.k,x.l])];
+      if(lc.length&&m&&!(f0.l1==="loc:dst"&&f0.l2==="loc:src"))opts.append(h("button",{type:"button",class:"btn small",style:"flex-basis:100%;justify-self:start",onclick:()=>{fmt=Object.assign({},fmt||labelFmt(job()),{l1:"loc:dst",l2:"loc:src"});drawOpts();drawList();drawFoot();}},
+        "🏷 Use "+endNamesOf(j).dst+" / "+endNamesOf(j).src+" labels: "+locPair(j,cs[0],"dst")+" over "+locPair(j,cs[0],"src")));
       opts.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex-basis:100%"},h("span",{class:"status"},"Line 1 prints:"),sel("Line 1 column","l1",[["","Automatic"],...cols]),
         h("span",{class:"status"},"Line 2 prints:"),sel("Line 2 column","l2",[["","Automatic"],["none","Nothing (one-line labels)"],...cols])));
       if(f0.l1||f0.l2)return;}
@@ -10796,7 +10837,7 @@ function cabinetStrip(j){const fv=fview(j),cabs=cabsOf(j).filter(cb=>!fv||fv.rac
    Each system in it is a task (t.scope={rack,type}). The cable steps (Pull → Terminate & dress → Test & certify)
    show as progress on that task, counted from its own cables. */
 const CAB_STEPS_DEFAULT=["Pull","Dress","Terminate","Label","Test"];
-function scopeCables(j,sc){return cablesOf(j).filter(c=>c.rack===sc.rack&&(!sc.type||c.type===sc.type));}
+function scopeCables(j,sc){return cablesOf(j).filter(c=>c.rack===sc.rack&&(!sc.type||c.type===sc.type)&&(!sc.path||dstPlace(j,c)===sc.path));}
 function scopeDone(j,sc){const gl=scopeCables(j,sc),ss=stepsOf(j);return {gl,done:ss.length?gl.filter(c=>ss.every(st=>markOf(j,c.id,st.id))).length:0};}
 function scopePill(j,t){const sc=t.scope;if(!sc)return null;const gl=scopeCables(j,sc),ss=stepsOf(j);if(!gl.length||!ss.length)return null;
   const parts=ss.map(st=>{const n=gl.filter(c=>markOf(j,c.id,st.id)).length;return (st.name.split(/[ &]/)[0])+" "+n+"/"+gl.length;});
