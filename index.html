@@ -2796,11 +2796,16 @@ function cabReady(j){if(!j||isRackJob(j)||isQuick(j)||!cablesOf(j).length)return
   return cabs.map(cb=>({cab:cb,rack:rjs.length?rackSet(cb):null,path:!!pr[pathKey(cb)]}));}
 async function togglePath(j,cab){if(!MGR())return;const on=!(j.pathReady||{})[pathKey(cab)];
   try{await db.collection("jobs").doc(j.id).update({["pathReady."+pathKey(cab)]:on?{at:Date.now(),by:myId||""}:firebase.firestore.FieldValue.delete(),updatedAt:Date.now()});toast(on?"Pathway ready at "+cab:"Pathway not ready at "+cab);}catch(e){writeErr(e);}}
-function readyBox(j){const r=cabReady(j);if(!r)return null;const m=MGR(),ok=x=>x.path&&x.rack!==false,n=r.filter(ok).length,anyRack=r.some(x=>x.rack!=null);
+function readyBox(j){let r=cabReady(j);if(!r)return null;
+  /* Dec 11 (Tim: "why does it say ready to pull when we already pulled them"): only cabinets that still have cables to pull */
+  {const ps=stepsOf(j).find(st=>/pull/i.test(st.name||"")&&!/^scan_/.test(st.id));if(ps){const cs=cablesOf(j);r=r.filter(x=>cs.some(c=>String(c.rack)===String(x.cab)&&!markOf(j,c.id,ps.id)));}if(!r.length)return null;}const m=MGR(),ok=x=>x.path&&x.rack!==false,n=r.filter(ok).length,anyRack=r.some(x=>x.rack!=null);
   return h("details",{class:"readybox"},h("summary",{},"Ready to pull? ",h("strong",{},n+" of "+r.length),anyRack?" · racks from the linked rack job":""),
     h("div",{class:"chips",style:"gap:6px;margin-top:6px"},r.map(x=>h("button",{type:"button",class:"chipbtn rdy"+(ok(x)?" on":""),disabled:!m,title:m?"Tap: pathway ready / not ready":"",onclick:()=>togglePath(j,x.cab)},
       x.cab+" ",x.rack===false?"🗄✗ ":x.rack?"🗄✓ ":"",x.path?"🛤✓":"🛤…"))),
     h("p",{class:"status",style:"margin:4px 0 0"},"🛤 = pathway / tray ready (tap to change). "+(anyRack?"🗄 = rack set on the rack job.":linksOf(j).length?"":"Link the rack install job to see if each rack is set.")));}
+/* Dec 11: what's next for a group of cables = their stage (work steps first) */
+function nextUp(j,cs){if(!cs||!cs.length)return null;const t=stageTally(j,cs),open=t.filter(x=>x.st),work=open.filter(x=>!/^scan_/.test(x.st.id)),use=(work.length?work:open).sort((a,b)=>b.n-a.n);
+  if(!use.length)return {done:true,txt:"✓ every step done"};return {done:false,st:use[0].st,txt:"next: "+use.slice(0,2).map(x=>x.st.name+" · "+x.n).join(", ")+(use.length>2?" +"+(use.length-2):"")+" cable"+(use[0].n===1&&use.length===1?"":"s")};}
 const nowAllOpen={};
 function nowCard(j){const d=TODAY(),m=MGR(),tk=tasksOf(j),ph=phasesOf(j);
   let act=tk.filter(t=>taskStatus(j,t,d)[0]==="active");
@@ -2838,12 +2843,18 @@ function nowCard(j){const d=TODAY(),m=MGR(),tk=tasksOf(j),ph=phasesOf(j);
       h("button",{type:"button",class:"btn ghost small",onclick:()=>notesSheet(j.id)},"📝 Note")));
     card.append(row);});
   if(work.length>4)card.append(moreBtn(work.length-4,"being worked"));
-  if(closeable.length){card.append(h("div",{class:"flabel",style:"margin-top:10px"},"✓ All cables checked · close "+(closeable.length>1?"these":"this")+" · "+closeable.length),
-    h("div",{class:"stack",style:"gap:4px"},closeable.map(t=>h("div",{class:"nextrow readyrow","data-tid":t.id},h("span",{},"✓ "+tTitle(t)),
-      h("span",{style:"display:flex;gap:10px;align-items:center"},h("button",{type:"button",class:"linkbtn",onclick:()=>markGrid(j.id,{tid:t.id})},"View"),m?h("button",{type:"button",class:"linkbtn",onclick:()=>taskDone(j,t)},"Close task"):null)))),
-    m&&closeable.length>1?h("button",{type:"button",class:"btn small",style:"justify-self:start",onclick:async()=>{if(!confirm("Close all "+closeable.length+" finished tasks?"))return;for(const t of closeable){const jj=S.jobs.find(x=>x.id===j.id)||j,tt=tasksOf(jj).find(x=>x.id===t.id);if(tt&&!tt.doneOn)await taskDone(jj,tt);}toast("Closed "+closeable.length+" tasks");}},"✓ Close all "+closeable.length):null);}
+  if(closeable.length){
+    const csOf=t=>(taskLink(j,t)||{}).cables||[],carry=t=>{const ids=new Set(csOf(t).map(c=>c.id));return ids.size?tk.find(o=>o!==t&&taskOpen(o,d)&&!heldOn(o,d)&&!closeable.includes(o)&&(()=>{const oc=csOf(o).map(c=>c.id);return oc.length&&[...ids].every(id=>oc.includes(id));})()):null;};
+    const anyLeft=closeable.some(t=>{const nx=nextUp(j,csOf(t));return nx&&!nx.done;}),stepNm=t=>{const L=taskLink(j,t);return L&&L.steps&&L.steps.length===1?L.steps[0].name:"Its step";};
+    card.append(h("div",{class:"flabel",style:"margin-top:10px"},(anyLeft?"✓ Step finished · the cables move on":"✓ All done · close "+(closeable.length>1?"these":"this"))+" · "+closeable.length),
+    h("div",{class:"stack",style:"gap:4px"},closeable.map(t=>{const nx=nextUp(j,csOf(t)),co=carry(t);
+      return h("div",{class:"nextrow readyrow","data-tid":t.id},h("span",{},h("span",{style:"color:var(--muted)"},"✓ "+stepNm(t)+" done · "),tTitle(t),
+          nx?h("div",{class:"status",style:nx.done?"":"color:var(--accent)"},(nx.done?nx.txt:"▶ "+nx.txt)+(co&&nx&&!nx.done?" · in “"+taskTitle(j,co)+"”":"")):null),
+        h("span",{style:"display:flex;gap:10px;align-items:center"},h("button",{type:"button",class:"linkbtn",onclick:()=>markGrid(j.id,{tid:t.id})},"View"),m?h("button",{type:"button",class:"linkbtn",onclick:()=>taskDone(j,t)},"Close"):null));})),
+    anyLeft?h("p",{class:"status",style:"margin:2px 0 0"},"These tasks only tracked one step. The cables still need the next step"+(closeable.some(carry)?", which is on the tasks under Ready next":"")+". Close them so only the real next work shows."):null,
+    m&&closeable.length>1?h("button",{type:"button",class:"btn small",style:"justify-self:start",onclick:async()=>{if(!confirm("Close all "+closeable.length+" of these tasks? Cable check-offs stay as they are."))return;for(const t of closeable){const jj=S.jobs.find(x=>x.id===j.id)||j,tt=tasksOf(jj).find(x=>x.id===t.id);if(tt&&!tt.doneOn)await taskDone(jj,tt);}toast("Closed "+closeable.length+" tasks");}},"✓ Close all "+closeable.length):null);}
   if(ready.length){const RN=allOpen?999:6;card.append(h("div",{class:"flabel",style:"margin-top:10px"},"Ready next · "+ready.length),h("div",{class:"stack",style:"gap:4px"},ready.slice(0,RN).map(t=>{const pr=taskProg(j,t),L=taskLink(j,t);
-      return h("div",{class:"nextrow readyrow","data-tid":t.id},h("span",{},tTitle(t),pr&&pr.pct?h("small",{class:"status"}," · "+pr.pct+"% done"):null),
+      return h("div",{class:"nextrow readyrow","data-tid":t.id},h("span",{},tTitle(t),(()=>{const nx=nextUp(j,(L||{}).cables||[]);return nx?h("div",{class:"status",style:nx.done?"":"color:var(--accent)"},(nx.done?nx.txt:"▶ "+nx.txt)+(pr&&pr.pct?" · "+pr.pct+"% of the task":"")):pr&&pr.pct?h("small",{class:"status"}," · "+pr.pct+"% done"):null;})()),
         h("span",{style:"display:flex;gap:10px;align-items:center"},m?h("button",{type:"button",class:"linkbtn",onclick:()=>pickTech({job:j,task:t,ids:[]})},"＋ People"):null,
           L?h("button",{type:"button",class:"linkbtn",onclick:()=>markGrid(j.id,{tid:t.id})},"✓ Check off"):null));})),
       ready.length>6?moreBtn(ready.length-6,"ready"):null);}
