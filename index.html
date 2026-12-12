@@ -1939,11 +1939,22 @@ function feedbackForm(){const where=screenName();let cat="idea",fileId="";
     async()=>{const text=val("fbText");if(!text&&!fileId){formErr("Add a note or a screenshot.");return false;}
       try{await db.collection("messages").add({kind:"feedback",cat,text,where,fileId,ua:(navigator.userAgent.match(/(iPhone|Android|Windows|Mac)/)||["?"])[0],w:innerWidth,to:[],by:myId||"",at:Date.now(),done:false});
         logEvent(meName()+" sent feedback: "+(text||"(screenshot)").slice(0,140),{ev:"notice",notify:mgrUids(),title:"New feedback"});toast("Thanks! Sent · find it in Inbox → Notes & asks → 💬 Feedback");}catch(e){writeErr(e);return false;}}),80);}
+/* screenshots of feedback → File objects (prefetched so the share sheet still counts as a tap) */
+const fbShotCache={};
+function fbShotFile(m){if(!m.fileId)return Promise.resolve(null);if(fbShotCache[m.fileId])return fbShotCache[m.fileId];const f=S.files.find(x=>x.id===m.fileId);if(!f)return Promise.resolve(null);
+  return fbShotCache[m.fileId]=fileURL(f).then(u=>fetch(u)).then(r=>r.blob()).then(b=>{const ext=(b.type.split("/")[1]||"jpg").replace("jpeg","jpg");return new File([b],"feedback-"+fmtS(iso(new Date(m.at)))+"-"+m.id.slice(0,4)+"."+ext,{type:b.type||"image/jpeg"});}).catch(()=>null);}
+async function fbShareShots(list){const ms=list.filter(m=>m.fileId);toast("Getting "+ms.length+" screenshot"+(ms.length>1?"s":"")+"…");
+  const files=(await Promise.all(ms.map(fbShotFile))).filter(Boolean);if(!files.length){toast("Couldn't load the screenshots");return;}
+  try{if(navigator.canShare&&navigator.canShare({files})){await navigator.share({files,title:"Feedback screenshots"});return;}}catch(e){if(e&&e.name==="AbortError")return;}
+  files.forEach(f=>{const a=h("a",{href:URL.createObjectURL(f),download:f.name});document.body.append(a);a.click();setTimeout(()=>a.remove(),500);});toast("Saved "+files.length+" · drag them into the chat with Claude");}
 function feedbackList(){const box=h("div",{class:"full stack",style:"gap:8px"});let showDone=false;
   const draw=()=>{box.textContent="";const all=S.messages.filter(m=>isFeedback(m)&&(MGR()||m.by===myId)).sort((a,b)=>b.at-a.at),list=all.filter(m=>showDone||!m.done);
-    const open=all.filter(m=>!m.done);
+    const open=all.filter(m=>!m.done);open.forEach(m=>{fbShotFile(m);});
     box.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center"},open.length?h("button",{type:"button",class:"btn small",onclick:async()=>{const t=open.map(m=>"- ["+(FB_CATS.find(c=>c[0]===m.cat)||["",""])[1]+"] "+(names[m.by]||"Someone")+", "+fmtS(iso(new Date(m.at)))+(m.where?" on "+m.where:"")+(m.ua?" ("+m.ua+")":"")+": "+(m.text||"(screenshot only)")).join("\n");
-        try{await navigator.clipboard.writeText("Crew Lookahead feedback from the crew:\n"+t);toast("Copied. Paste it to Claude.");}catch(e){toast("Couldn't copy on this device");}}},"📋 Copy all "+open.length+" for Claude"):null,
+        const nS=open.filter(m=>m.fileId).length;
+        try{await navigator.clipboard.writeText("Crew Lookahead feedback from the crew:\n"+t+(nS?"\n("+nS+" screenshot"+(nS>1?"s":"")+" attached)":""));toast(nS?"Copied. Now tap 📷 to send the screenshots too.":"Copied. Paste it to Claude.");}catch(e){toast("Couldn't copy on this device");}}},"📋 Copy all "+open.length+" for Claude"):null,
+      /* Dec 12 (Tim: "make it so Claude copies the screenshot as well"): text can't carry pictures, so share/save them in one tap to attach next to the pasted text */
+      open.some(m=>m.fileId)?h("button",{type:"button",class:"btn ghost small",onclick:()=>fbShareShots(open)},"📷 Send "+open.filter(m=>m.fileId).length+" screenshot"+(open.filter(m=>m.fileId).length>1?"s":"")+" for Claude"):null,
       h("label",{class:"check"},h("input",{type:"checkbox",checked:showDone,onchange:e=>{showDone=e.target.checked;draw();}}),"Show done")));
     if(!list.length)box.append(h("div",{class:"status"},all.length?"All caught up.":"No feedback yet. Anyone can send it from the + button."));
     list.forEach(m=>{const fd=m.fileId?S.files.find(f=>f.id===m.fileId):null;
@@ -8724,7 +8735,7 @@ function bulkSignOff(jid,sid0,filt){
   const j0=S.jobs.find(x=>x.id===jid);if(!j0)return;const steps=bulkSteps(j0);
   if(!steps.length){toast("This job has no sign-off steps (porting, testing…).");return;}
   const wrap=h("div",{class:"popwrap"}),pop=h("div",{class:"pop",role:"dialog","aria-modal":"true","aria-label":"Sign off several cables",style:"max-height:92vh;display:flex;flex-direction:column;gap:8px"});wrap.append(pop);
-  let sid=steps.some(x=>x.id===sid0)?sid0:steps[0].id,when=TODAY(),note="",q="",showAll=false,stage="pick",busy=false;
+  let sid=steps.some(x=>x.id===sid0)?sid0:steps[0].id,side="whole",when=TODAY(),note="",q="",showAll=false,stage="pick",busy=false;
   const pick=new Set(),probs=[],whoSet=new Set();if((myTech()||{}).id)whoSet.add(myTech().id);
   const close=()=>{wrap.remove();probs.forEach(p=>p.files.forEach(f=>{try{URL.revokeObjectURL(f.u);}catch(e){}}));if(liveSheet)liveSheet();};
   const top=(title,sub)=>h("div",{style:"display:flex;justify-content:space-between;align-items:flex-start;gap:8px"},h("div",{},h("strong",{style:"font-size:1.1rem"},title),sub?h("div",{class:"status"},sub):null),h("button",{type:"button",class:"iconbtn","aria-label":"Close",onclick:close},"✕"));
@@ -8738,34 +8749,41 @@ function bulkSignOff(jid,sid0,filt){
       pop.append(h("div",{class:"flabel"},"Step"),h("div",{class:"skillpick"},steps.map(x=>h("button",{type:"button",class:"skill","aria-pressed":String(x.id===sid),onclick:()=>{sid=x.id;pick.clear();draw();}},x.name))));
       {const crewNow=new Set(membersOn(j,TODAY())),ts=activeTechs().slice().sort((a,b)=>(crewNow.has(b.id)-crewNow.has(a.id))||(a.name||"").localeCompare(b.name||""));
         pop.append(h("div",{class:"flabel"},"Who did it ("+whoSet.size+")"),h("div",{class:"skillpick"},ts.map(t=>h("button",{type:"button",class:"skill","aria-pressed":String(whoSet.has(t.id)),onclick:()=>{whoSet.has(t.id)?whoSet.delete(t.id):whoSet.add(t.id);draw();}},t.name))));}
+      /* Dec 12 (Tim: "mark off multiple cables terminated by one person for 1 side (cabinet or field)"): which end + running count */
+      {const en=endNamesOf(j),two=stepEnds(j,st).length===2;if(!two&&side!=="whole")side="whole";
+        if(two)pop.append(h("div",{class:"flabel"},"Which end?"),h("div",{class:"skillpick"},[["whole","Both ends (whole cable)"],["src",en.src+" end"],["dst",en.dst+" end"]].map(([k,l])=>h("button",{type:"button",class:"skill","aria-pressed":String(side===k),onclick:()=>{side=k;pick.clear();draw();}},l)),
+          MGR()?h("button",{type:"button",class:"linkbtn",onclick:async()=>{const a1=prompt("Name of the first end (e.g. Cabinet)",en.src);if(a1==null)return;const b1=prompt("Name of the other end (e.g. Field)",en.dst);if(b1==null)return;
+            try{await db.collection("jobs").doc(jid).update({endNames:{src:a1.trim()||"Source",dst:b1.trim()||"Destination"},updatedAt:Date.now()});toast("Ends renamed");}catch(e){writeErr(e);}}},"✏️ Rename ends"):null));
+        const t0=parseD(TODAY()).getTime(),tally=new Map();cs.forEach(c=>partsOf(j,c.id,sid).forEach(p=>{if(p.techId&&(p.at||0)>=t0)tally.set(p.techId,(tally.get(p.techId)||0)+1);}));
+        if(tally.size)pop.append(h("div",{class:"status",style:"margin:0"},"🔢 "+st.name+" signed today: "+[...tally].sort((x,y)=>y[1]-x[1]).map(([t,n])=>techName(t).split(" ")[0]+" "+n).join(" · ")));}
       const dIn=h("input",{type:"date",value:when,max:TODAY(),"aria-label":"Day it was done",style:"font:inherit;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)"});
       dIn.addEventListener("change",()=>{when=dIn.value||TODAY();});
       pop.append(h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("span",{class:"flabel",style:"margin:0"},"Day it was done"),dIn));
-      const pool=filt?cs.filter(filt):cs;
-      const list=pool.filter(c=>cableMatch(j,c,q)&&(showAll||!markOf(j,c.id,sid)||pick.has(c.id)));
-      const left=pool.filter(c=>!markOf(j,c.id,sid)).length;
+      const pool=filt?cs.filter(filt):cs,sdone=c=>side==="whole"?!!markOf(j,c.id,sid):endSigned(j,c,st,side)||!!markOf(j,c.id,sid);
+      const list=pool.filter(c=>cableMatch(j,c,q)&&(showAll||!sdone(c)||pick.has(c.id)));
+      const left=pool.filter(c=>!sdone(c)).length;
       pop.append(h("div",{class:"flabel"},"Cables ("+pick.size+" picked)"),qIn,
         h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},
           h("div",{class:"seg-ctl"},[[false,"Not done ("+left+")"],[true,"All ("+pool.length+")"]].map(([k,l])=>h("button",{type:"button","aria-pressed":String(showAll===k),onclick:()=>{showAll=k;draw();}},l))),
           list.length?h("button",{type:"button",class:"linkbtn",onclick:()=>{const all=list.every(c=>pick.has(c.id));list.forEach(c=>all?pick.delete(c.id):pick.add(c.id));draw();}},list.every(c=>pick.has(c.id))?"Unpick these":"Pick all shown"):null));
       /* whole pulls in one tap */
       {const pl=[...new Set(pool.filter(c=>c.pull).map(c=>c.pull))].sort(natCmp);
-        if(pl.length)pop.append(h("div",{class:"chips",style:"gap:6px;align-items:center"},h("span",{class:"status"},"Whole pull:"),pl.map(pk=>{const gl=pool.filter(c=>c.pull===pk&&(showAll||!markOf(j,c.id,sid))),all=gl.length&&gl.every(c=>pick.has(c.id));
+        if(pl.length)pop.append(h("div",{class:"chips",style:"gap:6px;align-items:center"},h("span",{class:"status"},"Whole pull:"),pl.map(pk=>{const gl=pool.filter(c=>c.pull===pk&&(showAll||!sdone(c))),all=gl.length&&gl.every(c=>pick.has(c.id));
           return h("button",{type:"button",class:"chipbtn","aria-pressed":String(!!all),disabled:!gl.length,onclick:()=>{gl.forEach(c=>all?pick.delete(c.id):pick.add(c.id));draw();}},pullShort({pull:pk})+" ("+gl.length+")");})));}
       const body=h("div",{style:"display:flex;flex-direction:column;gap:6px"});
       if(!list.length)body.append(h("p",{class:"status"},q.trim()?"No cable matches \""+q.trim()+"\".":"Every cable has "+st.name+" done ✓"));
-      list.forEach(c=>{const on=pick.has(c.id),m=markOf(j,c.id,sid);
+      list.forEach(c=>{const on=pick.has(c.id),m=markOf(j,c.id,sid),hs=!m&&side!=="whole"&&endSigned(j,c,st,side),oth=!m&&side!=="whole"&&endSigned(j,c,st,side==="src"?"dst":"src");
         body.append(h("button",{type:"button",class:"sbtn stepcab","aria-pressed":String(on),onclick:()=>{on?pick.delete(c.id):pick.add(c.id);draw();}},
           h("span",{class:"tick","aria-hidden":"true"},on?"☑":"☐"),
           h("span",{style:"min-width:0;text-align:left"},h("strong",{style:"display:block"},c.name),
-            h("small",{style:"display:block;font-weight:400;color:var(--muted);overflow-wrap:anywhere"},[rowOf(c),c.from&&c.to?c.from+" → "+c.to:(c.to||c.from||""),m?"already "+st.name.toLowerCase():""].filter(Boolean).join(" · ")))));});
+            h("small",{style:"display:block;font-weight:400;color:var(--muted);overflow-wrap:anywhere"},[rowOf(c),c.from&&c.to?c.from+" → "+c.to:(c.to||c.from||""),m?"already "+st.name.toLowerCase():hs?"this end already signed":oth?"other end signed ✓":""].filter(Boolean).join(" · ")))));});
       pop.append(body);
       const nIn=h("input",{type:"text",class:"full-in",placeholder:"Note for all of them (optional)",value:note});nIn.addEventListener("input",()=>note=nIn.value);
       pop.append(nIn,h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;position:sticky;bottom:-16px;background:var(--panel);padding:8px 0"},
-        h("button",{type:"button",class:"btn",disabled:!pick.size||!whoSet.size,onclick:()=>{stage="ask";draw();}},pick.size?"Sign off "+pick.size+" cable"+(pick.size===1?"":"s"):"Pick cables first"),
+        h("button",{type:"button",class:"btn",disabled:!pick.size||!whoSet.size,onclick:()=>{stage="ask";draw();}},pick.size?"Sign off "+pick.size+" cable"+(pick.size===1?"":"s")+(side!=="whole"?" · "+endNamesOf(j)[side]+" end":""):"Pick cables first"),
         !whoSet.size?h("span",{class:"status",style:"align-self:center"},"Pick who did it first"):null));}
     else if(stage==="ask"){
-      pop.append(top(st.name+" · "+pick.size+" cable"+(pick.size===1?"":"s"),[...whoSet].map(techName).join(" + ")+" · "+fmtS(when,{weekday:"short",month:"short",day:"numeric"})),
+      pop.append(top(st.name+(side!=="whole"?" ("+endNamesOf(j)[side]+" end)":"")+" · "+pick.size+" cable"+(pick.size===1?"":"s"),[...whoSet].map(techName).join(" + ")+" · "+fmtS(when,{weekday:"short",month:"short",day:"numeric"})),
         h("p",{style:"margin:6px 0 0;font-size:1.05rem;font-weight:600"},"Did you find any problems with these cables?"),
         h("div",{class:"status"},chosen.map(c=>c.name).join(", ")),
         h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"},
@@ -8804,8 +8822,9 @@ function bulkSignOff(jid,sid0,filt){
     const cids=[...pick],upd={updatedAt:Date.now()},local={};
     try{
       cids.forEach(cid=>{const raw=rawMark(j,cid,sid)||{},had=raw.at&&raw.done!==false;
-        const parts=tids.map(t=>({by:myId||"",techId:t,at,what:"Whole cable",from:"",to:"",note:note.trim(),bulk:true}));
-        const val={parts:[...(raw.parts||[]),...parts],done:true,at:had?raw.at:at,by:had&&raw.by?raw.by:doer};
+        const what=side==="whole"?"Whole cable":endNamesOf(j)[side],parts=tids.map(t=>({by:myId||"",techId:t,at,what,from:"",to:"",note:note.trim(),bulk:true}));
+        const c0=cablesOf(j).find(x=>x.id===cid)||{id:cid},need=stepEnds(j,st),fin=side==="whole"||had||need.every(k=>k===side||endSigned(j,c0,st,k));
+        const val=fin?{parts:[...(raw.parts||[]),...parts],done:true,at:had?raw.at:at,by:had&&raw.by?raw.by:doer}:{parts:[...(raw.parts||[]),...parts],done:false,at,by:doer};
         upd["marks."+cid+"."+sid]=val;local[cid]={[sid]:val};});
       const flagLines=[];
       for(const p of probs.filter(()=>stage==="probs")){const c=cablesOf(j).find(x=>x.id===p.cid);
