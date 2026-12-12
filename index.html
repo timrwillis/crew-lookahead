@@ -1933,9 +1933,9 @@ function feedbackForm(){const where=screenName();let cat="idea",fileId="";
     h("p",{class:"status full",style:"margin:0"},"Screen: "+(where||"—")+". This goes to "+(MGR()?"the team leads":"your lead")+".")],
     async()=>{const text=val("fbText");if(!text&&!fileId){formErr("Add a note or a screenshot.");return false;}
       try{await db.collection("messages").add({kind:"feedback",cat,text,where,fileId,ua:(navigator.userAgent.match(/(iPhone|Android|Windows|Mac)/)||["?"])[0],w:innerWidth,to:[],by:myId||"",at:Date.now(),done:false});
-        logEvent(meName()+" sent feedback: "+(text||"(screenshot)").slice(0,140),{ev:"notice",notify:mgrUids(),title:"New feedback"});toast("Thanks! Sent.");}catch(e){writeErr(e);return false;}}),80);}
+        logEvent(meName()+" sent feedback: "+(text||"(screenshot)").slice(0,140),{ev:"notice",notify:mgrUids(),title:"New feedback"});toast("Thanks! Sent · find it in Inbox → Notes & asks → 💬 Feedback");}catch(e){writeErr(e);return false;}}),80);}
 function feedbackList(){const box=h("div",{class:"full stack",style:"gap:8px"});let showDone=false;
-  const draw=()=>{box.textContent="";const all=S.messages.filter(isFeedback).sort((a,b)=>b.at-a.at),list=all.filter(m=>showDone||!m.done);
+  const draw=()=>{box.textContent="";const all=S.messages.filter(m=>isFeedback(m)&&(MGR()||m.by===myId)).sort((a,b)=>b.at-a.at),list=all.filter(m=>showDone||!m.done);
     const open=all.filter(m=>!m.done);
     box.append(h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;align-items:center"},open.length?h("button",{type:"button",class:"btn small",onclick:async()=>{const t=open.map(m=>"- ["+(FB_CATS.find(c=>c[0]===m.cat)||["",""])[1]+"] "+(names[m.by]||"Someone")+", "+fmtS(iso(new Date(m.at)))+(m.where?" on "+m.where:"")+(m.ua?" ("+m.ua+")":"")+": "+(m.text||"(screenshot only)")).join("\n");
         try{await navigator.clipboard.writeText("Crew Lookahead feedback from the crew:\n"+t);toast("Copied. Paste it to Claude.");}catch(e){toast("Couldn't copy on this device");}}},"📋 Copy all "+open.length+" for Claude"):null,
@@ -1997,7 +1997,7 @@ function quickAdd(){const can=CAN_POST(),m=MGR(),go=fn=>()=>{closeSheet();setTim
   q.addEventListener("input",draw);draw();openView("Add",[box]);}
 /* screens and tools to jump to by name (used by the + menu search and 🔍 search) */
 function FEATURES(){const m=MGR(),go=(t,pre)=>()=>{if(pre)pre();setTab(t,true);};
-  return [m?["📋","Attendance sheet","Send roll call + recharge to the Google attendance sheet",()=>sheetSyncSheet(),"timesheet attendance google sheet labor tracker"]:null,["🏷","Labels from screenshots","EZ-Mark label files from run sheets",()=>shotLabels(),"labels ezmark"],
+  return [["💬",m?"Crew feedback":"Feedback you sent","Feedback sent from the app (+ → Send feedback)",()=>feedbackList(),"feedback ideas bugs problems sent"],m?["📋","Attendance sheet","Send roll call + recharge to the Google attendance sheet",()=>sheetSyncSheet(),"timesheet attendance google sheet labor tracker"]:null,["🏷","Labels from screenshots","EZ-Mark label files from run sheets",()=>shotLabels(),"labels ezmark"],
     ["🧵","Spools","Spool list (Material → Spools)",()=>openSpools(""),"spool fiber reel"],["☑","Material checklists","Mark off an inventory list, save to a job",()=>openChecklists(""),"checklist inventory torpedo count have missing"],["📦","Material","Stock list",go("material",()=>{matSeg="stock";}),"stock parts"],
     m?["↕","Priorities","Order jobs and tasks",()=>openPrioBoard(),"priority order"]:null,m?["🧲","Crew board","Drag people onto tasks",go("crew",()=>{crewSeg="board";}),"assign move people"]:null,
     ["▦","Tasks board","Ready / In progress / On hold / Done today",go("tasks",()=>{taskJob="";try{localStorage.setItem("cl_taskview","board");}catch(e){}}),"status"],
@@ -5873,6 +5873,10 @@ function renderMessages(v){
   if(msgSeg==="deleted"){renderDeleted(v);return;}
   if(msgSeg==="asks"){renderAsks(v);return;}
   if(msgSeg==="activity"){renderActivity(v);return;}
+  /* Dec 12 (Tim: "I submitted feedback but I don't see it"): feedback only lived under avatar → Crew feedback; link it from the Inbox too */
+  {const fb=S.messages.filter(isFeedback),mine=fb.filter(m=>m.by===myId),list=MGR()?fb:mine,nw=list.filter(m=>!m.done).length;
+    if(list.length)v.append(h("button",{type:"button",class:"jtbtn",style:"width:100%;text-align:left;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);font:inherit;cursor:pointer",onclick:()=>feedbackList()},
+      h("span",{},h("strong",{},"💬 "+(MGR()?"Crew feedback":"Feedback you sent")),h("span",{class:"status"}," · "+list.length+(nw?" · "+nw+" new":""))),h("span",{},"›")));}
   if(CAN_POST()){
     const ta=h("textarea",{id:"msgText",placeholder:"Leave a note for the crew or your boss…"});
     try{ta.value=sessionStorage.getItem("cl_draft")||"";}catch(e){}
