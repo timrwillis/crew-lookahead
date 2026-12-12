@@ -1022,6 +1022,8 @@ small.needwarn{color:var(--over)!important;font-weight:600}small.needok{color:va
 .bwho{font-size:.84rem;min-width:0;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.bwho.none{color:color-mix(in srgb,var(--likely) 80%,var(--ink));font-weight:600}
 .bact{display:flex;gap:4px}
 @media(max-width:560px){.bmain{grid-template-columns:minmax(0,1fr) 70px;grid-template-areas:"n b" "w w"}.bname{grid-area:n}.bwho{grid-area:w}.bmain .mbar{grid-area:b}}
+@media(max-width:600px){.brow{grid-template-columns:1fr;gap:6px}.bmain{grid-template-columns:minmax(0,1fr);grid-template-areas:"n" "b" "w"}.bmain .mbar{grid-area:b}
+  .bname,.bname *{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere}.bact{justify-content:flex-end}}
 .hline{display:block;width:100%;text-align:left;background:none;border:0;border-left:3px solid var(--line);padding:5px 8px;color:var(--ink);font:inherit;font-size:.88rem;cursor:pointer;border-radius:0 8px 8px 0}
 .hline:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}.hline.warn{border-left-color:var(--likely)}.hline.bad{border-left-color:var(--over);font-weight:600}
 .gsum{margin-bottom:8px}
@@ -1123,6 +1125,16 @@ button.mgall:hover{border-color:var(--accent);color:var(--accent)}.mgall.done{bo
 .sg2row{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
 .sg2nm{min-width:88px}
 .sg2row .sg2go{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+/* Dec 12 (Tim, phone screenshot: "I don't want to scroll to the side… make it all fit"): grid/flex children may shrink; long task names wrap/ellipsize instead of stretching the card */
+.bento>*,.bcard>*,.bcard .stack>*,.panel>*,.stack>*,.sugg2>*,.sg2row,.sg2head,.brow,.brow>*,.nowcard>*,.jobgrid>*,.jobleft>*,.jobright>*{min-width:0}
+.sg2head{flex-wrap:wrap}.bhd{min-width:0}.bhd>*{min-width:0;overflow-wrap:anywhere}
+@media (max-width:600px){
+  .sg2row{flex-wrap:wrap}.sg2row>strong,.sg2row>.sg2nm{flex:1 0 100%}.sg2row .sg2go{white-space:normal;flex:1 1 0}
+  .gstrip{flex-wrap:wrap;overflow-x:visible}
+  .wrap{overflow-x:clip;max-width:100vw}
+  .brow{grid-template-columns:minmax(0,1fr) auto}
+  .tchips,.chips{flex-wrap:wrap}
+}
 .sg2foot{margin-top:6px}
 .wherer{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left}
 .stnow{display:block;color:var(--accent);font-weight:600}
