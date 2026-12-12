@@ -357,7 +357,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .cgb.on{background:var(--accent);border-color:var(--accent)}
 .cgfloat{display:inline-block;width:26px;height:26px;line-height:26px;border-radius:50%;color:var(--muted)}.cgfloat.on{color:var(--ok);font-weight:800}
 .seccard{cursor:pointer}.seccard:hover{border-color:var(--accent)}
-.fvbar{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:0 0 10px;border:1px solid var(--accent);border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);font-size:.88rem;font-weight:600}
+.rgrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.rgsel{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);max-width:100%;min-width:0;flex:1 1 120px}.fvbar{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:0 0 10px;border:1px solid var(--accent);border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);font-size:.88rem;font-weight:600}
 .fvbar.off{border-style:dashed;background:none;font-weight:500}
 .fvhid{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:8px 12px;margin:10px 0;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:.86rem}
 .focusban{display:grid;gap:8px;padding:10px 12px;border:1px solid var(--accent);border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);margin:6px 0}
@@ -4903,6 +4903,29 @@ function stepWho(j,cid,sid){const m=rawMark(j,cid,sid);if(!m)return "";const pp=
 function markWhoTxt(j,cid,sid){const m=rawMark(j,cid,sid);if(!m)return "";const pp=partsOf(j,cid,sid),fromParts=[...new Set(pp.map(p=>p.techId?techName(p.techId):"").filter(Boolean))];
   const did=(Array.isArray(m.techIds)&&m.techIds.length?m.techIds.map(techName):fromParts.length?fromParts:[]);const by=m.by?realName(m.by)||"":"";
   return did.length?did.join(", ")+(by&&!did.some(n=>n===by)?" (checked off by "+by.split(" ")[0]+")":""):by;}
+/* Dec 12: check off a run of cables in one go: step + first ▾ + last ▾ (list = what the grid shows: cabinet filter, priority mode, pull order) */
+function rangeSheet(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)return;let sid=o.sid||"";
+  const box=h("div",{class:"full stack",style:"gap:10px"});
+  const draw=()=>{const j=S.jobs.find(x=>x.id===jid);if(!j){closeSheet();return;}box.textContent="";
+    const ss=stepsOf(j).filter(st=>!/^scan_/.test(st.id));if(!ss.length){box.append(h("p",{class:"status"},"This job has no steps."));return;}
+    if(!ss.some(x=>x.id===sid))sid=(ss.find(st=>cablesOf(j).some(c=>!markOf(j,c.id,st.id)))||ss[0]).id;const st=ss.find(x=>x.id===sid);
+    let list=fvCabs(j);if(o.cab)list=list.filter(c=>String(c.rack||"")===String(o.cab));
+    box.append(h("div",{class:"flabel"},"Step"),h("div",{class:"chips",style:"gap:6px"},ss.map(x=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(x.id===sid),onclick:()=>{sid=x.id;draw();}},x.name))));
+    if(list.length<2){box.append(h("p",{class:"status"},"Not enough "+itemNoun(j)+" here."));return;}
+    const opt=(last)=>h("select",{class:"rgsel","aria-label":last?"Last":"First",style:"min-width:0;max-width:100%"},list.map((c,ix)=>h("option",{value:String(ix),selected:last?ix===list.length-1:ix===0},c.name+(markOf(j,c.id,sid)?" ✓":""))));
+    const a1=opt(false),b1=opt(true),info=h("div",{class:"status"}),go=h("button",{type:"button",class:"btn"},"");
+    const rng=()=>{const x=+a1.value,y=+b1.value;return list.slice(Math.min(x,y),Math.max(x,y)+1);};
+    const upd=()=>{const r=rng(),left=r.filter(c=>!markOf(j,c.id,sid));info.textContent=r.length+" "+itemNoun(j)+" from "+r[0].name+" to "+r[r.length-1].name+" · "+(left.length?left.length+" not done yet":"all already done ✓");
+      go.disabled=!left.length||!CAN_POST();go.textContent=isSplit(st)?"Sign off "+left.length+" ("+st.name+") ›":"✓ Check off "+st.name+" on "+left.length;};
+    a1.addEventListener("change",upd);b1.addEventListener("change",upd);
+    go.addEventListener("click",async()=>{const r=rng(),left=r.filter(c=>!markOf(j,c.id,sid));if(!left.length)return;
+      if(isSplit(st)){const ids=new Set(r.map(c=>c.id));closeSheet();setTimeout(()=>bulkSignOff(jid,sid,c=>ids.has(c.id)),60);return;}
+      if(!confirm("Check off "+st.name+" on "+left.length+" "+itemNoun(j)+"?\n\n"+left[0].name+" … "+left[left.length-1].name))return;
+      await setMarks(S.jobs.find(x=>x.id===jid)||j,left.map(c=>[c.id,sid]),true);toast("✓ "+st.name+" · "+left.length+" "+itemNoun(j));draw();});
+    box.append(fvNote(j,draw)||"",h("div",{class:"flabel"},"First "+(isRackJob(j)?"rack":"cable")),a1,h("div",{class:"flabel"},"Last "+(isRackJob(j)?"rack":"cable")),b1,info,h("div",{},go),
+      h("p",{class:"status",style:"margin:0"},"Everything between the two in the list (pull order"+(o.cab?", cabinet "+o.cab:"")+") gets checked off. Ones already done are skipped."+(isSplit(st)?" Two-end steps open Sign off with these picked out, so you can say who did it.":"")));
+    upd();};
+  openView("↔ Check off a range",[box]);liveSheet=draw;draw();}
 function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)return;if(o.mineC!=null)mgF.mineC=o.mineC;mgF.stage=o.stage||"";
   if(o.cab!=null)mgF.cab=o.cab;else if(o.tid)mgF.cab="";if(o.q!=null)mgF.q=o.q;
   const box=h("div",{class:"full mg"}),tableBox=h("div",{class:"mgtable"});
@@ -4944,6 +4967,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
         MGR()&&!isRackJob(j)?h("button",{type:"button",class:"btn ghost small",title:"Add info from another document (Excel, PDF or a photo) to these cables",onclick:()=>{closeSheet();setTimeout(()=>cableInfoImport(jid),60);}},"＋ Add info"):null,
         MGR()&&!isRackJob(j)&&!isCat6Job(j)?h("button",{type:"button",class:"btn ghost small",title:"Count spools in the warehouse, match them to cables, and see what to write on each pallet",onclick:()=>{closeSheet();setTimeout(()=>openSpools(jid),60);}},"🧵 Spools"):null,
         CAN_POST()&&needsScan(j)?h("button",{type:"button",class:"btn ghost small",onclick:()=>scanFindCable(jid)},isLaptop()?"⌨ Scan":"📷 Scan"):null,
+        CAN_POST()&&cablesOf(j).length>2?h("button",{type:"button",class:"btn ghost small",title:"Pick a first and last cable and check off everything in between",onclick:()=>{closeSheet();setTimeout(()=>rangeSheet(jid,{cab:mgF.cab||""}),60);}},"↔ Check off a range"):null,
         CAN_POST()&&cablesOf(j).some(c=>c.pull)?h("button",{type:"button",class:"btn ghost small",title:"One tap marks a whole pull",onclick:()=>{closeSheet();setTimeout(()=>quickCheck(jid,o.tid||""),60);}},"⚡ By pull"):null,
         h("button",{type:"button",class:"btn ghost small",onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,"",mgF.cab?{cab:mgF.cab}:undefined),60);}},"🧰 Labels, notes, report…")],()=>drawHead())].filter(Boolean));};
   const drawTable=()=>{const j=job();if(!j){closeSheet();return;}
@@ -8005,7 +8029,14 @@ function ftypeSheet(jid){let sel=new Set(),q="",sys="",cab="",showNone=false;con
     {const ri=h("input",{type:"text",placeholder:"e.g. 1.14-837 to 872  (or 1.14-837 to 1.14-872)","aria-label":"Range of cables",style:"flex:1 1 260px"}),out=h("span",{class:"status"});
       const pickRange=()=>{const j2=S.jobs.find(x=>x.id===jid),r=ftRange(j2,ri.value);if(!r){out.textContent="Type a first and last cable, like 1.14-837 to 872";return;}const L=r.filter(c=>!sys||c.type===sys);sel.clear();L.forEach(c=>sel.add(c.id));out.textContent=L.length?"Picked "+L.length+" ("+L[0].name+" … "+L[L.length-1].name+"). Now tap a kind below.":"No cables in that range"+(sys?" in "+sys:"");drawList();};
       ri.addEventListener("keydown",ev=>{if(ev.key==="Enter")pickRange();});
-      box.append(h("div",{class:"flabel"},"Pick a run of cables"),h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},ri,h("button",{type:"button",class:"btn small",onclick:pickRange},"Pick them")),out);}
+      /* Dec 12 (Tim, screenshot of this box: "drop down box to drop down box… mark off all the ones in between") */
+      const j3=S.jobs.find(x=>x.id===jid),rl=cablesOf(j3).filter(c=>(!sys||c.type===sys)&&(!cab||c.rack===cab)).sort((x,y)=>natCmp(x.name,y.name));
+      const dd=last=>h("select",{class:"rgsel","aria-label":last?"Last cable":"First cable"},rl.map((c,ix)=>h("option",{value:String(ix),selected:last?ix===rl.length-1:ix===0},c.name+(ftypeOf(j3,c)?" · "+ftypeOf(j3,c):""))));
+      const fa=dd(false),fb=dd(true),fgo=h("button",{type:"button",class:"btn small"},"Pick them");
+      const fcnt=()=>{fgo.textContent="Pick "+(Math.abs(+fb.value-+fa.value)+1);};fa.addEventListener("change",fcnt);fb.addEventListener("change",fcnt);if(rl.length)fcnt();
+      fgo.addEventListener("click",()=>{const x=+fa.value,y=+fb.value,L=rl.slice(Math.min(x,y),Math.max(x,y)+1);sel.clear();L.forEach(c=>sel.add(c.id));out.textContent="Picked "+L.length+" ("+L[0].name+" … "+L[L.length-1].name+"). Now tap a kind below.";drawList();});
+      box.append(h("div",{class:"flabel"},"Pick a run of cables"),rl.length>1?h("div",{class:"rgrow"},h("span",{class:"status"},"From"),fa,h("span",{class:"status"},"to"),fb,fgo):null,
+        h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("span",{class:"status"},"or type it:"),ri,h("button",{type:"button",class:"btn ghost small",onclick:pickRange},"Pick them")),out);}
     box.append(h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},qi,h("button",{type:"button",class:"chipbtn","aria-pressed":String(showNone),onclick:()=>{showNone=!showNone;draw();}},"Not set only")),listBox,act);
     function drawList(){const j2=S.jobs.find(x=>x.id===jid);const L=cablesOf(j2).filter(c=>(!sys||c.type===sys)&&(!cab||c.rack===cab)&&(!q||cableMatch(j2,c,q))&&(!showNone||!ftypeOf(j2,c)));listBox.textContent="";
       listBox.append(h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>{const all=L.every(c=>sel.has(c.id));L.forEach(c=>all?sel.delete(c.id):sel.add(c.id));drawList();}},L.length&&L.every(c=>sel.has(c.id))?"Unpick all "+L.length:"Pick all "+L.length+" shown"));
@@ -8841,6 +8872,12 @@ function bulkSignOff(jid,sid0,filt){
       {const pl=[...new Set(pool.filter(c=>c.pull).map(c=>c.pull))].sort(natCmp);
         if(pl.length)pop.append(h("div",{class:"chips",style:"gap:6px;align-items:center"},h("span",{class:"status"},"Whole pull:"),pl.map(pk=>{const gl=pool.filter(c=>c.pull===pk&&(showAll||!sdone(c))),all=gl.length&&gl.every(c=>pick.has(c.id));
           return h("button",{type:"button",class:"chipbtn","aria-pressed":String(!!all),disabled:!gl.length,onclick:()=>{gl.forEach(c=>all?pick.delete(c.id):pick.add(c.id));draw();}},pullShort({pull:pk})+" ("+gl.length+")");})));}
+      /* Dec 12 (Tim: "drop down box to drop down box… select any cable from the current list in both and mark off all the ones in between") */
+      if(list.length>2){const opt=(sel)=>h("select",{class:"rgsel","aria-label":sel?"Last cable":"First cable"},list.map((c,ix)=>h("option",{value:String(ix),selected:sel?ix===list.length-1:ix===0},c.name)));
+        const a1=opt(false),b1=opt(true),go=h("button",{type:"button",class:"btn small"},"Pick these");
+        const cnt=()=>{const x=+a1.value,y=+b1.value;go.textContent="Pick "+(Math.abs(y-x)+1);};a1.addEventListener("change",cnt);b1.addEventListener("change",cnt);cnt();
+        go.addEventListener("click",()=>{const x=+a1.value,y=+b1.value;list.slice(Math.min(x,y),Math.max(x,y)+1).forEach(c=>pick.add(c.id));draw();});
+        pop.append(h("div",{class:"rgrow"},h("span",{class:"status"},"From"),a1,h("span",{class:"status"},"to"),b1,go));}
       const body=h("div",{style:"display:flex;flex-direction:column;gap:6px"});
       if(!list.length)body.append(h("p",{class:"status"},q.trim()?"No cable matches \""+q.trim()+"\".":"Every cable has "+st.name+" done ✓"));
       list.forEach(c=>{const on=pick.has(c.id),m=markOf(j,c.id,sid),hs=!m&&side!=="whole"&&endSigned(j,c,st,side),oth=!m&&side!=="whole"&&endSigned(j,c,st,side==="src"?"dst":"src");
