@@ -875,6 +875,11 @@ body:has(#scrim:not([hidden])) .fab,body:has(.popwrap) .fab{display:none}
 .smc{border:1px solid var(--line);border-radius:8px;min-height:44px;font:700 .84rem var(--f-body);color:var(--ink);cursor:pointer;background:linear-gradient(to top,var(--soft) var(--p),var(--panel) var(--p))}
 .smc.none{color:var(--muted)}
 .smc.full{background:var(--ok);border-color:var(--ok);color:#fff}
+.smh{overflow-wrap:break-word;hyphens:auto;min-width:0;font-size:.64rem;line-height:1.2}
+.smcs{display:flex;flex-wrap:wrap;gap:3px;align-content:center;justify-content:center;padding:3px;cursor:default;background:var(--panel)}
+.smb{min-width:26px;min-height:26px;flex:1 1 26px;max-width:40px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--muted);font:700 .72rem var(--f-body);cursor:pointer;padding:0}
+.smb.on{background:var(--ok);border-color:var(--ok);color:#fff}.smb.pt{border-color:var(--likely);color:var(--likely)}
+.tpill.cab{white-space:normal;text-align:left;max-width:100%;overflow-wrap:anywhere}
 .sbars{display:grid;gap:6px;width:100%;text-align:left;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--bg);color:var(--ink);font:inherit;cursor:pointer;margin:6px 0}
 .sbh{font-size:.8rem;color:var(--muted);font-weight:600}
 .sbr{display:grid;grid-template-columns:minmax(80px,auto) minmax(0,1fr) 52px;gap:10px;align-items:center;font-size:.9rem}
@@ -10924,12 +10929,19 @@ function maybeScopeTasks(j){if(!MGR()||!j||isQuick(j)||isRackJob(j)||j.doneOn||s
 function stepMatrix(j,rows){const ss=stepsOf(j).filter(st=>!/^scan_/.test(st.id));if(!ss.length||!rows.length)return null;
   const short=n=>{const k=stdKeyOf(n);return ({pull:"Pull",dress:"Dress",terminate:"Term",label:"Label",test:"Test"})[k]||n;};
   const tbl=h("div",{class:"smx",style:"grid-template-columns:minmax(64px,1fr) repeat("+ss.length+",minmax(44px,1fr))"});
-  tbl.append(h("span",{class:"smh"},""),...ss.map(st=>h("span",{class:"smh",title:st.name},short(st.name))));
+  tbl.append(h("span",{class:"smh"},""),...ss.map(st=>h("span",{class:"smh",title:st.name},short(st.name).replace(/\//g,"/\u200b"))));
   rows.forEach(r=>{const gl=scopeCables(j,r.sc);if(!gl.length)return;
     tbl.append(h("span",{class:"smr"},r.label,h("small",{},gl.length+" cables")));
     ss.forEach(st=>{const n=gl.filter(c=>markOf(j,c.id,st.id)).length,cls=n===gl.length?"full":n?"part":"none";
+      /* Dec 12 (Tim: "on test it says 2/3, it should just be marked off for its respective cable"): a few cables = one box per cable, tap = that cable only */
+      if(n<gl.length&&gl.length<=6&&CAN_POST()){const two=isSplit(st);
+        tbl.append(h("div",{class:"smc smcs "+cls,role:"group","aria-label":r.label+" "+st.name+": "+n+" of "+gl.length},gl.map(c=>{const on=!!markOf(j,c.id,st.id),pt=!on&&partsOf(j,c.id,st.id).length>0;
+          return h("button",{type:"button",class:"smb"+(on?" on":pt?" pt":""),title:c.name+" · "+st.name+(on?" ✓ (tap to undo)":pt?" (one end signed)":""),"aria-label":c.name+" "+st.name+(on?" done":""),
+            onclick:async e=>{e.stopPropagation();const jj=S.jobs.find(x=>x.id===j.id);if(!jj)return;if(two){signOff(j.id,c.id,st.id);return;}
+              if(markOf(jj,c.id,st.id)){if(!confirm(st.name+" · "+c.name+"\n\nUndo this check-off?"))return;await setMarks(jj,[[c.id,st.id]],false);}else await setMarks(jj,[[c.id,st.id]],true);render();}},on?"✓":pt?"½":(String(c.name).match(/(\d+)\D*$/)||["",""])[1]||"·");})));return;}
       tbl.append(h("button",{type:"button",class:"smc "+cls,style:"--p:"+Math.round(n*100/gl.length)+"%","aria-label":r.label+" "+st.name+": "+n+" of "+gl.length,
         onclick:e=>{e.stopPropagation();cableTracker(j.id,"",{cab:r.sc.rack,sys:r.sc.type||""});}},n===gl.length?"✓":n+"/"+gl.length));});});
+  {const anyBox=rows.some(r=>{const gl=scopeCables(j,r.sc);return gl.length&&gl.length<=6;});if(anyBox&&CAN_POST())return h("div",{class:"smwrap"},tbl,h("p",{class:"status",style:"margin:4px 0 0;font-size:.78rem"},"Small boxes = one per cable (number = end of the cable name). Tap one to check off just that cable."));}
   return h("div",{class:"smwrap"},tbl);}
 function stepBars(j,t){const sc=t&&(t.scope||((scopePlan(j)||{tasks:[]}).tasks.find(x=>x.id===t.id)||{}).scope);if(!sc)return null;const gl=scopeCables(j,sc),ss=stepsOf(j).filter(st=>!/^scan_/.test(st.id));if(!gl.length||!ss.length)return null;
   return h("button",{type:"button",class:"sbars",onclick:e=>{e.stopPropagation();markGrid(j.id,{tid:t.id});}},
