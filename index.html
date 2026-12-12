@@ -327,7 +327,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .attb{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:6px 10px;font-size:.85rem;font-weight:600;min-height:36px}
 .attb.here[aria-pressed="true"]{background:var(--ok);border-color:var(--ok);color:#fff}
 .attb.out[aria-pressed="true"]{background:var(--over);border-color:var(--over);color:#fff}
-.phsteps{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px 52px}.phstep{font:inherit;font-size:.85rem;padding:5px 10px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;min-height:34px}.phstep.on{background:var(--ok,#16a34a);border-color:var(--ok,#16a34a);color:#fff}.phstep.part{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}.phstep:disabled{opacity:.6;cursor:default}@media (max-width:520px){.phsteps{padding-left:12px}}
+.phsteps{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px 52px}.phstep{font:inherit;font-size:.85rem;padding:5px 10px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;min-height:34px}.phstep.on{background:var(--ok,#16a34a);border-color:var(--ok,#16a34a);color:#fff}.phstep.part{border-color:var(--likely,#d97706);color:var(--likely,#d97706)}.phstep:disabled{opacity:.6;cursor:default}.phsteps{box-sizing:border-box;max-width:100%;min-width:0}.phstep{white-space:normal;overflow-wrap:anywhere;max-width:100%;text-align:left}.phsteps.multi{display:grid;gap:8px}.phcab{display:grid;gap:4px;min-width:0}.phcabn{font-weight:600;font-size:.85rem;overflow-wrap:anywhere}.phcabs{display:flex;flex-wrap:wrap;gap:6px;min-width:0}@media (max-width:520px){.phsteps{padding-left:12px}}
 .endbox{display:grid;gap:8px;margin-top:6px}.endrow{display:grid;grid-template-columns:minmax(90px,auto) 1fr auto;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px}.endact{display:flex;gap:6px;align-items:center}.endact select{max-width:170px}@media (max-width:520px){.endrow{grid-template-columns:1fr}}
 .setupcard{padding:0;overflow:hidden}.setupcard .suhd{display:flex;align-items:center;gap:10px;width:100%;padding:12px 14px;background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer}.setupcard .sucount{font-family:var(--f-mono,monospace);color:var(--muted)}.setupcard .subar{flex:1;height:6px;border-radius:3px;background:var(--line,#232d3a);overflow:hidden}.setupcard .subar i{display:block;height:100%;background:var(--accent,#ff7a1a)}.setupcard.ok .subar i{background:var(--ok)}.setupcard .sulist{display:flex;flex-direction:column;border-top:1px solid var(--line,#232d3a)}.surow{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line,#232d3a)}.surow:last-child{border-bottom:0}.surow .suic{font-size:1.1rem;width:1.2em;text-align:center}.surow .sutx{flex:1;min-width:0;display:flex;flex-direction:column}.surow .sutx small{color:var(--muted)}.surow.done .sutx>span,.surow.skip .sutx>span{color:var(--muted)}.surow.done .suic{color:var(--ok)}.setupcard .sumore{align-self:flex-start;padding:8px 14px}.surow .subtns{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}@media (max-width:520px){.surow{flex-wrap:wrap}.surow .subtns{width:100%;justify-content:flex-start;padding-left:calc(1.2em + 10px)}}.jobgrid{display:grid;grid-template-columns:minmax(300px,2fr) 3fr;gap:14px;align-items:start}.jobleft{display:flex;flex-direction:column;gap:12px;position:sticky;top:8px}@media (max-width:900px){.jobgrid{grid-template-columns:1fr}.jobleft{position:static}}
 .bigcab{display:grid;gap:4px;text-align:left;padding:16px 18px;border-radius:14px;border:2px solid var(--accent);background:var(--panel);color:var(--ink);font:inherit;cursor:pointer}.bigcab .bc1{font-size:1.35rem;font-weight:700}.bigcab .bc2{color:var(--muted)}.bigcab:hover{background:var(--accent);color:#fff}.bigcab:hover .bc2{color:#fff}
@@ -11225,20 +11225,18 @@ function stageBar(j){const fv=fview(j),cs=fv?cablesOf(j).filter(c=>fv.ids.has(c.
       behind.length?chip("Still to do behind · "+behind.length,"_behind","stgbehind","Cables past a step that isn't checked off yet (e.g. dress waiting on an obstacle)"):null,
       blk.length?chip("🚧 Blocked · "+blk.length,"_blk","stgblkc","Cables with a step marked blocked"):null));}
 function phaseStepStrip(j,p){const cs=phaseCabsOf(j,p),ss=stepsOf(j);if(!cs.length||cs.length>3||!ss.length)return null;
+  /* Dec 12 (Tim: "on test it says 2/3, it should just be marked off for its respective cable"): 2-3 cables = one row per cable, every box acts on that cable only */
   const can=CAN_POST(),jid=j.id,scanIds=new Set(["cable","src","dst"].map(k=>scanStepFor(j,k)).filter(Boolean));
-  const box=h("div",{class:"phsteps"});
-  ss.forEach(st=>{const done=cs.filter(c=>markOf(j,c.id,st.id)),part=!done.length&&cs.some(c=>partsOf(j,c.id,st.id).length),all=done.length===cs.length,isScan=scanIds.has(st.id)||/^scan_/.test(st.id),two=isSplit(st);
-    const lbl=(all?"☑ ":part||done.length?"◐ ":"☐ ")+st.name+(cs.length>1&&done.length&&!all?" "+done.length+"/"+cs.length:"")+(isScan&&!all?" 📷":"");
-    box.append(h("button",{type:"button",class:"phstep"+(all?" on":part||done.length?" part":""),"aria-pressed":String(all),disabled:!can,title:all?st.name+" done":st.name,
+  const chip=(c,st)=>{const done=!!markOf(j,c.id,st.id),part=!done&&partsOf(j,c.id,st.id).length>0,isScan=scanIds.has(st.id)||/^scan_/.test(st.id),two=isSplit(st);
+    return h("button",{type:"button",class:"phstep"+(done?" on":part?" part":""),"aria-pressed":String(done),disabled:!can,title:c.name+" · "+st.name+(done?" done":""),
       onclick:async e=>{e.stopPropagation();const jj=S.jobs.find(x=>x.id===jid);if(!jj)return;
-        if(isScan||two){if(cs.length>1){markGrid(jid,p.cab?{cab:p.cab}:{q:cs[0].name});return;}const c=cs[0];
-          if(two){signOff(jid,c.id,st.id);return;}
-          if(markOf(jj,c.id,st.id)){ckSheet(jid,c.id);return;}
-          const sC=scanStepFor(jj,"cable"),sS=scanStepFor(jj,"src"),sD=scanStepFor(jj,"dst");await scanPickedCable(jid,c,st.id===sC?"cable":sS===sD?"":st.id===sS?"src":st.id===sD?"dst":"");return;}
-        if(all){if(!confirm(st.name+" · "+cs.map(c=>c.name).join(", ")+"\n\nUndo this check-off?"))return;await setMarks(jj,cs.map(c=>[c.id,st.id]),false);}
-        else await setMarks(jj,cs.filter(c=>!markOf(jj,c.id,st.id)).map(c=>[c.id,st.id]),true);
-        render();}},lbl));});
-  return box;}
+        if(two){signOff(jid,c.id,st.id);return;}
+        if(isScan){if(markOf(jj,c.id,st.id)){ckSheet(jid,c.id);return;}const sC=scanStepFor(jj,"cable"),sS=scanStepFor(jj,"src"),sD=scanStepFor(jj,"dst");await scanPickedCable(jid,c,st.id===sC?"cable":sS===sD?"":st.id===sS?"src":st.id===sD?"dst":"");return;}
+        if(markOf(jj,c.id,st.id)){if(!confirm(st.name+" · "+c.name+"\n\nUndo this check-off?"))return;await setMarks(jj,[[c.id,st.id]],false);}
+        else await setMarks(jj,[[c.id,st.id]],true);
+        render();}},(done?"☑ ":part?"◐ ":"☐ ")+st.name+(isScan&&!done?" 📷":""));};
+  if(cs.length===1){const box=h("div",{class:"phsteps"});ss.forEach(st=>box.append(chip(cs[0],st)));return box;}
+  return h("div",{class:"phsteps multi"},cs.map(c=>h("div",{class:"phcab"},h("span",{class:"phcabn"},c.name),h("div",{class:"phcabs"},ss.map(st=>chip(c,st))))));}
 function phaseCables(j,p){if(p.cab){const r=scopeDone(j,{rack:p.cab});return r.gl.length?{n:r.done,of:r.gl.length,cab:p.cab}:null;}
   {const Ls=tasksOf(j).filter(t=>t.phase===p.id).map(t=>taskLink(j,t)).filter(Boolean);if(Ls.length){let n=0,of=0;Ls.forEach(L=>L.cables.forEach(c=>L.steps.forEach(st=>{of++;if(markOf(j,c.id,st.id))n++;})));if(of)return {n,of};}}const cs=cablesOf(j);if(!cs.length||!stepsOf(j).some(s=>s.id===p.id))return null;return {n:stepCount(j,p.id),of:cs.length};}
 
