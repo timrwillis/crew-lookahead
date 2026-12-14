@@ -887,7 +887,11 @@ body:has(#scrim:not([hidden])) .fab,body:has(.popwrap) .fab{display:none}
 .sbn{font-weight:700}.sbc{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
 .sbr .bar{display:block;height:8px;border-radius:4px;background:var(--line);overflow:hidden}.sbr .bar i{display:block;height:100%;background:var(--ok)}
 
-.sheet .form>.actions{position:sticky;bottom:0;z-index:3;background:var(--panel);padding:10px 0 calc(6px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);margin-top:4px}
+.sheet .form>.actions{position:sticky;z-index:3;background:var(--panel);border-top:1px solid var(--line);margin-top:4px;
+  /* Dec 14 (Tim: "no space between the Close bar and the bottom of the screen"): stick into the sheet's bottom padding and cover it, edge to edge */
+  bottom:calc(-18px - env(safe-area-inset-bottom,0px));margin-bottom:calc(-18px - env(safe-area-inset-bottom,0px));
+  margin-left:calc(-1 * max(16px,env(safe-area-inset-left,0px)));margin-right:calc(-1 * max(16px,env(safe-area-inset-right,0px)));
+  padding:10px max(16px,env(safe-area-inset-right,0px)) calc(14px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
 .cgcab{display:grid;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
 .cghd{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:baseline;border:0;background:transparent;color:var(--ink);font:inherit;text-align:left;padding:2px 0;cursor:pointer}
 .cgchev{color:var(--muted)}
