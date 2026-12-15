@@ -1095,6 +1095,18 @@ button.mgall:hover{border-color:var(--accent);color:var(--accent)}.mgall.done{bo
 .carow.on{border-color:var(--accent,#ff7a1a);box-shadow:inset 3px 0 0 var(--accent,#ff7a1a)}.carow.on .cawho{color:var(--accent,#ff7a1a);font-weight:700}.carow.done{opacity:.6}.carow:disabled{cursor:default}
 .cagrp{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}.caline{color:var(--accent,#ff7a1a)!important;font-weight:600}
 .qnote{display:block;white-space:pre-wrap;color:var(--ink);opacity:.85;margin-top:2px}
+.fixbox{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:10px 0;display:grid;gap:8px}
+.fixbox.hasopen{border-color:var(--accent)}
+.fixbox .fxhd{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.fixbox .fxlist{display:grid;gap:6px}
+.fixrow{display:flex;gap:10px;align-items:flex-start;text-align:left;width:100%;font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;cursor:pointer}
+.fixrow .fxst{font-weight:700;color:var(--accent);min-width:1.1em}
+.fixrow.done .fxst{color:var(--ok)}
+.fixrow.done strong{opacity:.8}
+.fixrow .fxnm{display:grid;gap:2px;min-width:0}
+.fixrow small{color:var(--muted);overflow-wrap:anywhere}
+.fixbox .fxacts{display:flex;gap:8px;flex-wrap:wrap}
+.fxparent{justify-self:start;font-size:.85rem}
 .stgline{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 0;font-size:.86rem}.stgnow{font-weight:700;color:var(--accent,#ff7a1a)}.stgnow.done{color:var(--good,#16a34a)}
 .stgwho{font-weight:600}.stgnow.blk{color:var(--over,#dc2626)}.stgblk{color:var(--over,#dc2626)!important;font-size:.8rem;font-weight:600}.stgchip.blk,.chipbtn.stgblkc{color:var(--over,#dc2626);border-color:var(--over,#dc2626)}.chipbtn.stgbehind{border-style:dashed}.mgb.blk{background:color-mix(in srgb,var(--over,#dc2626) 14%,transparent)}.stgskip{color:var(--over,#dc2626);font-size:.8rem}.stgchip{padding:2px 8px;border:1px solid var(--line);border-radius:999px;font-size:.8rem}.stgchip.done{color:var(--good,#16a34a)}
 .stgbar{padding:10px 12px;margin:8px 0}.stgsm{color:var(--accent,#ff7a1a)!important;font-weight:600}.mgb.stg{outline:2px solid var(--accent,#ff7a1a);outline-offset:-2px}
@@ -2422,7 +2434,7 @@ function renderJobs(v){
           h("span",{class:"pct"+(pct==null?" na":"")},pct==null?"—":pct+"%"),
           h("span",{class:"holdnote"},h("span",{},h("b",{},"⏸ On hold: "),why,when?h("small",{}," · "+when):null),
             MGR()?h("span",{class:"linkbtn",role:"button",tabindex:"0",onclick:resume},"▶ Resume"):null))];}
-      const tags=[readyToClose(j)?(jobFin(j)?"✓ Crew says done":"✓ All tasks done"):"",tasksDoneCablesOpen(j)?"⚠ Tasks done, cables not finished":"",heldOn(j,t)?"On hold":"",runningLong(j)?"Running long":"",!done&&j.start>t?"Starts "+fmtS(j.start):"",done?"Finished "+fmtS(j.doneOn):""].filter(Boolean).join(" · ");
+      const tags=[readyToClose(j)?(jobFin(j)?"✓ Crew says done":"✓ All tasks done"):"",tasksDoneCablesOpen(j)?"⚠ Tasks done, cables not finished":"",heldOn(j,t)?"On hold":"",runningLong(j)?"Running long":"",!done&&j.start>t?"Starts "+fmtS(j.start):"",done?"Finished "+fmtS(j.doneOn):"",openFixes(j).length?"🔧 "+openFixes(j).length+" open fix-it"+(openFixes(j).length>1?"s":""):""].filter(Boolean).join(" · ");
       const wk=done?[]:tasksOf(j).filter(x=>tbCol(j,x,t)==="prog"),nxt=!done&&!wk.length?tasksOf(j).find(x=>tbCol(j,x,t)==="ready"):null;
       const chip=(x,lbl,cls)=>{const who=workingOn(j,t).filter(y=>onTaskNow(j,x,y,t)),pr=taskProg(j,x);
         return h("span",{class:"wkchip"+(cls?" "+cls:""),role:"button",tabindex:"0",title:"Go to "+x.name,onclick:e=>{e.stopPropagation();openJobTask(j.id,x.id);},onkeydown:e=>{if(e.key==="Enter"){e.stopPropagation();openJobTask(j.id,x.id);}}},
@@ -2537,6 +2549,7 @@ function jobPanel(j){
   const tkAll=tasksOf(j),tk=fv?tkAll.filter(t=>t.doneOn||fvTask(j,t)):tkAll,ph=phasesOf(j);
   {const fb=fvToggle(j);if(fb)box.insertBefore(fb,box.children[1]||null);}
   {const lc=linkChips(j);if(lc&&(linksOf(j).length||MGR()))box.insertBefore(lc,box.children[1]||null);}
+  {const fb=safePart("Fix-its",()=>fixBox(j));if(fb)box.append(fb);}
   if(readyToClose(j))box.append(closePrompt(j));else if(tasksDoneCablesOpen(j))box.append(openStepsBar(j));
   {const sst=sectionStrip(j,d);if(sst)box.append(sst);}
   if(MGR()&&isCat6Job(j)&&!dropScanBusy.has(j.id)&&(j.scanCk||j.scanSteps||stepsOf(j).some(st=>/^scan_/.test(st.id)))){dropScanBusy.add(j.id);setTimeout(()=>dropScanSteps(j.id),0);}
@@ -4022,7 +4035,7 @@ function quickArchive(qd){const box=h("div",{});
   if(quickArchOpen){box.append(h("div",{class:"tlist"},qd.slice(0,quickArchN).map(j=>{const q=j.quick||{},crew=crewOn(j,doneDate(j));
       const by=(j.marks&&j.marks.done&&j.marks.done.by)||j.doneBy;
       return h("div",{class:"titem done"},h("span",{class:"st done"},"Done"),
-        h("span",{class:"nm"},j.name,h("small",{},[qTag(j),"Done "+fmtS(doneDate(j),{weekday:"short",month:"short",day:"numeric"}),qWhoDid(j)?"completed by "+qWhoDid(j):by?"by "+(names[by]||chatName(by)):"",q.askedBy?"asked by "+(names[q.askedBy]||chatName(q.askedBy)):"",!qWhoDid(j)&&crew.length?"crew: "+crewNames(crew):""].filter(Boolean).join(" · ")),
+        h("span",{class:"nm"},j.name,h("small",{},[parentJob(j)?fixKindTxt(j)+" · "+(parentJob(j).name||"job"):"",qTag(j),"Done "+fmtS(doneDate(j),{weekday:"short",month:"short",day:"numeric"}),qWhoDid(j)?"completed by "+qWhoDid(j):by?"by "+(names[by]||chatName(by)):"",q.askedBy?"asked by "+(names[q.askedBy]||chatName(q.askedBy)):"",!qWhoDid(j)&&crew.length?"crew: "+crewNames(crew):""].filter(Boolean).join(" · ")),
           qClose(j)&&qClose(j).note?h("small",{class:"qnote"},"📝 "+qClose(j).note):null),
         h("span",{class:"ac"},MGR()?h("button",{type:"button",class:"btn ghost small",title:"Who completed it and close-out notes",onclick:()=>quickDone(j,true)},"📝 Close-out"):null,h("button",{type:"button",class:"btn ghost small",onclick:()=>quickForm(j)},MGR()?"Open":"Details")));})));
     if(qd.length>quickArchN)box.append(h("button",{type:"button",class:"btn ghost small",style:"margin-top:6px",onclick:()=>{quickArchN+=20;render();}},"Show more ("+(qd.length-quickArchN)+")"));}
@@ -4031,6 +4044,7 @@ function quickCard(j){const q=j.quick||{},dd=doneDate(j),act=quickActive(j);
   const crew=crewOn(j,TODAY()),on=crew.includes((myTech()||{}).id);
   return h("div",{class:"qcard"+(dd?"":" qp-"+qPri(j))},
     h("div",{class:"top"},h("strong",{},j.name),h("span",{style:"display:flex;gap:4px;flex-wrap:wrap"},...(dd?[]:qBadges(j)),h("span",{class:"pill "+(dd?"good":act?"pri0":"plain")},dd?"Done "+fmtS(dd):act?"Now":(q.due?"By "+fmtS(q.due):"Later")))),
+    parentJob(j)?h("button",{type:"button",class:"linkbtn fxparent",onclick:()=>goJob(parentJob(j).id)},fixKindTxt(j)+" · "+(parentJob(j).name||"job")+(parentJob(j).doneOn?" (closed)":"")+" ›"):null,
     h("div",{class:"status"},[q.askedBy?"From "+(names[q.askedBy]||"the boss"):"",crew.length?"Crew: "+crewNames(crew):"No one assigned",j.site,dd&&q.startedAt&&j.marks&&j.marks.done?"took "+durTxt(j.marks.done.at-q.startedAt):""].filter(Boolean).join(" · ")),
     j.notes?h("div",{class:"small"},j.notes):null,
     dd&&qClose(j)?h("div",{class:"small qnote"},[qWhoDid(j)?"✓ Completed by "+qWhoDid(j):"",qClose(j).note?"📝 "+qClose(j).note:""].filter(Boolean).join(" · ")):null,
@@ -4040,6 +4054,32 @@ function quickCard(j){const q=j.quick||{},dd=doneDate(j),act=quickActive(j);
         canDone&&!start?h("button",{class:"btn "+(act?"":"ghost ")+"small",type:"button",onclick:()=>quickDone(j)},"Done"):null,
         n?h("button",{class:"btn ghost small",type:"button",onclick:()=>docsGallery(j.id)},"Docs ("+n+")"):null,
         moreBtn(j.name,[canDone&&start?["✓","Mark done",()=>quickDone(j)]:null,dd&&MGR()?["📝","Close-out notes",()=>quickDone(j,true)]:null,!n&&CAN_POST()?["📎","Add documents",()=>docsGallery(j.id)]:null,MGR()?["✏️",dd?"Details":"Edit",()=>quickForm(j)]:null]));})());}
+/* ===== FIX-ITS & FOLLOW-UPS (Dec 15) =====
+   Tim: attach tasks / fix-it tickets to a job, also after it's closed, so the job's record shows what had to be done.
+   A fix-it is a quick task with quick.parentId = the job (crew, priority, Start now, close-out with who + notes all work as usual). */
+const FIX_KINDS=[["fix","🔧 Fix-it"],["punch","📋 Punch item"],["warranty","🛡 Warranty"],["follow","➕ Follow-up task"]];
+const fixKindTxt=x=>(FIX_KINDS.find(k=>k[0]===((x&&x.quick)||{}).fixKind)||FIX_KINDS[0])[1];
+const parentJob=x=>{const p=((x&&x.quick)||{}).parentId;return p?S.jobs.find(y=>y.id===p&&!isQuick(y)):null;};
+const fixesOf=j=>S.jobs.filter(x=>isQuick(x)&&((x.quick||{}).parentId===j.id)).sort((a,b)=>(!!doneDate(a)-!!doneDate(b))||(doneDate(a)&&doneDate(b)?(doneDate(a)<doneDate(b)?1:-1):((b.quick||{}).createdAt||0)-((a.quick||{}).createdAt||0)));
+const openFixes=j=>fixesOf(j).filter(x=>!doneDate(x));
+let fixAllOpen=new Set();
+function fixBox(j){const all=fixesOf(j),m=MGR();if(!all.length&&!m)return null;
+  const op=all.filter(x=>!doneDate(x)),dn=all.filter(x=>doneDate(x)),showAll=fixAllOpen.has(j.id);
+  const row=x=>{const q=x.quick||{},dd=doneDate(x),crew=crewOn(x,dd||TODAY()),c=qClose(x);
+    return h("button",{type:"button",class:"fixrow"+(dd?" done":""),onclick:()=>quickForm(x)},
+      h("span",{class:"fxst"},dd?"✓":"○"),
+      h("span",{class:"fxnm"},h("strong",{},x.name),h("small",{},[fixKindTxt(x),dd?"Done "+fmtS(dd,{month:"short",day:"numeric",year:"numeric"}):quickActive(x)?"Being worked now":q.due?"By "+fmtS(q.due):"Open since "+fmtS(new Date(q.createdAt||Date.now()).toISOString().slice(0,10)),dd&&qWhoDid(x)?"by "+qWhoDid(x):!dd&&crew.length?"👷 "+crewNames(crew):!dd?"nobody on it yet":""].filter(Boolean).join(" · ")),
+        c&&c.note?h("small",{class:"qnote"},"📝 "+c.note):null));};
+  const box=h("div",{class:"fixbox"+(op.length?" hasopen":"")},
+    h("div",{class:"fxhd"},h("strong",{},"🔧 Fix-its & follow-ups"),h("span",{class:"status"},op.length?op.length+" open":all.length?"all done ✓":"none yet")),
+    op.length?h("div",{class:"fxlist"},op.map(row)):null,
+    dn.length?h("button",{type:"button",class:"linkbtn",onclick:()=>{showAll?fixAllOpen.delete(j.id):fixAllOpen.add(j.id);render();}},(showAll?"▾ ":"▸ ")+dn.length+" done · "+(showAll?"hide":"show")):null,
+    dn.length&&showAll?h("div",{class:"fxlist"},dn.map(row)):null,
+    m?h("div",{class:"fxacts"},
+      h("button",{type:"button",class:"btn small",onclick:()=>quickForm(null,{parent:j})},"＋ Fix-it / task"),
+      h("button",{type:"button",class:"btn ghost small",onclick:()=>quickForm(null,{parent:j,done:true})},"✓ Log one already done")):null,
+    !all.length?h("div",{class:"status"},j.doneOn?"Something came up after closing? Add it here so it stays on this job's record.":"Punch items, fixes or extra tasks that come up — they stay on this job's record, even after it's closed."):null);
+  return box;}
 function quickNotify(j,ids,head){const d=TODAY(),tg=qTag(j);if(tg)head=tg.charAt(0).toUpperCase()+tg.slice(1)+" · "+head;
   notifyTechs(withJob(j,()=>ids.map(tid=>[tid,head+" "+(assignOn(tid,d)===S.jobs.find(x=>x.id===j.id)||(assignOn(tid,d)||{}).id===j.id?"Drop what you're on and start now.":"You'll start it when you're free.")])),"Quick task");}
 async function quickStart(j){const d=TODAY();if(!crewOn(j,d).length){toast("Assign someone first.");quickForm(j);return;}
@@ -4070,10 +4110,25 @@ async function quickFinish(j,ids,note,edit){const d=edit?(doneDate(j)||TODAY()):
     notifyTechs(withJob(jj,()=>crew.filter(tid=>!offRec(tid,d)).map(tid=>{const now=assignLabel(tid,d);return [tid,"Quick task done: "+j.name+". "+(now?"Back to "+now+".":"Check with your lead for what's next.")];})),"Quick task done");
     const whoTxt=ids.length?ids.map(techName).join(", "):(crewNames(crew)||"crew");
     if(q.askedBy&&q.askedBy!==myId)logEvent("Quick task done: "+j.name+took+" ("+whoTxt+")"+(note?" · "+note:""),{ev:"notice",notify:[q.askedBy],title:"Quick task done"});
-    logEvent("Quick task done: "+j.name+took+" · by "+whoTxt+(note?" · "+note:""),{ev:"quick",jobId:j.id});toast(j.name+" done");}
+    logEvent("Quick task done: "+j.name+took+" · by "+whoTxt+(note?" · "+note:""),{ev:"quick",jobId:j.id});
+    if(q.parentId){const pj=S.jobs.find(x=>x.id===q.parentId);if(pj)logEvent(fixKindTxt(j).replace(/^\S+ /,"")+" done on "+(pj.name||"job")+": "+j.name+" · by "+whoTxt+(note?" · "+note:""),{ev:"quick",jobId:pj.id});}
+    toast(j.name+" done");}
   catch(err){writeErr(err);}}
-function quickForm(j){const q=(j&&j.quick)||{},ro=!MGR(),d=TODAY(),wasActive=j&&quickActive(j);
-  let urg=j?(q.urgency||"later"):"now";const set=new Set(j?crewOn(j,d):[]);
+function quickForm(j,opt){opt=opt||{};const q=(j&&j.quick)||{},ro=!MGR(),d=TODAY(),wasActive=j&&quickActive(j);
+  let parentId=j?(q.parentId||""):(opt.parent?opt.parent.id:""),fk=q.fixKind||opt.kind||"fix",logDone=!j&&!!opt.done;
+  const pjobs=realJobs().slice().sort((a,b)=>(a.id===parentId?-1:b.id===parentId?1:0)||(!!a.doneOn-!!b.doneOn)||String(a.name||"").localeCompare(String(b.name||"")));
+  const pSel=h("select",{id:"qParent",disabled:ro,style:"font:inherit;padding:9px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);width:100%"},
+    h("option",{value:""},"Not part of a job"),pjobs.map(x=>h("option",{value:x.id},(x.doneOn?"✓ ":"")+(x.name||"Untitled job")+(x.doneOn?" (closed "+fmtS(x.doneOn)+")":""))));
+  pSel.value=parentId;
+  const kindCtl=h("div",{class:"seg-ctl",role:"group","aria-label":"What kind",style:"display:grid;grid-template-columns:repeat(2,1fr);margin-top:6px"},FIX_KINDS.map(([k,l])=>h("button",{type:"button","data-v":k,"aria-pressed":String(fk===k),disabled:ro,onclick:()=>{fk=k;kindCtl.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.v===k)));}},l)));
+  const kindWrap=h("div",{hidden:!parentId},kindCtl);
+  pSel.addEventListener("change",()=>{parentId=pSel.value;kindWrap.hidden=!parentId;const pj=S.jobs.find(x=>x.id===parentId);const w=document.getElementById("qWhere");if(pj&&w&&!w.value)w.value=pj.site||"";});
+  const ldBox=h("input",{type:"checkbox",id:"qLogDone",style:"width:20px;height:20px;flex:0 0 auto;margin:0"});ldBox.checked=logDone;
+  ldBox.addEventListener("change",()=>{logDone=ldBox.checked;});
+  const parentField=h("div",{class:"field full"},h("label",{for:"qParent"},"Attached to a job"),pSel,kindWrap,
+    h("div",{class:"status",style:"margin-top:4px"},"Closed jobs are on the list too, so a fix after the job is done stays on its record."));
+  const logDoneField=j||ro?null:h("label",{class:"full",style:"display:flex;gap:10px;align-items:center;cursor:pointer;padding:10px 12px;border:1px solid var(--line);border-radius:10px"},ldBox,h("span",{style:"flex:1"},h("strong",{},"Already done")," — just log it (you'll add who did it and notes next)"));
+  let urg=j?(q.urgency||"later"):(opt.parent?"later":"now");const set=new Set(j?crewOn(j,d):[]);
   const urgCtl=h("div",{class:"seg-ctl full",role:"group",style:"display:grid;grid-template-columns:1fr 1fr"},[["now","Now — pull them off"],["later","Later"]].map(([k,l])=>h("button",{type:"button","data-v":k,"aria-pressed":String(urg===k),disabled:ro,onclick:()=>{urg=k;urgCtl.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.v===k)));dueWrap.hidden=k==="now";}},l)));
   const dueWrap=h("div",{class:"full",hidden:urg==="now"},field({id:"qDue",label:"Needed by (optional)",type:"date",value:q.due||""}));
   let pri=(j&&q.pri)||"normal";
@@ -4086,24 +4141,28 @@ function quickForm(j){const q=(j&&j.quick)||{},ro=!MGR(),d=TODAY(),wasActive=j&&
   openSheet(j?(ro?"Quick task":"Edit quick task"):"Quick task",[j&&doneDate(j)?h("div",{class:"panel full",style:"padding:8px 10px"},h("strong",{},"✓ Done "+fmtS(doneDate(j),{weekday:"short",month:"short",day:"numeric"})),
       h("div",{class:"status",style:"color:var(--ink)"},qWhoDid(j)?"Completed by "+qWhoDid(j):"Nobody named yet"),qClose(j)&&qClose(j).note?h("div",{class:"qnote"},"📝 "+qClose(j).note):null,
       MGR()?h("button",{type:"button",class:"linkbtn",onclick:()=>{closeSheet();setTimeout(()=>quickDone(S.jobs.find(x=>x.id===j.id)||j,true),60);}},qClose(j)?"Edit close-out":"＋ Add who did it / close-out notes"):null):null,
+    parentField,logDoneField,
     field({id:"qName",label:"What needs doing",value:j?.name||"",full:true,placeholder:"e.g. Move 2 racks in MDF-2"}),
     field({id:"qNotes",label:"Details",type:"textarea",value:j?.notes||"",full:true,placeholder:"Anything they need to know"}),
-    field({id:"qWhere",label:"Where",value:j?.site||"",full:true,placeholder:"e.g. KNC3A · DC1 · B Side MDF-2"}),
+    field({id:"qWhere",label:"Where",value:j?.site||(opt.parent&&opt.parent.site)||"",full:true,placeholder:"e.g. KNC3A · DC1 · B Side MDF-2"}),
     h("div",{class:"field full"},h("span",{class:"flabel"},"Who"),techChips(set,[d],j?j.id:"",ro)),
     h("div",{class:"field full"},h("span",{class:"flabel"},"Urgency"),priCtl,priHint),
     h("label",{class:"full",style:"display:flex;gap:10px;align-items:center;cursor:pointer;padding:10px 12px;border:1px solid var(--line);border-radius:10px"},cli,h("span",{style:"flex:1"},h("strong",{},"Client request")," — the customer asked for this")),cliWrap,
     h("div",{class:"field full"},h("span",{class:"flabel"},"When"),urgCtl),dueWrap,
     field({id:"qAsked",label:"Asked by",type:"select",value:q.askedBy||myId||"",full:true,options:[["","—"],...people.map(p=>[p.id,p.id===myId?"Me":(p.name||"Someone")])]})],
     async()=>{const name=val("qName");if(!name){formErr("Say what needs doing.");return false;}
+      if(logDone)urg="later";
       const crew=[...set].filter(techById);if(urg==="now"&&!crew.length){formErr("Pick who's doing it, or choose Later.");return false;}
       const nowStart=urg==="now"&&!wasActive;
       const client=cli.checked,wasPri=q.pri||"normal",wasClient=!!q.client;
-      const quick=Object.assign({},q,{urgency:urg,pri,client,clientName:client?val("qClientName"):"",due:urg==="later"?val("qDue"):"",askedBy:val("qAsked"),createdAt:q.createdAt||Date.now()},nowStart?{startedAt:Date.now()}:{});
+      const quick=Object.assign({},q,{urgency:urg,pri,client,clientName:client?val("qClientName"):"",due:urg==="later"?val("qDue"):"",askedBy:val("qAsked"),createdAt:q.createdAt||Date.now(),parentId,fixKind:parentId?fk:""},nowStart?{startedAt:Date.now()}:{});
       const body={kind:"quick",name,notes:val("qNotes"),site:val("qWhere"),crew,crewLog:{},techs:crew.length,days:1,weeks:1,conf:"locked",quick,updatedAt:Date.now()};
       if(nowStart||!j)body.start=urg==="now"?d:(val("qDue")||d);
       let id=j&&j.id;
       if(j)await db.collection("jobs").doc(j.id).update(body);else{body.by=myId||"";body.createdAt=Date.now();id=(await db.collection("jobs").add(body)).id;}
       const jj=Object.assign({id},j||{},body);
+      {const pj=parentId&&S.jobs.find(x=>x.id===parentId);if(pj&&parentId!==(q.parentId||""))logEvent(fixKindTxt(jj).replace(/^\S+ /,"")+" added to "+(pj.name||"job")+(pj.doneOn?" (closed)":"")+": "+name,{ev:"quick",jobId:parentId});}
+      if(logDone){setTimeout(()=>quickDone(jj),120);return;}
       if(urg==="now"){const fresh=nowStart?crew:crew.filter(x=>!(j?crewOn(j,d):[]).includes(x));if(fresh.length)quickNotify(jj,fresh,"Quick task"+(q.askedBy||body.quick.askedBy?" from "+(names[body.quick.askedBy]||"the boss"):"")+": "+name+".");}
       const tg=qTag(jj);
       logEvent((j?"Quick task updated: ":"Quick task: ")+name+(tg?" · "+tg:"")+(crew.length?" · "+crewNames(crew):"")+(urg==="now"?" · now":" · later"),{ev:"quick",jobId:id});
@@ -6769,6 +6828,7 @@ function jobEditMenu(j){if(!j)return;if(!MGR()){jobForm(j);return;}const go=f=>(
     h("div",{class:"flabel emgrp"},"Crew & tasks"),
     opt("👷","Crew","Add or move people · "+crewN+" on it now",()=>jobForm(j,"crew"),true),
     opt("📋","Tasks & phases",tk.length?nd+"/"+tk.length+" done · add, rename, reorder":"Add tasks",()=>jobForm(j,"tasks")),
+    opt("🔧","Fix-it / follow-up task",openFixes(j).length?openFixes(j).length+" open · works on closed jobs too":"Punch item, fix or extra task · stays on this job's record",()=>quickForm(null,{parent:j})),
     h("div",{class:"flabel emgrp"},"Job info"),
     opt("📝","Details","Name, dates, how long, techs needed, priority, tools, notes",()=>jobForm(j,"details")),
     locJobOk(j)?opt("📍",isTorpedo(j)?"ODF → CC locations":"Source & destination","Which columns hold each end · where each step is done",()=>locSetupSheet(j.id)):null,
