@@ -9829,7 +9829,14 @@ function cableEditor(j,pre){
     steps.push({id:nid("s"),name:n});drawSteps();
     if(one!==false)setTimeout(()=>{const el=document.getElementById("st-"+(steps.length-1));if(el){el.scrollIntoView({block:"center",behavior:"smooth"});el.focus();el.select();}},30);return true;};
   const addSet=set=>{const n=set.filter(x=>addStep(x,false)).length;toast(n?"Added "+n+" step"+(n>1?"s":""):"Those steps are already on this job");};
-  const addRecs=(recs,replace)=>{const oldId=new Map(cables.map(c=>[c.name,c.id]));if(replace)cables=[];const byName=new Map(cables.map(c=>[c.name,c]));let add=0,upd=0;
+  /* Dec 15: an imported cabinet that isn't on the job but clearly means one of its cabinets ("1.14" vs "IDF 1.14" / "1.14 SSFR") goes to that cabinet */
+  const snapRacks=recs=>{const have=[...new Set([...(Array.isArray(j.cabinets)?j.cabinets:[]),...cables.map(c=>c.rack).filter(Boolean)])];if(!have.length)return 0;let n=0;
+    const toks=v=>String(v||"").toLowerCase().split(/[^a-z0-9.]+/).filter(Boolean),num=v=>(String(v||"").match(/\d+(?:\.\d+)+|\d+/g)||[]).join(" ");
+    recs.forEach(r=>{const v=String(r.rack||"").trim();if(!v||have.includes(v))return;const lv=v.toLowerCase();
+      let m=have.filter(c=>c.toLowerCase()===lv);if(!m.length)m=have.filter(c=>toks(c).includes(lv)||toks(v).every(t=>toks(c).includes(t)));
+      if(m.length!==1&&num(v))m=have.filter(c=>num(c)===num(v));if(m.length===1){r.rack=m[0];n++;}});return n;};
+  const addRecs=(recs,replace)=>{const snapped=snapRacks(recs);if(snapped)setTimeout(()=>toast(snapped+" cable"+(snapped>1?"s":"")+" put in the job's matching cabinet"),1200);
+    const oldId=new Map(cables.map(c=>[c.name,c.id]));if(replace)cables=[];const byName=new Map(cables.map(c=>[c.name,c]));let add=0,upd=0;
     recs.forEach(r=>{const name=(r.name||"").trim();if(!name)return;const ex=byName.get(name);if(r.tagOnly&&!ex)return;const data={};["rack","pull","len","type","from","to","note","sheet","tag"].forEach(k=>{if(r[k]!=null&&String(r[k]).trim()!=="")data[k]=String(r[k]).trim();});if(Array.isArray(r.label))data.label=r.label.slice();if(r.extra&&typeof r.extra==="object")data.extra=Object.assign({},(ex&&ex.extra)||{},r.extra);
       if(ex){Object.assign(ex,data);upd++;}else{const c=Object.assign({id:(replace&&oldId.get(name))||nid("c"),name},data);cables.push(c);byName.set(name,c);add++;}});
     drawCables();drawMat();toast((add?"Added "+add:"")+(add&&upd?", ":"")+(upd?"updated "+upd:"")+(add||upd?" cables":"Nothing new to add"));};
