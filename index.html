@@ -2262,7 +2262,7 @@ function render(){memo={};navTrack();renderTabs();renderNotifPill();if(teamLoade
   tabsEl.hidden=false;
   {const gs=groupStrip();if(gs)v.append(gs);}
   if(focusN&&focusN.tab===tab){const fb=focusBar();if(fb)v.append(fb);}
-  if(MGR())S.jobs.forEach(j=>{maybeFixStepTasks(j);maybeScopeTasks(j);maybeTermEnds(j);});
+  if(MGR())S.jobs.forEach(j=>{maybeFixStepTasks(j);maybeScopeTasks(j);maybeTermEnds(j);maybeDropSysTasks(j);});
   try{({home:renderHome,board:renderBoard,jobs:renderJobs,tasks:renderTasks,crew:renderCrew,off:renderOff,messages:renderMessages,chat:renderChat,material:renderMaterial}[tab])(v);}
   catch(e){console.error("render",e);v.append(partErr("This screen",e));}
   window.scrollTo(0,y);}
@@ -6997,6 +6997,17 @@ const termFixBusy=new Set();
 function maybeTermEnds(j){if(!MGR()||!j||j.doneOn||j.termEnds||termFixBusy.has(j.id)||!isCat6Job(j))return;
   const ss=stepsOf(j);if(!ss.some(st=>/term|splic/i.test(st.name||"")&&!/scan/i.test(st.id+" "+st.name)&&st.split===false))return;
   termFixBusy.add(j.id);setTimeout(async()=>{try{await db.collection("jobs").doc(j.id).update({steps:stepsOf(j).map(st=>/term|splic/i.test(st.name||"")&&!/scan/i.test(st.id+" "+st.name)?Object.assign({},st,{split:true}):st),termEnds:true,updatedAt:Date.now()});}catch(e){}},0);}
+/* Dec 15 (Tim: deleted the "Doors" system in cable setup, but every cabinet card still listed a "Doors" task):
+   adding a system makes one task per cabinet, so removing it takes those tasks away again: open, untouched (no task state) system tasks
+   whose system is no longer on the job's list and has no cables left. Runs on cable-setup save and once per job for older jobs. */
+function orphanSysTasks(j,syss,cabs){const keep=new Set(syss||sysOrderOf(j)),used=new Set((cabs||cablesOf(j)).map(c=>c.type).filter(Boolean)),mk=j.marks||{};
+  return tasksOf(j).filter(t=>t&&!t.doneOn&&t.scope&&t.scope.type&&!keep.has(t.scope.type)&&!used.has(t.scope.type)&&!mk["_task_"+t.id]);}
+const sysTaskBusy=new Set();
+function maybeDropSysTasks(j){if(!MGR()||!j||j.doneOn||isQuick(j)||sysTaskBusy.has(j.id)||!Array.isArray(j.sysOrder)||!j.sysOrder.length)return;
+  const drop=orphanSysTasks(j);if(!drop.length)return;sysTaskBusy.add(j.id);
+  setTimeout(async()=>{try{const ids=new Set(drop.map(t=>t.id));await saveVersion(j,"Before removing tasks of deleted systems");
+    await db.collection("jobs").doc(j.id).update({tasks:tasksOf(j).filter(t=>!ids.has(t.id)),updatedAt:Date.now()});
+    toast("Removed "+drop.length+" leftover task"+(drop.length>1?"s":"")+" for "+[...new Set(drop.map(t=>t.scope.type))].join(", ")+" on "+j.name);}catch(e){}},0);}
 /* cables whose Terminate shows done with nobody saying which end (old one-tap marks) */
 const termNoEnd=j=>{const st=termStepOf(j);if(!st||stepEnds(j,st).length<2)return [];return cablesOf(j).filter(c=>{const m=markOf(j,c.id,st.id);return m&&!partsOf(j,c.id,st.id).length;});};
 function termFixSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())return;const st=termStepOf(j0);if(!st)return;
@@ -9938,6 +9949,7 @@ function cableEditor(j,pre){
           ph.forEach(p=>fresh.forEach(sy=>{if(tk.some(t=>t.scope&&t.scope.rack===p.cab&&t.scope.type===sy))return;
             tk.push({id:nid("t"),name:sy,phase:p.id,scope:{rack:p.cab,type:sy},doneOn:"",after:[],startedOn:"",crew:[],crewLog:{},addedBy:myId||"",addedAt:Date.now()});n++;}));
           if(n)upd.tasks=tk;}}
+      {const drop=orphanSysTasks(Object.assign({},j,{tasks:upd.tasks||tasksOf(j)}),upd.sysOrder,cc);if(drop.length){const ids=new Set(drop.map(t=>t.id));upd.tasks=(upd.tasks||tasksOf(j)).filter(t=>!ids.has(t.id));}}
       await saveVersion(j,"Before cable edit");await db.collection("jobs").doc(j.id).update(upd);
       logEvent("Cables updated: "+j.name+" ("+cc.length+" cables, "+ss.map(x=>x.name).join(" → ")+")",{ev:"cables",jobId:j.id});});
   $(".sheet").classList.add("wide");
