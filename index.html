@@ -1584,6 +1584,19 @@ function locSetupSheet(jid){const j=S.jobs.find(x=>x.id===jid);if(!j)return;cons
 
 function endSigned(j,c,st,k){const en=endNamesOf(j),names=k==="src"?[en.src,"Source","ODF side","Cabinet"]:[en.dst,"Destination","FBR side","Field"];
   return partsOf(j,c.id,st.id).some(p=>{const w=[].concat(p.what||[]).join(", ");return /whole cable/i.test(w)||w.split(/,\s*/).some(x=>names.some(nm=>x.trim().toLowerCase()===nm.toLowerCase()));});}
+/* Dec 15 (Tim: "find the one that says it is terminated and be able to undo it"): undo one end (or the whole step) on one cable */
+async function undoEnd(jid,cid,sid,side){const j=S.jobs.find(x=>x.id===jid);if(!j)return false;const st=stepsOf(j).find(x=>x.id===sid),c=cablesOf(j).find(x=>x.id===cid),m=rawMark(j,cid,sid);
+  if(!st||!c||!m)return false;const en=endNamesOf(j),two=stepEnds(j,st).length===2,other=side==="src"?"dst":"src";
+  if(!confirm((side&&side!=="whole"&&two?"Undo the "+en[side]+" end of "+st.name+" on "+c.name+"?\nThe "+en[other]+" end stays as it is.":"Undo "+st.name+" on "+c.name+" (both ends)?")))return false;
+  let nv=null;
+  if(side&&side!=="whole"&&two){const names=k=>k==="src"?[en.src,"Source","ODF side","Cabinet"]:[en.dst,"Destination","FBR side","Field"];
+    const hits=(p,k)=>{const w=[].concat(p.what||[]).join(", ");return w.split(/,\s*/).some(x=>names(k).some(nm=>x.trim().toLowerCase()===nm.toLowerCase()));};
+    const parts=partsOf(j,cid,sid),base={by:m.by||"",at:m.at||Date.now(),from:"",to:"",note:""};let keep=[];
+    if(!parts.length)keep=(Array.isArray(m.techIds)&&m.techIds.length?m.techIds:[techIdOfUid(m.by)||""]).map(t=>Object.assign({},base,{techId:t,what:en[other]}));
+    else parts.forEach(p=>{const w=[].concat(p.what||[]).join(", ");if(/whole cable/i.test(w))keep.push(Object.assign({},p,{what:en[other]}));else if(!hits(p,side))keep.push(p);});
+    if(keep.length)nv=Object.assign({},m,{parts:keep,done:false});}
+  j.marks=Object.assign({},j.marks||{});j.marks[cid]=Object.assign({},j.marks[cid]||{},{[sid]:nv});
+  await setMarks(j,[[cid,sid]],false);toast("↩ Undone · "+c.name);logEvent(j.name+": "+st.name+" undone on "+c.name+(side&&side!=="whole"&&two?" ("+en[side]+" end)":""),{ev:"cables",jobId:jid});return true;}
 const dstLoc=c=>String(c.to||"").split(/,\s*/)[0].trim();
 function workLoc(j,c){if(isCat6Job(j)||isRackJob(j))return {loc:c.rack||"",side:""};
   const isPort=x=>x&&PORT_RX.test(x.name||"")&&!/^scan_/.test(x.id)&&!/scan/i.test(x.name||"");
@@ -7083,7 +7096,7 @@ function signOff(jid,cid,sid){
         const b=h("button",{type:"button",class:"btn small"+(did.length?" ghost":""),onclick:()=>signEnd(k,sel?sel.value:me,b)},did.length?"＋ Add":"✓ Sign");
         return h("div",{class:"endrow"},h("strong",{class:"endnm"},en[k]),
           h("div",{class:"enddid"},did.length?did.map(p=>h("span",{class:"pill good",style:"margin-right:4px"},"✓ "+partWho(p))):h("span",{class:"status"},"Not done yet")),
-          h("div",{class:"endact"},sel,b));};
+          h("div",{class:"endact"},sel,b,did.length&&(MGR()||did.some(p=>p.by===myId))?h("button",{type:"button",class:"btn ghost small",onclick:async()=>{if(await undoEnd(jid,cid,sid,k))setTimeout(draw,300);}},"↩ Undo"):null));};
       const ends=stepEnds(j,st);
       const oneRow=k=>{const did=parts.filter(p=>endOf(p,k)),asg=caOf(j,sid,cid).filter(t=>techById(t)),didIds=new Set(did.map(p=>p.techId));
         if(!endPick.init){endPick.init=1;(asg.length?asg:me?[me]:[]).filter(t=>!didIds.has(t)).forEach(t=>endPick.ids.add(t));}
@@ -8976,7 +8989,7 @@ function bulkSignOff(jid,sid0,filt,o){o=o||{};
       const needSide=stepEnds(j,st).length===2&&!side,enm=side==="whole"?"both ends":side?endNamesOf(j)[side]+" end":"";
       const pool0=needSide?[]:fvCabs(j,filt?cs.filter(filt):cs),pool=pool0.filter(c=>(!ft||ftypeOf(j,c)===ft)&&(!cabF||c.rack===cabF)&&(!sysF||(c.type||"")===sysF)),sdone=c=>side==="whole"?!!markOf(j,c.id,sid):endSigned(j,c,st,side)||!!markOf(j,c.id,sid);
       [...pick].forEach(id=>{const c=cs.find(x=>x.id===id);if(!c||sdone(c))pick.delete(id);});
-      const list=pool.filter(c=>cableMatch(j,c,q)&&(showAll||!sdone(c)));
+      const list=pool.filter(c=>cableMatch(j,c,q)&&(showAll||!sdone(c)||!!q.trim()));
       const left=pool.filter(c=>!sdone(c)).length,doneN=pool.length-left;
       if(ftAny(j)){const base=filt?cs.filter(filt):cs,kinds=ftNames(j).filter(n=>base.some(c=>ftypeOf(j,c)===n));if(kinds.length)pop.append(h("div",{class:"chips",style:"gap:6px;align-items:center"},h("span",{class:"status"},"Field end:"),
         h("button",{type:"button",class:"chipbtn","aria-pressed":String(!ft),onclick:()=>{ft="";pick.clear();draw();}},"Any"),kinds.map(n=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(ft===n),onclick:()=>{ft=n;pick.clear();draw();}},"🔌 "+n+" ("+base.filter(c=>ftypeOf(j,c)===n).length+")"))));}
@@ -8985,7 +8998,7 @@ function bulkSignOff(jid,sid0,filt,o){o=o||{};
       pop.append(h("div",{class:"flabel"},"Cables ("+pick.size+" picked)"),
         h("div",{style:"font-weight:700;font-size:1.05rem"},left?"✍ "+left+" left to "+st.name.toLowerCase()+" at the "+enm:"✓ Nothing left at the "+enm,h("small",{class:"status",style:"font-weight:400"},doneN?" · "+doneN+" already done there":"")),qIn,
         h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},
-          h("div",{class:"seg-ctl"},[[false,"Still to do ("+left+")"],[true,"Show done too ("+pool.length+")"]].map(([k,l])=>h("button",{type:"button","aria-pressed":String(showAll===k),onclick:()=>{showAll=k;draw();}},l))),
+          h("div",{class:"seg-ctl"},[[false,"Still to do ("+left+")"],[true,"Done · undo ("+doneN+")"]].map(([k,l])=>h("button",{type:"button","aria-pressed":String(showAll===k),onclick:()=>{showAll=k;draw();}},l))),
           openL.length?h("button",{type:"button",class:"linkbtn",onclick:()=>{const all=openL.every(c=>pick.has(c.id));openL.forEach(c=>all?pick.delete(c.id):pick.add(c.id));draw();}},openL.every(c=>pick.has(c.id))?"Unpick these":"Pick all "+openL.length+" shown"):null));}
       /* Dec 12: cabinet filter (mass terminations happen a cabinet / patch panel at a time) */
       {const cabs=[...new Set(pool0.map(c=>c.rack).filter(Boolean))].sort(natCmp);if(cabF&&!cabs.includes(cabF))cabF="";
@@ -9010,7 +9023,10 @@ function bulkSignOff(jid,sid0,filt,o){o=o||{};
       if(!list.length&&!needSide)body.append(h("p",{class:"status"},q.trim()?"No cable matches \""+q.trim()+"\".":"✓ Every cable here is done at the "+enm));
       list.forEach(c=>{const on=pick.has(c.id),m=markOf(j,c.id,sid),hs=!m&&side!=="whole"&&endSigned(j,c,st,side),oth=!m&&side!=="whole"&&endSigned(j,c,st,side==="src"?"dst":"src");
         const dn=sdone(c);
-        body.append(h("button",{type:"button",class:"sbtn stepcab","aria-pressed":String(on),disabled:dn,style:dn?"opacity:.55":"",onclick:()=>{if(dn)return;on?pick.delete(c.id):pick.add(c.id);draw();}},
+        if(dn){body.append(h("div",{class:"sbtn stepcab",style:"display:flex;align-items:center;gap:8px;cursor:default"},h("span",{class:"tick","aria-hidden":"true",style:"color:var(--ok,#16a34a)"},"✓"),
+          h("span",{style:"min-width:0;flex:1;text-align:left"},h("strong",{style:"display:block"},c.name),h("small",{style:"display:block;font-weight:400;color:var(--muted)"},[ftypeOf(j,c)?"🔌 "+ftypeOf(j,c):"",rowOf(c),m?"done both ends":"done at the "+enm,markWhoTxt(j,c.id,sid)].filter(Boolean).join(" · "))),
+          h("button",{type:"button",class:"btn ghost small",style:"flex:none",onclick:async()=>{if(await undoEnd(jid,c.id,sid,side))setTimeout(draw,300);}},"↩ Undo")));return;}
+        body.append(h("button",{type:"button",class:"sbtn stepcab","aria-pressed":String(on),onclick:()=>{on?pick.delete(c.id):pick.add(c.id);draw();}},
           h("span",{class:"tick","aria-hidden":"true"},dn?"✓":on?"☑":"☐"),
           h("span",{style:"min-width:0;text-align:left"},h("strong",{style:"display:block"},c.name),
             h("small",{style:"display:block;font-weight:400;color:var(--muted);overflow-wrap:anywhere"},[ftypeOf(j,c)?"🔌 "+ftypeOf(j,c):"",rowOf(c),c.from&&c.to?c.from+" → "+c.to:(c.to||c.from||""),m?"✓ already "+st.name.toLowerCase()+" both ends":hs?"✓ already done at the "+enm:oth?"other end done ✓":""].filter(Boolean).join(" · ")))));});
