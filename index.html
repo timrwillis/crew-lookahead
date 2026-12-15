@@ -8959,41 +8959,48 @@ function bulkSignOff(jid,sid0,filt,o){o=o||{};
       const dIn=h("input",{type:"date",value:when,max:TODAY(),"aria-label":"Day it was done",style:"font:inherit;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)"});
       dIn.addEventListener("change",()=>{when=dIn.value||TODAY();});
       pop.append(h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("span",{class:"flabel",style:"margin:0"},"Day it was done"),dIn));
-      const pool0=fvCabs(j,filt?cs.filter(filt):cs),pool=pool0.filter(c=>(!ft||ftypeOf(j,c)===ft)&&(!cabF||c.rack===cabF)&&(!sysF||(c.type||"")===sysF)),sdone=c=>side==="whole"?!!markOf(j,c.id,sid):endSigned(j,c,st,side)||!!markOf(j,c.id,sid);
-      const list=pool.filter(c=>cableMatch(j,c,q)&&(showAll||!sdone(c)||pick.has(c.id)));
-      const left=pool.filter(c=>!sdone(c)).length;
+      /* Dec 15 (Tim: "I want to know what is left to be terminated on that side… I should not have to choose a cable that is already terminated on that side") */
+      const needSide=stepEnds(j,st).length===2&&!side,enm=side==="whole"?"both ends":side?endNamesOf(j)[side]+" end":"";
+      const pool0=needSide?[]:fvCabs(j,filt?cs.filter(filt):cs),pool=pool0.filter(c=>(!ft||ftypeOf(j,c)===ft)&&(!cabF||c.rack===cabF)&&(!sysF||(c.type||"")===sysF)),sdone=c=>side==="whole"?!!markOf(j,c.id,sid):endSigned(j,c,st,side)||!!markOf(j,c.id,sid);
+      [...pick].forEach(id=>{const c=cs.find(x=>x.id===id);if(!c||sdone(c))pick.delete(id);});
+      const list=pool.filter(c=>cableMatch(j,c,q)&&(showAll||!sdone(c)));
+      const left=pool.filter(c=>!sdone(c)).length,doneN=pool.length-left;
       if(ftAny(j)){const base=filt?cs.filter(filt):cs,kinds=ftNames(j).filter(n=>base.some(c=>ftypeOf(j,c)===n));if(kinds.length)pop.append(h("div",{class:"chips",style:"gap:6px;align-items:center"},h("span",{class:"status"},"Field end:"),
         h("button",{type:"button",class:"chipbtn","aria-pressed":String(!ft),onclick:()=>{ft="";pick.clear();draw();}},"Any"),kinds.map(n=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(ft===n),onclick:()=>{ft=n;pick.clear();draw();}},"🔌 "+n+" ("+base.filter(c=>ftypeOf(j,c)===n).length+")"))));}
-      pop.append(h("div",{class:"flabel"},"Cables ("+pick.size+" picked)"),qIn,
+      if(needSide)pop.append(h("div",{class:"panel",style:"padding:12px;border:2px dashed var(--accent);text-align:center;font-weight:600"},"👆 Pick the "+endNamesOf(j).src+" end or the "+endNamesOf(j).dst+" end first.",h("div",{class:"status",style:"font-weight:400;margin-top:4px"},"Then you'll only see the cables that still need terminating on that end.")));
+      else{const openL=list.filter(c=>!sdone(c));
+      pop.append(h("div",{class:"flabel"},"Cables ("+pick.size+" picked)"),
+        h("div",{style:"font-weight:700;font-size:1.05rem"},left?"✍ "+left+" left to "+st.name.toLowerCase()+" at the "+enm:"✓ Nothing left at the "+enm,h("small",{class:"status",style:"font-weight:400"},doneN?" · "+doneN+" already done there":"")),qIn,
         h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},
-          h("div",{class:"seg-ctl"},[[false,"Not done ("+left+")"],[true,"All ("+pool.length+")"]].map(([k,l])=>h("button",{type:"button","aria-pressed":String(showAll===k),onclick:()=>{showAll=k;draw();}},l))),
-          list.length?h("button",{type:"button",class:"linkbtn",onclick:()=>{const all=list.every(c=>pick.has(c.id));list.forEach(c=>all?pick.delete(c.id):pick.add(c.id));draw();}},list.every(c=>pick.has(c.id))?"Unpick these":"Pick all shown"):null));
+          h("div",{class:"seg-ctl"},[[false,"Still to do ("+left+")"],[true,"Show done too ("+pool.length+")"]].map(([k,l])=>h("button",{type:"button","aria-pressed":String(showAll===k),onclick:()=>{showAll=k;draw();}},l))),
+          openL.length?h("button",{type:"button",class:"linkbtn",onclick:()=>{const all=openL.every(c=>pick.has(c.id));openL.forEach(c=>all?pick.delete(c.id):pick.add(c.id));draw();}},openL.every(c=>pick.has(c.id))?"Unpick these":"Pick all "+openL.length+" shown"):null));}
       /* Dec 12: cabinet filter (mass terminations happen a cabinet / patch panel at a time) */
       {const cabs=[...new Set(pool0.map(c=>c.rack).filter(Boolean))].sort(natCmp);if(cabF&&!cabs.includes(cabF))cabF="";
         if(cabs.length>1&&cabs.length<=40)pop.append(h("div",{class:"chips",style:"gap:6px;align-items:center"},h("span",{class:"status"},"Cabinet:"),
           h("button",{type:"button",class:"chipbtn","aria-pressed":String(!cabF),onclick:()=>{cabF="";draw();}},"All"),
-          cabs.map(k=>{const n=pool0.filter(c=>c.rack===k&&(!ft||ftypeOf(j,c)===ft)&&(!sysF||(c.type||"")===sysF)&&(showAll||!sdone(c))).length;return h("button",{type:"button",class:"chipbtn","aria-pressed":String(cabF===k),onclick:()=>{cabF=cabF===k?"":k;draw();}},k+" ("+n+")");})));}
+          cabs.map(k=>{const n=pool0.filter(c=>c.rack===k&&(!ft||ftypeOf(j,c)===ft)&&(!sysF||(c.type||"")===sysF)&&!sdone(c)).length;return h("button",{type:"button",class:"chipbtn","aria-pressed":String(cabF===k),onclick:()=>{cabF=cabF===k?"":k;draw();}},k+" ("+n+")");})));}
       {const syss=[...new Set(pool0.filter(c=>!cabF||c.rack===cabF).map(c=>c.type||"").filter(Boolean))].sort(natCmp);if(sysF&&!syss.includes(sysF))sysF="";
         if(syss.length>1)pop.append(h("div",{class:"chips",style:"gap:6px;align-items:center"},h("span",{class:"status"},"System:"),
           h("button",{type:"button",class:"chipbtn","aria-pressed":String(!sysF),onclick:()=>{sysF="";draw();}},"All"),
-          syss.map(k=>{const n=pool0.filter(c=>(c.type||"")===k&&(!cabF||c.rack===cabF)&&(!ft||ftypeOf(j,c)===ft)&&(showAll||!sdone(c))).length;return h("button",{type:"button",class:"chipbtn","aria-pressed":String(sysF===k),onclick:()=>{sysF=sysF===k?"":k;draw();}},k+" ("+n+")");})));}
+          syss.map(k=>{const n=pool0.filter(c=>(c.type||"")===k&&(!cabF||c.rack===cabF)&&(!ft||ftypeOf(j,c)===ft)&&!sdone(c)).length;return h("button",{type:"button",class:"chipbtn","aria-pressed":String(sysF===k),onclick:()=>{sysF=sysF===k?"":k;draw();}},k+" ("+n+")");})));}
       /* whole pulls in one tap */
       {const pl=[...new Set(pool.filter(c=>c.pull).map(c=>c.pull))].sort(natCmp);
-        if(pl.length)pop.append(h("div",{class:"chips",style:"gap:6px;align-items:center"},h("span",{class:"status"},"Whole pull:"),pl.map(pk=>{const gl=pool.filter(c=>c.pull===pk&&(showAll||!sdone(c))),all=gl.length&&gl.every(c=>pick.has(c.id));
+        if(pl.length)pop.append(h("div",{class:"chips",style:"gap:6px;align-items:center"},h("span",{class:"status"},"Whole pull:"),pl.map(pk=>{const gl=pool.filter(c=>c.pull===pk&&!sdone(c)),all=gl.length&&gl.every(c=>pick.has(c.id));
           return h("button",{type:"button",class:"chipbtn","aria-pressed":String(!!all),disabled:!gl.length,onclick:()=>{gl.forEach(c=>all?pick.delete(c.id):pick.add(c.id));draw();}},pullShort({pull:pk})+" ("+gl.length+")");})));}
       /* Dec 12 (Tim: "drop down box to drop down box… select any cable from the current list in both and mark off all the ones in between") */
       if(list.length>2){const opt=(sel)=>h("select",{class:"rgsel","aria-label":sel?"Last cable":"First cable"},list.map((c,ix)=>h("option",{value:String(ix),selected:sel?ix===list.length-1:ix===0},c.name)));
         const a1=opt(false),b1=opt(true),go=h("button",{type:"button",class:"btn small"},"Pick these");
-        const cnt=()=>{const x=+a1.value,y=+b1.value;go.textContent="Pick "+(Math.abs(y-x)+1);};a1.addEventListener("change",cnt);b1.addEventListener("change",cnt);cnt();
-        go.addEventListener("click",()=>{const x=+a1.value,y=+b1.value;list.slice(Math.min(x,y),Math.max(x,y)+1).forEach(c=>pick.add(c.id));draw();});
+        const cnt=()=>{const x=+a1.value,y=+b1.value,n=list.slice(Math.min(x,y),Math.max(x,y)+1).filter(c=>!sdone(c)).length;go.textContent="Pick "+n;go.disabled=!n;};a1.addEventListener("change",cnt);b1.addEventListener("change",cnt);cnt();
+        go.addEventListener("click",()=>{const x=+a1.value,y=+b1.value;list.slice(Math.min(x,y),Math.max(x,y)+1).filter(c=>!sdone(c)).forEach(c=>pick.add(c.id));draw();});
         pop.append(h("div",{class:"rgrow"},h("span",{class:"status"},"From"),a1,h("span",{class:"status"},"to"),b1,go));}
       const body=h("div",{style:"display:flex;flex-direction:column;gap:6px"});
-      if(!list.length)body.append(h("p",{class:"status"},q.trim()?"No cable matches \""+q.trim()+"\".":"Every cable has "+st.name+" done ✓"));
+      if(!list.length&&!needSide)body.append(h("p",{class:"status"},q.trim()?"No cable matches \""+q.trim()+"\".":"✓ Every cable here is done at the "+enm));
       list.forEach(c=>{const on=pick.has(c.id),m=markOf(j,c.id,sid),hs=!m&&side!=="whole"&&endSigned(j,c,st,side),oth=!m&&side!=="whole"&&endSigned(j,c,st,side==="src"?"dst":"src");
-        body.append(h("button",{type:"button",class:"sbtn stepcab","aria-pressed":String(on),onclick:()=>{on?pick.delete(c.id):pick.add(c.id);draw();}},
-          h("span",{class:"tick","aria-hidden":"true"},on?"☑":"☐"),
+        const dn=sdone(c);
+        body.append(h("button",{type:"button",class:"sbtn stepcab","aria-pressed":String(on),disabled:dn,style:dn?"opacity:.55":"",onclick:()=>{if(dn)return;on?pick.delete(c.id):pick.add(c.id);draw();}},
+          h("span",{class:"tick","aria-hidden":"true"},dn?"✓":on?"☑":"☐"),
           h("span",{style:"min-width:0;text-align:left"},h("strong",{style:"display:block"},c.name),
-            h("small",{style:"display:block;font-weight:400;color:var(--muted);overflow-wrap:anywhere"},[ftypeOf(j,c)?"🔌 "+ftypeOf(j,c):"",rowOf(c),c.from&&c.to?c.from+" → "+c.to:(c.to||c.from||""),m?"already "+st.name.toLowerCase():hs?"this end already signed":oth?"other end signed ✓":""].filter(Boolean).join(" · ")))));});
+            h("small",{style:"display:block;font-weight:400;color:var(--muted);overflow-wrap:anywhere"},[ftypeOf(j,c)?"🔌 "+ftypeOf(j,c):"",rowOf(c),c.from&&c.to?c.from+" → "+c.to:(c.to||c.from||""),m?"✓ already "+st.name.toLowerCase()+" both ends":hs?"✓ already done at the "+enm:oth?"other end done ✓":""].filter(Boolean).join(" · ")))));});
       pop.append(body);
       const nIn=h("input",{type:"text",class:"full-in",placeholder:"Note for all of them (optional)",value:note});nIn.addEventListener("input",()=>note=nIn.value);
       pop.append(nIn,h("div",{style:"display:flex;gap:8px;flex-wrap:wrap;position:sticky;bottom:-16px;background:var(--panel);padding:8px 0"},
