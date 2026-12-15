@@ -9834,7 +9834,11 @@ function cableEditor(j,pre){
     const toks=v=>String(v||"").toLowerCase().split(/[^a-z0-9.]+/).filter(Boolean),num=v=>(String(v||"").match(/\d+(?:\.\d+)+|\d+/g)||[]).join(" ");
     recs.forEach(r=>{const v=String(r.rack||"").trim();if(!v||have.includes(v))return;const lv=v.toLowerCase();
       let m=have.filter(c=>c.toLowerCase()===lv);if(!m.length)m=have.filter(c=>toks(c).includes(lv)||toks(v).every(t=>toks(c).includes(t)));
-      if(m.length!==1&&num(v))m=have.filter(c=>num(c)===num(v));if(m.length===1){r.rack=m[0];n++;}});return n;};
+      if(m.length!==1&&num(v))m=have.filter(c=>num(c)===num(v));if(m.length===1){r.rack=m[0];n++;}});
+    /* jobs whose cables use the Source Location as the cabinet: an imported cable with a cabinet but no source gets the cabinet as its source */
+    const wr=cables.filter(c=>c.rack),same=wr.filter(c=>String(c.from||"").trim()===c.rack).length;
+    if(wr.length&&same>=wr.length*0.6)recs.forEach(r=>{if(r.rack&&!String(r.from||"").trim())r.from=r.rack;});
+    return n;};
   const addRecs=(recs,replace)=>{const snapped=snapRacks(recs);if(snapped)setTimeout(()=>toast(snapped+" cable"+(snapped>1?"s":"")+" put in the job's matching cabinet"),1200);
     const oldId=new Map(cables.map(c=>[c.name,c.id]));if(replace)cables=[];const byName=new Map(cables.map(c=>[c.name,c]));let add=0,upd=0;
     recs.forEach(r=>{const name=(r.name||"").trim();if(!name)return;const ex=byName.get(name);if(r.tagOnly&&!ex)return;const data={};["rack","pull","len","type","from","to","note","sheet","tag"].forEach(k=>{if(r[k]!=null&&String(r[k]).trim()!=="")data[k]=String(r[k]).trim();});if(Array.isArray(r.label))data.label=r.label.slice();if(r.extra&&typeof r.extra==="object")data.extra=Object.assign({},(ex&&ex.extra)||{},r.extra);
