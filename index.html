@@ -6865,12 +6865,25 @@ function importerBox(fields,onRows,opts){opts=opts||{};
     if(opts.keepExtra&&map.rack==null&&map.from!=null)map.rack=map.from;
     if(map[fields[0].k]==null&&!hasHdr){const li=rows[0].findIndex(x=>LABEL_RE.test(String(x).trim()));map[fields[0].k]=li>=0?li:0;}
     const sels={};
-    out.append(h("label",{class:"check",for:"impHdr",style:"text-transform:none;letter-spacing:0"},hdr,"First row is column names"),
-      h("div",{class:"flabel"},"Match the columns ("+body.length+" rows found)"),
-      h("div",{class:"mapgrid"},fields.map(f=>{const sel=h("select",{id:"map-"+f.k,"aria-label":f.l},h("option",{value:""},"— skip —"),head.map((x,i)=>h("option",{value:String(i),selected:map[f.k]===i},x||("Column "+(i+1)))));sels[f.k]=sel;
-        return h("div",{class:"field"},h("label",{for:"map-"+f.k},f.l),sel);})),
+    /* Dec 15 (Tim: "hard to understand what it's asking"): say in plain words what each row becomes; the column pickers sit behind "Change" */
+    const exNames=new Set(typeof opts.existingCables==="function"?opts.existingCables().map(c=>c.name):[]);
+    const pv=h("div",{}),upd=h("input",{type:"checkbox",id:"impUpd"});
+    const nameOf={name:"Cable ID",rack:"Cabinet",from:"Device / Source",to:"Destination",type:"System",pull:"Pull",len:"Length",note:"Notes"};
+    const drawPv=()=>{pv.textContent="";const ix=k=>sels[k]&&sels[k].value!==""?+sels[k].value:null,cols=["name","rack","type","from","to"].filter(k=>ix(k)!=null);
+      const rs=body.filter(r=>ix("name")!=null&&String(r[ix("name")]||"").trim());const old=rs.filter(r=>exNames.has(String(r[ix("name")]).trim())).length;
+      pv.append(h("p",{style:"margin:0;font-weight:600"},(rs.length-old)+" new cable"+(rs.length-old===1?"":"s")+(old?" · "+old+" already on the job":"")),
+        h("div",{class:"preview",style:"max-height:260px"},h("table",{},h("tr",{style:"font-weight:600"},cols.map(k=>h("td",{},nameOf[k]||k)),exNames.size?h("td",{},""):null),
+          rs.slice(0,40).map(r=>h("tr",{style:exNames.has(String(r[ix("name")]).trim())?"opacity:.55":""},cols.map(k=>h("td",{},String(r[ix(k)]||""))),exNames.size?h("td",{class:"status"},exNames.has(String(r[ix("name")]).trim())?"already on the job":"new"):null)))),
+        rs.length>40?h("p",{class:"status",style:"margin:0"},"…and "+(rs.length-40)+" more"):null);};
+    const mapEl=h("div",{class:"mapgrid"},fields.map(f=>{const sel=h("select",{id:"map-"+f.k,"aria-label":f.l},h("option",{value:""},"— skip —"),head.map((x,i)=>h("option",{value:String(i),selected:map[f.k]===i},x||("Column "+(i+1)))));sels[f.k]=sel;sel.addEventListener("change",drawPv);
+        return h("div",{class:"field"},h("label",{for:"map-"+f.k},f.l),sel);}));
+    drawPv();
+    out.append(pv,
+      exNames.size?h("label",{class:"check",for:"impUpd",style:"text-transform:none;letter-spacing:0"},upd,"Also update the ones already on the job (off = they're left exactly as they are)"):null,
+      h("details",{},h("summary",{class:"status",style:"cursor:pointer"},"Columns look wrong? Change which column is which"),
+        h("label",{class:"check",for:"impHdr",style:"text-transform:none;letter-spacing:0"},hdr,"First row is column names"),mapEl),
       flags?photoCheck(body.length):null,
-      h("div",{class:"preview",style:flags?"max-height:340px":""},h("table",{},[head,...(flags?body:body.slice(0,5))].map((r,ri)=>h("tr",{style:ri===0&&hasHdr?"font-weight:600":""},r.map((c,ci)=>h("td",{style:flags&&flags.has((hasHdr?ri:ri+1)+","+ci)?"background:#fff3b0;color:#222":""},c)))))),
+      !flags?null:h("div",{class:"preview",style:flags?"max-height:340px":""},h("table",{},[head,...(flags?body:body.slice(0,5))].map((r,ri)=>h("tr",{style:ri===0&&hasHdr?"font-weight:600":""},r.map((c,ci)=>h("td",{style:flags&&flags.has((hasHdr?ri:ri+1)+","+ci)?"background:#fff3b0;color:#222":""},c)))))),
       h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},h("button",{type:"button",class:"btn small",onclick:()=>{
         const idx={};fields.forEach(f=>{const v=sels[f.k].value;if(v!=="")idx[f.k]=+v;});
         if(idx[fields[0].k]==null){toast("Pick which column is the "+fields[0].l+".");return;}
@@ -6878,7 +6891,7 @@ function importerBox(fields,onRows,opts){opts=opts||{};
         const recs=body.map(r=>{const o={};for(const k in idx)o[k]=(r[idx[k]]||"").trim();
           if(opts.keepExtra&&hasHdr){const ex={};head.forEach((hn,i)=>{const nm=String(hn||"").replace(/[.~*\[\]`]/g," ").replace(/^_+|_+$/g,"").replace(/\s+/g," ").trim(),v=String(r[i]||"").trim();if(nm&&v&&!usedIx.has(i))ex[nm]=v;});if(Object.keys(ex).length)o.extra=ex;}
           return o;}).filter(o=>o[fields[0].k]);
-        onRows(recs);rows=[];flags=null;out.textContent="";paste.value="";file.value="";}},opts.go||"Import these rows")));}
+        onRows(recs,{update:upd.checked});rows=[];flags=null;out.textContent="";paste.value="";file.value="";}},opts.go||"Import these rows")));}
   hdr.addEventListener("change",draw);
   paste.addEventListener("input",()=>{const t=paste.value;if(t.trim())useRows(parseDelimited(t));});
   /* photos / screenshots of a cable list, read on this device */
@@ -6893,8 +6906,8 @@ function importerBox(fields,onRows,opts){opts=opts||{};
   /* fiber run-sheet screenshots → labels + cables in one go (shotLabelsBox) */
   const slWrap=h("div",{hidden:true,class:"panel",style:"padding:10px"});
   const pkWrap=h("div",{hidden:true,class:"panel",style:"padding:10px"});
-  const pkBtn=h("button",{type:"button",class:"btn ghost small",onclick:()=>{if(!pkWrap.firstChild)pkWrap.append(jobPacketBox({canReplace:opts.canReplace,existing:opts.existing,onCables:(cs,o2)=>{onRows(cs,o2);pkWrap.hidden=true;}}));pkWrap.hidden=!pkWrap.hidden;slWrap.hidden=true;}},"📦 Job packet: print + run sheets + more");
-  const slBtn=h("button",{type:"button",class:"btn ghost small",onclick:()=>{if(!slWrap.firstChild)slWrap.append(shotLabelsBox({canReplace:opts.canReplace,existing:opts.existing,existingCables:opts.existingCables,onCables:(cs,o2)=>{onRows(cs,o2);slWrap.hidden=true;}}));slWrap.hidden=!slWrap.hidden;}},"🏷 Fiber run-sheet screenshots (labels + cables)");
+  const pkBtn=h("button",{type:"button",class:"btn ghost small",onclick:()=>{if(!pkWrap.firstChild)pkWrap.append(jobPacketBox({canReplace:opts.canReplace,existing:opts.existing,onCables:(cs,o2)=>{onRows(cs,Object.assign({update:true},o2));pkWrap.hidden=true;}}));pkWrap.hidden=!pkWrap.hidden;slWrap.hidden=true;}},"📦 Job packet: print + run sheets + more");
+  const slBtn=h("button",{type:"button",class:"btn ghost small",onclick:()=>{if(!slWrap.firstChild)slWrap.append(shotLabelsBox({canReplace:opts.canReplace,existing:opts.existing,existingCables:opts.existingCables,onCables:(cs,o2)=>{onRows(cs,Object.assign({update:true},o2));slWrap.hidden=true;}}));slWrap.hidden=!slWrap.hidden;}},"🏷 Fiber run-sheet screenshots (labels + cables)");
   phIn.addEventListener("change",async()=>{const fs=[...phIn.files];phIn.value="";if(!fs.length)return;phBtn.disabled=true;
     try{photoUrls.forEach(u=>URL.revokeObjectURL(u));photoUrls=fs.map(f=>URL.createObjectURL(f));
       const res=await photoTable(fs,t=>{phNote.textContent=t;});
@@ -9839,11 +9852,11 @@ function cableEditor(j,pre){
     const wr=cables.filter(c=>c.rack),same=wr.filter(c=>String(c.from||"").trim()===c.rack).length;
     if(wr.length&&same>=wr.length*0.6)recs.forEach(r=>{if(r.rack&&!String(r.from||"").trim())r.from=r.rack;});
     return n;};
-  const addRecs=(recs,replace)=>{const snapped=snapRacks(recs);if(snapped)setTimeout(()=>toast(snapped+" cable"+(snapped>1?"s":"")+" put in the job's matching cabinet"),1200);
+  const addRecs=(recs,replace,ao)=>{ao=ao||{};const snapped=snapRacks(recs);if(snapped)setTimeout(()=>toast(snapped+" cable"+(snapped>1?"s":"")+" put in the job's matching cabinet"),1200);
     const oldId=new Map(cables.map(c=>[c.name,c.id]));if(replace)cables=[];const byName=new Map(cables.map(c=>[c.name,c]));let add=0,upd=0;
-    recs.forEach(r=>{const name=(r.name||"").trim();if(!name)return;const ex=byName.get(name);if(r.tagOnly&&!ex)return;const data={};["rack","pull","len","type","from","to","note","sheet","tag"].forEach(k=>{if(r[k]!=null&&String(r[k]).trim()!=="")data[k]=String(r[k]).trim();});if(Array.isArray(r.label))data.label=r.label.slice();if(r.extra&&typeof r.extra==="object")data.extra=Object.assign({},(ex&&ex.extra)||{},r.extra);
-      if(ex){Object.assign(ex,data);upd++;}else{const c=Object.assign({id:(replace&&oldId.get(name))||nid("c"),name},data);cables.push(c);byName.set(name,c);add++;}});
-    drawCables();drawMat();toast((add?"Added "+add:"")+(add&&upd?", ":"")+(upd?"updated "+upd:"")+(add||upd?" cables":"Nothing new to add"));};
+    let kept=0;recs.forEach(r=>{const name=(r.name||"").trim();if(!name)return;const ex=byName.get(name);if(r.tagOnly&&!ex)return;const data={};["rack","pull","len","type","from","to","note","sheet","tag"].forEach(k=>{if(r[k]!=null&&String(r[k]).trim()!=="")data[k]=String(r[k]).trim();});if(Array.isArray(r.label))data.label=r.label.slice();if(r.extra&&typeof r.extra==="object")data.extra=Object.assign({},(ex&&ex.extra)||{},r.extra);
+      if(ex){if(ao.keepOld&&!replace){kept++;return;}Object.assign(ex,data);upd++;}else{const c=Object.assign({id:(replace&&oldId.get(name))||nid("c"),name},data);cables.push(c);byName.set(name,c);add++;}});
+    drawCables();drawMat();toast((add?"Added "+add:"")+(add&&upd?", ":"")+(upd?"updated "+upd:"")+(add||upd?" cables":"Nothing new to add")+(kept?" · "+kept+" already on the job, left as they were":""));};
   const paste=h("textarea",{id:"cbPaste",placeholder:"One cable per line, in pull order\ne.g.\nKNC3A-C12-001\nKNC3A-C12-002",style:"min-height:80px"});
   const rp=h("input",{id:"rgPre",placeholder:"Prefix, e.g. C12-"}),rf=h("input",{id:"rgFrom",type:"number",value:"1",inputmode:"numeric"}),rt=h("input",{id:"rgTo",type:"number",value:"48",inputmode:"numeric"});
   const genRange=()=>{const a=parseInt(rf.value),b=parseInt(rt.value);if(isNaN(a)||isNaN(b)||b<a||b-a>3000){toast("Check the From and To numbers.");return;}
@@ -9854,8 +9867,8 @@ function cableEditor(j,pre){
   const bv=h("input",{id:"bkVal",placeholder:"Value","aria-label":"Value"});
   const bulkApply=()=>{const a=Math.max(1,parseInt(bf.value)||1),b=Math.min(cables.length,parseInt(bt.value)||0);if(!cables.length||b<a){toast("Check the row numbers.");return;}
     for(let i=a-1;i<b;i++)cables[i][bk.value]=bv.value;drawCables();drawMat();toast("Set "+(b-a+1)+" cables");};
-  const impWrap=h("div",{hidden:true});impWrap.append(importerBox(CABLE_FIELDS,(recs,o2)=>{addRecs(recs,!!(o2&&o2.replace));impWrap.hidden=true;},{go:"Add these cables",keepExtra:true,photos:true,canReplace:true,existing:()=>cables.length,existingCables:()=>cables}));
-  const lwbWrap=h("div",{hidden:true});lwbWrap.append(labelWorkbookBox(j,(recs,syss)=>{syss.forEach(x=>{if(!sysOrder.includes(x))sysOrder.push(x);});drawSys();addRecs(recs,false);lwbWrap.hidden=true;}));
+  const impWrap=h("div",{hidden:true});impWrap.append(importerBox(CABLE_FIELDS,(recs,o2)=>{addRecs(recs,!!(o2&&o2.replace),{keepOld:!(o2&&o2.update)});impWrap.hidden=true;},{go:"Add these cables",keepExtra:true,photos:true,canReplace:true,existing:()=>cables.length,existingCables:()=>cables}));
+  const lwbWrap=h("div",{hidden:true});lwbWrap.append(labelWorkbookBox(j,(recs,syss,o2)=>{syss.forEach(x=>{if(!sysOrder.includes(x))sysOrder.push(x);});drawSys();addRecs(recs,false,{keepOld:!(o2&&o2.update)});lwbWrap.hidden=true;},()=>cables));
   const sysBox=h("div",{class:"chips",style:"gap:6px;align-items:center"});
   function drawSys(){sysBox.textContent="";sysOrder.forEach((x,i)=>sysBox.append(h("span",{class:"chip"},(i+1)+". "+x,
       h("button",{type:"button",class:"iconbtn","aria-label":"Pull "+x+" earlier",disabled:i===0,onclick:()=>{[sysOrder[i-1],sysOrder[i]]=[sysOrder[i],sysOrder[i-1]];drawSys();}},"↑"),
@@ -9914,7 +9927,7 @@ function cableEditor(j,pre){
    Cabinet goes in c.rack, system in c.type, device in c.from. A pull is c.pull = "1.14 BMS · Rows 1-19". */
 const SYS_ORDER_DEFAULT=["BMS","Cameras","WAPs"];
 const LABEL_RE=/^\d+(\.\d+)*-\d+(\.\d+)+$/;
-function sysName(raw){const t=String(raw||"").trim();if(/bms/i.test(t))return "BMS";if(/cam/i.test(t))return "Cameras";if(/wap|\bap\b|access/i.test(t))return "WAPs";return t.charAt(0).toUpperCase()+t.slice(1);}
+function sysName(raw){const t=String(raw||"").trim();if(/bms/i.test(t))return "BMS";if(/cam/i.test(t))return "Cameras";if(/access\s*control|\bdoors?\b|card\s*reader/i.test(t))return "Access Control";if(/wap|\bap\b|access/i.test(t))return "WAPs";return t.charAt(0).toUpperCase()+t.slice(1);}
 function sysOrderOf(j){return Array.isArray(j&&j.sysOrder)&&j.sysOrder.length?j.sysOrder:SYS_ORDER_DEFAULT;}
 const sysRank=(j,s)=>{const o=sysOrderOf(j),i=o.indexOf(s);return i<0?99:i;};
 const labelNum=n=>{const m=String(n||"").match(/(\d+)\s*$/);return m?parseInt(m[1],10):NaN;};
@@ -9935,7 +9948,10 @@ function mapWorkbook(wb,el){return new Promise(resolve=>{
     let port=hits.indexOf(Math.max(0,...hits));if(port<0||!hits[port])port=fill.indexOf(Math.max(0,...fill));port=Math.max(0,port);
     let other=-1;for(let i=0;i<ncol;i++)if(i!==port&&fill[i]>=Math.max(1,rows.length*.5)){other=i;break;}
     const m=sn.trim().match(/^([\d.]+)\s+(.+)$/),isLab=/label/i.test(sn);
-    const hdr=rows.length>1&&!LABEL_RE.test(rows[0][port]||"")&&hits[port]>0;
+    let hdr=rows.length>1&&!LABEL_RE.test(rows[0][port]||"")&&hits[port]>0;
+    /* Dec 15: a "Port #" / "Device" header row says which column is which, even when the ports are still blank (new devices get the next free port) */
+    const h0=(rows[0]||[]).map(x=>String(x||"").toLowerCase()),hp=h0.findIndex(x=>/port|label|cable\s*id/.test(x)),hd=h0.findIndex(x=>/device|camera|door|name|^to$|destination/.test(x));
+    if(rows.length&&hp>=0&&hd>=0&&hp!==hd&&!rows[0].some(x=>LABEL_RE.test(x||""))){hdr=true;port=hp;other=hd;}
     return {sn,rows,ncol,hdr,cabIn:!!rows.length&&!isLab,labIn:!!rows.length&&isLab,
       cab:m?m[1]:"",sys:m?sysName(m[2]):sn.trim(),port,dev:isLab?-1:other,
       match:port,l1:other>=0?other:port,l2:other>=0?port:-1};});
@@ -9943,7 +9959,8 @@ function mapWorkbook(wb,el){return new Promise(resolve=>{
   const box=h("div",{class:"stack",style:"gap:10px"});
   function build(){const recs=new Map(),labs=new Map(),sum={},warn=[];
     cfg.forEach(c=>{if(!c.cabIn)return;let wrong=0,dup=0;
-      c.rows.slice(c.hdr?1:0).forEach(r=>{const port=(r[c.port]||"").trim();if(!port)return;
+      c.rows.slice(c.hdr?1:0).forEach(r=>{const port=(r[c.port]||"").trim();
+        if(!port){const dv=c.dev>=0?(r[c.dev]||"").trim():"";if(dv&&c.cab){recs.set("\u0000"+c.sn+"|"+dv,{name:"",rack:c.cab,type:c.sys,sheet:c.sn.trim(),from:dv,needPort:true});const k=c.cab;sum[k]=sum[k]||{};sum[k][c.sys]=(sum[k][c.sys]||0)+1;}return;}
         if(c.cab&&LABEL_RE.test(port)&&port.split("-")[0]!==c.cab){wrong++;return;}
         if(recs.has(port)){dup++;return;}
         const o={name:port,rack:c.cab,type:c.sys,sheet:c.sn.trim()};const dv=c.dev>=0?(r[c.dev]||"").trim():"";if(dv)o.from=dv;recs.set(port,o);
@@ -10000,18 +10017,37 @@ function readLabelWorkbook(wb){const recs=new Map(),sum={},warn=[];
       sum[idf]=sum[idf]||{};sum[idf][sys]=(sum[idf][sys]||0)+(ex?0:1);});
     if(wrong)warn.push("“"+sn+"”: "+wrong+" label"+(wrong===1?"":"s")+" belong to a different cabinet, so they were left out. It may be a copy of another sheet.");});
   return {recs:[...recs.values()],sum,warn};}
-function labelWorkbookBox(j,onRecs){
+/* next free port per cabinet + system, following the job's own label pattern (1.16-1.835 → 1.16-1.836); devices already on the job are skipped */
+function lwbAssignPorts(recs,have){const used=new Set(have.map(c=>c.name)),devs=new Set();have.forEach(c=>{[c.name,c.from].forEach(v=>{if(v)devs.add(String(v).trim().toLowerCase());});});
+  const last=(cab,sys)=>{let best=null;const scan=list=>list.forEach(c=>{const m=String(c.name||"").match(/^(.*?)(\d+)$/);if(!m||!LABEL_RE.test(c.name))return;const n=+m[2];if(!best||n>best.n)best={pre:m[1],n,w:m[2].length};});
+    scan(have.filter(c=>c.rack===cab&&(c.type||"")===sys));if(!best)scan(have.filter(c=>c.rack===cab));return best;};
+  const nxt={},out=[],skip=[],noPort=[];
+  recs.forEach(r=>{if(!r.needPort){out.push(r);return;}const d=String(r.from||"").trim();if(devs.has(d.toLowerCase())){skip.push(d);return;}
+    const k=r.rack+"|"+r.type;if(!(k in nxt))nxt[k]=last(r.rack,r.type);const b=nxt[k];
+    if(!b){noPort.push(d);out.push(Object.assign({},r,{name:r.rack+" "+d,needPort:false,auto:true}));return;}
+    let n=b.n+1,nm;do{nm=b.pre+String(n).padStart(b.w,"0");n++;}while(used.has(nm));b.n=n-1;used.add(nm);devs.add(d.toLowerCase());
+    out.push(Object.assign({},r,{name:nm,needPort:false,auto:true}));});
+  return {recs:out,skip,noPort};}
+function labelWorkbookBox(j,onRecs,haveFn){
   const box=h("div",{class:"imp stack"}),file=h("input",{type:"file",id:"lwbFile",accept:".xlsx,.xls"}),out=h("div",{class:"stack"});
   file.addEventListener("change",async()=>{const f=file.files[0];if(!f)return;out.textContent="Reading…";
     try{await loadXLSX();const r=await mapWorkbook(XLSX.read(await f.arrayBuffer(),{type:"array"}),out);out.textContent="";
+      const have=typeof haveFn==="function"?haveFn():cablesOf(j),asg=lwbAssignPorts(r.recs,have);r.recs=asg.recs;
+      const exN=new Set(have.map(c=>c.name)),newN=r.recs.filter(x=>!x.tagOnly&&!exN.has(x.name)).length,oldN=r.recs.filter(x=>!x.tagOnly&&exN.has(x.name)).length,autoR=r.recs.filter(x=>x.auto);
+      const upd=h("input",{type:"checkbox",id:"lwbUpd"});
       if(!r.recs.length){out.append(h("p",{class:"err"},"No labels found. Each sheet should be named like “1.14 BMS” with one label per row."));return;}
       const syss=[...new Set(Object.values(r.sum).flatMap(o=>Object.keys(o)))].sort((a,b)=>sysRank(j,a)-sysRank(j,b));
       out.append(h("div",{class:"preview"},h("table",{},h("tr",{style:"font-weight:600"},h("td",{},"Cabinet"),syss.map(s=>h("td",{},s))),
         Object.keys(r.sum).sort(natCmp).map(idf=>h("tr",{},h("td",{},idf),syss.map(s=>h("td",{},String(r.sum[idf][s]||"–"))))))),
         ...r.warn.map(w=>h("p",{class:"status",style:"color:var(--over);margin:0"},"⚠ "+w)),
-        h("button",{type:"button",class:"btn small",onclick:()=>{onRecs(r.recs,syss);out.textContent="";file.value="";}},"Add these "+r.recs.filter(x=>!x.tagOnly).length+" cables"+(r.labN?" and "+r.labN+" print labels":"")));}
+        h("p",{style:"margin:0;font-weight:600"},newN+" new cable"+(newN===1?"":"s")+(oldN?" · "+oldN+" already on the job":"")+(asg.skip.length?" · "+asg.skip.length+" device"+(asg.skip.length===1?" is":"s are")+" already on the job, skipped":"")),
+        autoR.length?h("div",{class:"preview",style:"max-height:220px"},h("table",{},h("tr",{style:"font-weight:600"},h("td",{},"New port"),h("td",{},"Device"),h("td",{},"Cabinet · system")),autoR.map(x=>h("tr",{},h("td",{},x.name),h("td",{},x.from),h("td",{},x.rack+" · "+x.type))))):null,
+        asg.noPort.length?h("p",{class:"status",style:"margin:0;color:var(--over)"},"⚠ No ports in that cabinet yet to count from, so these use the device name as the cable ID: "+asg.noPort.join(", ")):null,
+        asg.skip.length?h("p",{class:"status",style:"margin:0"},"Skipped (already on the job): "+asg.skip.join(", ")):null,
+        oldN?h("label",{class:"check",for:"lwbUpd",style:"text-transform:none;letter-spacing:0"},upd,"Also update the ones already on the job (off = they're left exactly as they are)"):null,
+        h("button",{type:"button",class:"btn small",onclick:()=>{onRecs(r.recs,syss,{update:upd.checked});out.textContent="";file.value="";}},"Add these "+newN+" cables"+(r.labN?" and "+r.labN+" print labels":"")));}
     catch(e){out.textContent="";toast("Couldn't read that file. Save it as .xlsx and try again.");}});
-  box.append(h("p",{class:"status",style:"margin:0"},"One sheet per cabinet and system, like “1.14 BMS”. Next you'll pick the cable ID sheets and the print label sheets. Cables already on the job get updated, not doubled."),
+  box.append(h("p",{class:"status",style:"margin:0"},"One sheet per cabinet and system, like “1.14 BMS”, with a Port # column and a Device column. Leave Port # blank for new devices and they get the next free port in that cabinet. Cables already on the job are left alone unless you say so."),
     h("div",{class:"field"},h("label",{for:"lwbFile"},"Label workbook (.xlsx)"),file),out);
   return box;}
 
