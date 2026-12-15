@@ -9134,7 +9134,30 @@ function loadXlsx(){if(window.XLSX)return Promise.resolve(window.XLSX);if(xlsxLi
     sc.onload=()=>res(window.XLSX);sc.onerror=()=>{xlsxLib=null;rej(new Error("xlsx"));};document.head.append(sc);});return xlsxLib;}
 /* every row is a label: no header row, no blank rows; one column when line 2 is empty on every label */
 function labelRows(ls){ls=ls.filter(l=>l[0]||l[1]);if(ls.every(l=>!l[1]))return ls.map(l=>[l[0]]);if(ls.every(l=>!l[0]))return ls.map(l=>[l[1]]);return ls.map(l=>[l[0],l[1]]);}
+/* Dec 15 (Tim's KNC3A_CAM_WRAPS.xlsx, Cat6 only): one tab per cabinet + system, named like "1.4 CAMs" / "1.4 BMS" / "1.5 WAPs" / "1.1 AP labels".
+   Labels in port order, no header. Cameras (and any system with device names): A = device, B = port. BMS / WAPs: just the port.
+   WAPs with AP names also get "<cab> AP labels": A = AP name, B = port. A cable's own typed label lines win. */
+const isCat6Labels=j=>jobKindOf(j)==="cat6"||(cablesOf(j).length&&cablesOf(j).every(isPortCable));
+const c6Short=t=>/^cameras?$/i.test(t||"")?"CAMs":/^access control$/i.test(t||"")?"Doors":(t||"Cables");
+function cat6Tabs(j,list,keep){const groups=new Map();
+  list.forEach(c=>{const k=c.rack?c.rack+"\u0000"+(c.type||""):"\u0001";if(!groups.has(k))groups.set(k,{rack:c.rack||"",type:c.type||"",list:[]});groups.get(k).list.push(c);});
+  const out=[];
+  [...groups.values()].sort((A,B)=>(!A.rack)-(!B.rack)||natCmp(A.rack,B.rack)||sysRank(j,A.type)-sysRank(j,B.type)||natCmp(A.type,B.type)).forEach(g=>{
+    const ord=keep?g.list.slice():g.list.slice().sort((a,b)=>(labelNum(a.name)-labelNum(b.name))||natCmp(a.name,b.name));
+    if(!g.rack){out.push({name:"Other",rows:labelRows(ord.map(c=>labelLines(j,c)))});return;}
+    const own=c=>hasOwnLines(c)?[c.label[0]||"",c.label[1]||""]:null;
+    const portOnly=/^bms$/i.test(g.type)||/^waps?$/i.test(g.type)||!ord.some(c=>c.from);
+    let rows=ord.map(c=>{if(!portOnly&&own(c))return own(c);return portOnly?[c.name]:[c.from||"",c.name];});
+    rows=labelRows(rows.map(r=>r.length>1?r:[r[0],""]));
+    out.push({name:g.rack+" "+c6Short(g.type),rows});
+    if(/^waps?$/i.test(g.type)){const ap=ord.map(c=>own(c)||(c.from?[c.from,c.name]:null)).filter(Boolean);if(ap.length)out.push({name:g.rack+" AP labels",rows:labelRows(ap)});}});
+  return out.filter(t=>t.rows.length);}
+function addTabs(X,wb,tabs){const used=new Set();let n=0;
+  tabs.forEach(t=>{const ws=X.utils.aoa_to_sheet(t.rows);ws["!cols"]=t.rows[0].length>1?[{wch:26},{wch:26}]:[{wch:26}];
+    let nm=t.name.replace(/[\[\]:*?\/\\]/g," ").slice(0,31).trim()||"Sheet",n2=nm,i=2;while(used.has(n2))n2=nm.slice(0,28)+" "+i++;used.add(n2);X.utils.book_append_sheet(wb,ws,n2);n+=t.rows.length;});return n;}
 async function labelsExcel(j,cabs){try{const X=await loadXlsx();
+  if(isCat6Labels(j)){const tabs=cat6Tabs(j,cabs);if(!tabs.length){toast("No labels to put on the sheet");return;}const wb=X.utils.book_new(),n=addTabs(X,wb,tabs);
+    X.writeFile(wb,(j.name||"cables").replace(/[^\w\- ]+/g,"").trim()+" labels.xlsx");setupAuto(j,"labels");toast(n+" labels on "+tabs.length+" tab"+(tabs.length>1?"s":"")+" downloaded");return;}
   const rows=labelRows(cabs.map(c=>labelLines(j,c)));if(!rows.length){toast("No labels to put on the sheet");return;}
   const ws=X.utils.aoa_to_sheet(rows);ws["!cols"]=rows[0].length>1?[{wch:34},{wch:34}]:[{wch:34}];const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,"Labels");
   /* ODF ↔ CC labels: each end gets the inverse label, so add the flipped set as a 2nd tab */
@@ -9154,7 +9177,9 @@ async function pullLabelWorkbook(j,o){o=o||{};try{const X=await loadXlsx();if(!c
   const pick=o.keys?new Set(o.keys):null,wb=X.utils.book_new(),used=new Set();let nSheets=0,nLab=0;
   const add=(name,rows,two)=>{if(!rows.length)return;const ws=X.utils.aoa_to_sheet(rows);ws["!cols"]=two?[{wch:26},{wch:26}]:[{wch:26}];
     let nm=name.replace(/[\[\]:*?\/\\]/g," ").slice(0,31).trim()||"Sheet",n2=nm,i=2;while(used.has(n2))n2=nm.slice(0,28)+" "+i++;used.add(n2);X.utils.book_append_sheet(wb,ws,n2);nSheets++;nLab+=rows.length;};
-  pullLabelGroups(j).forEach(g=>{if(pick&&!pick.has(g.key))return;const ord=pullOrder(g.list,o.loose);if(!ord.length)return;
+  if(isCat6Labels(j)){const tabs=[];pullLabelGroups(j).forEach(g=>{if(pick&&!pick.has(g.key))return;const ord=pullOrder(g.list,o.loose);if(!ord.length)return;
+    cat6Tabs(j,ord,true).forEach(t=>tabs.push(t));});tabs.forEach(t=>add(t.name,t.rows,t.rows[0].length>1));}
+  else pullLabelGroups(j).forEach(g=>{if(pick&&!pick.has(g.key))return;const ord=pullOrder(g.list,o.loose);if(!ord.length)return;
     const fx=labelFmt(j);if(fx.l1||fx.l2){const rr=labelRows(ord.map(c=>labelLines(j,c)));add(g.key,rr,rr.length&&rr[0].length>1);return;}
     const portStyle=g.list.every(isPortCable);
     if(!portStyle){add(g.key,ord.map(c=>labelLines(j,c)),true);return;}
