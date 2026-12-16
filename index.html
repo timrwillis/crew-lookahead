@@ -1109,6 +1109,16 @@ button.mgall:hover{border-color:var(--accent);color:var(--accent)}.mgall.done{bo
 .fxparent{justify-self:start;font-size:.85rem}
 .stgline{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 0;font-size:.86rem}.stgnow{font-weight:700;color:var(--accent,#ff7a1a)}.stgnow.done{color:var(--good,#16a34a)}
 .stgwho{font-weight:600}.stgnow.blk{color:var(--over,#dc2626)}.stgblk{color:var(--over,#dc2626)!important;font-size:.8rem;font-weight:600}.stgchip.blk,.chipbtn.stgblkc{color:var(--over,#dc2626);border-color:var(--over,#dc2626)}.chipbtn.stgbehind{border-style:dashed}.mgb.blk{background:color-mix(in srgb,var(--over,#dc2626) 14%,transparent)}.stgskip{color:var(--over,#dc2626);font-size:.8rem}.stgchip{padding:2px 8px;border:1px solid var(--line);border-radius:999px;font-size:.8rem}.stgchip.done{color:var(--good,#16a34a)}
+.mgnext{display:block;margin-top:6px;width:100%;text-align:left;font:inherit;font-weight:700;font-size:.92rem;padding:9px 10px;border-radius:10px;border:2px solid var(--accent,#ff7a1a);background:transparent;color:var(--accent,#ff7a1a);cursor:pointer;min-height:44px}
+@media (min-width:700px){.mgnext{display:inline-block;width:auto;min-width:130px;min-height:36px;padding:5px 12px}}
+.mgnext.all{display:inline-block;width:auto;margin:6px 0 0;font-size:.85rem;min-height:38px;padding:6px 10px}
+.mgnext.scan{border-style:dashed}.mgnext.sign{border-color:var(--locked,#3b82f6);color:var(--locked,#3b82f6)}
+.mgnext:active{background:var(--accent,#ff7a1a);color:#fff}
+.endbtns{grid-template-columns:repeat(2,minmax(0,1fr))!important;max-width:100%}.endbtns .mgmass{min-width:0;white-space:normal;overflow-wrap:anywhere}.full.mg{grid-template-columns:minmax(0,1fr)}.full.mg>*{min-width:0}.mgbar{flex-wrap:wrap}.mgms{display:none}@media (max-width:560px){.mgmw{display:none}.mgms{display:inline}}
+.soquick{margin:12px 0 4px;display:grid;gap:6px}.soquick .sobtns{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.soquick .soq{min-height:54px;font-size:1.02rem;margin:0}
+.somore{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}.somore>summary{cursor:pointer;color:var(--muted);padding:6px 0;font-weight:600}
+@media (max-width:520px){.mgtools .btn,.mgtools button{padding:6px 10px;font-size:.88rem;min-height:38px}}
 .stgbar{padding:10px 12px;margin:8px 0}.stgsm{color:var(--accent,#ff7a1a)!important;font-weight:600}.mgb.stg{outline:2px solid var(--accent,#ff7a1a);outline-offset:-2px}
 .phrow>.stgline{padding:0 14px 0 52px}
 .rnfind{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.rnfind input{flex:1 1 160px;min-width:0}
@@ -2706,8 +2716,10 @@ let toolsOpen=false;
 function toolsBar(btns,redraw){btns=btns.filter(Boolean);let use={};try{use=JSON.parse(localStorage.getItem("cl_tooluse")||"{}");}catch(e){}
   const key=b=>b.textContent.replace(/[^A-Za-z ]/g,"").trim()||b.textContent;
   btns.forEach(b=>b.addEventListener("click",()=>{try{const u=JSON.parse(localStorage.getItem("cl_tooluse")||"{}");u[key(b)]=(u[key(b)]||0)+1;localStorage.setItem("cl_tooluse",JSON.stringify(u));}catch(e){}},{capture:true}));
-  if(btns.length<=4)return h("div",{class:"mgtools"},btns);
-  const ranked=btns.map((b,i)=>({b,i,n:use[key(b)]||0})).sort((a,c)=>(c.n-a.n)||(a.i-c.i)),front=ranked.slice(0,3).sort((a,c)=>a.i-c.i).map(x=>x.b),rest=ranked.slice(3).sort((a,c)=>a.i-c.i).map(x=>x.b);
+  /* Dec 16 (tech walk-through): on a phone only the single most-used tool stays up front, so the cables start higher on the screen */
+  const nFront=window.innerWidth<560?1:3;
+  if(btns.length<=(nFront===1?2:4))return h("div",{class:"mgtools"},btns);
+  const ranked=btns.map((b,i)=>({b,i,n:use[key(b)]||0})).sort((a,c)=>(c.n-a.n)||(a.i-c.i)),front=ranked.slice(0,nFront).sort((a,c)=>a.i-c.i).map(x=>x.b),rest=ranked.slice(nFront).sort((a,c)=>a.i-c.i).map(x=>x.b);
   const more=h("div",{class:"mgtools",hidden:!toolsOpen},rest);
   const tb=h("button",{type:"button",class:"btn ghost small","aria-expanded":String(toolsOpen),onclick:()=>{toolsOpen=!toolsOpen;more.hidden=!toolsOpen;tb.setAttribute("aria-expanded",String(toolsOpen));tb.textContent=(toolsOpen?"▾ ":"🧰 ")+"Tools ("+rest.length+")";}},(toolsOpen?"▾ ":"🧰 ")+"Tools ("+rest.length+")");
   return h("div",{class:"stack",style:"gap:6px"},h("div",{class:"mgtools"},front,tb),more);}
@@ -5037,7 +5049,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
           ftNames(job()).filter(n=>cablesOf(job()).some(c=>ftypeOf(job(),c)===n)).map(n=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(mgF.ft===n),onclick:()=>{mgF.ft=mgF.ft===n?"":n;drawHead();drawTable();}},"🔌 "+n+" ("+cablesOf(job()).filter(c=>ftypeOf(job(),c)===n).length+")"))):null,
         racks.length>1?h("div",{class:"chips mgcabs"},h("button",{type:"button",class:"chipbtn","aria-pressed":String(!mgF.cab),onclick:()=>{mgF.cab="";drawHead();drawTable();}},"All"),
           racks.map(r=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(mgF.cab===r),onclick:()=>{mgF.cab=r;drawHead();drawTable();}},r))):null),
-      CAN_POST()&&!isRackJob(j)&&termStepOf(j)?(stepEnds(j,termStepOf(j)).length===2?h("div",{class:"endbtns"},[["src","🗄"],["dst","🔌"]].map(([k,ic])=>h("button",{type:"button",class:"btn small mgmass",onclick:()=>{closeSheet();setTimeout(()=>massTerm(jid,k,null,mgF.cab||""),60);}},ic+" Mass terminate · "+endNamesOf(j)[k]+" end")))
+      CAN_POST()&&!isRackJob(j)&&termStepOf(j)?(stepEnds(j,termStepOf(j)).length===2?h("div",{class:"endbtns"},[["src","🗄"],["dst","🔌"]].map(([k,ic])=>h("button",{type:"button",class:"btn small mgmass",onclick:()=>{closeSheet();setTimeout(()=>massTerm(jid,k,null,mgF.cab||""),60);}},ic+" ",h("span",{class:"mgmw"},"Mass terminate · "),h("span",{class:"mgms"},"Terminate · "),endNamesOf(j)[k]+" end")))
         :h("button",{type:"button",class:"btn small mgmass",onclick:()=>{closeSheet();setTimeout(()=>massTerm(jid,"",null,mgF.cab||""),60);}},"✍ Mass terminate")):null,
       termFixBar(j),
       toolsBar([
@@ -5085,17 +5097,25 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
     const cell=(c,st)=>{const m=markOf(j,c.id,st.id),parts=partsOf(j,c.id,st.id),isScan=scanSet.has(st.id),isBulk=bulk.has(st.id)||isSplit(st);
       const cls="mgb"+(m?" done":parts.length?" part":"")+(isScan?" scan":"")+(st.id===focus?" focus":"")+(!m&&stageOf(j,c)===st?" stg":"")+(!m&&blkOf(j,c.id)[st.id]?" blk":"");
       const tip=m?st.name+" ✓ "+who(m):parts.length?st.name+": "+parts.map(p=>([].concat(p.what||[]).join(", ")||"part")+" by "+(p.techId?(techById(p.techId)||{}).name||who(p):who(p))).join(" · "):st.name+(isScan?" · scan to check off":"");
-      return h("td",{},h("button",{type:"button",class:cls,title:tip,"aria-label":c.name+" "+tip,disabled:!can&&!m&&!parts.length,onclick:async()=>{const jj=job();
+      return h("td",{},h("button",{type:"button",class:cls,title:tip,"aria-label":c.name+" "+tip,disabled:!can&&!m&&!parts.length,onclick:()=>tapCell(c,st,tip)},
+        m?(isScan?"✓":"✓"):parts.length?"½":isScan?"📷":blkOf(j,c.id)[st.id]?"🚧":""));};
+    /* Dec 16 (tech walk-through): one tap action shared by the grid boxes and the "next step" button under each cable */
+    const tapCell=async(c,st,tip)=>{const jj=job(),m=markOf(jj,c.id,st.id),isScan=scanSet.has(st.id),isBulk=bulk.has(st.id)||isSplit(st);tip=tip||st.name;
           if(isScan){if(!m&&can){const sC=scanStepFor(jj,"cable"),sS=scanStepFor(jj,"src"),sD=scanStepFor(jj,"dst");
               await scanPickedCable(jid,c,st.id===sC?"cable":sS===sD?"":st.id===sS?"src":st.id===sD?"dst":"");drawTable();return;}
             closeSheet();setTimeout(()=>ckSheet(jid,c.id),60);return;}
           if(isBulk){signOff(jid,c.id,st.id);return;}
           if(!can){toast(tip);return;}
           if(m){if(!confirm(st.name+" · "+c.name+"\n\nChecked off by "+who(m)+".\n\nUndo it?"))return;await setMarks(jj,[[c.id,st.id]],false);}
-          else await setMarks(jj,[[c.id,st.id]],true);}},
-        m?(isScan?"✓":"✓"):parts.length?"½":isScan?"📷":blkOf(j,c.id)[st.id]?"🚧":""));};
+          else{await setMarks(jj,[[c.id,st.id]],true);toast("✓ "+st.name+" · "+c.name);}};
+    const nextBtn=c=>{const st=stageOf(j,c);if(!st||!can||!ss.includes(st))return null;const isScan=scanSet.has(st.id),isBulk=bulk.has(st.id)||isSplit(st);
+      return h("button",{type:"button",class:"mgnext"+(isScan?" scan":isBulk?" sign":""),title:(isScan?"Scan: ":isBulk?"Sign off: ":"Check off: ")+st.name+" on "+c.name,onclick:()=>tapCell(c,st)},(isScan?"📷 ":isBulk?"✍ ":"✓ ")+st.name);};
     groups.forEach((list,rack)=>{
-      if((gcol&&(groups.size>1||rack))||groups.size===1){const tr=h("tr",{class:"mggrp"},h("th",{class:"mgc0"},h("span",{},rack||gnone||("All "+(isRackJob(j)?"racks":"cables"))),h("small",{},list.filter(c=>ss.every(st=>markOf(j,c.id,st.id))).length+"/"+list.length+" done")));
+      if((gcol&&(groups.size>1||rack))||groups.size===1){const gst=(()=>{const open=list.map(c=>stageOf(j,c)).filter(Boolean);if(open.length<2||!can)return null;const st=open[0];if(!open.every(x=>x===st)||!ss.includes(st)||scanSet.has(st.id)||bulk.has(st.id)||isSplit(st))return null;return {st,n:open.length};})();
+        const tr=h("tr",{class:"mggrp"},h("th",{class:"mgc0"},h("span",{},rack||gnone||("All "+(isRackJob(j)?"racks":"cables"))),h("small",{},list.filter(c=>ss.every(st=>markOf(j,c.id,st.id))).length+"/"+list.length+" done"),
+          gst?h("button",{type:"button",class:"mgnext all",title:"Check off "+gst.st.name+" on all "+gst.n+" here",onclick:async()=>{const left=list.filter(c=>stageOf(j,c)===gst.st);
+            if(!confirm("Check off "+gst.st.name+" on all "+left.length+" here?\n\n"+left.slice(0,12).map(c=>c.name).join(", ")+(left.length>12?" +"+(left.length-12)+" more":"")+"\n\nTap any one after to undo it."))return;
+            await setMarks(job(),left.map(c=>[c.id,gst.st.id]),true);toast("✓ "+gst.st.name+" · "+left.length+" cables");}},"✓ "+gst.st.name+" · all "+gst.n):null));
         ss.forEach(st=>{const left=list.filter(c=>!markOf(j,c.id,st.id));const plain=!scanSet.has(st.id)&&!bulk.has(st.id)&&!isSplit(st);
           tr.append(h("td",{},!left.length?h("span",{class:"mgall done",title:"All "+st.name},"✓"):can&&plain?h("button",{type:"button",class:"mgall",title:"Check off "+st.name+" on all "+left.length+" left in "+(rack||"this group"),onclick:async()=>{
             if(left.length>1&&!confirm("Check off "+st.name+" on "+left.length+(isRackJob(j)?" racks":" cables")+" in "+(rack||"this list")+"?\n\nTap any one after to uncheck it.\n\n"+left.slice(0,12).map(c=>c.name).join(", ")+(left.length>12?" +"+(left.length-12)+" more":"")))return;
@@ -5103,7 +5123,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
         tb.append(tr);}
       list.slice(0,400).forEach(c=>{const all=ss.every(st=>markOf(j,c.id,st.id));
         tb.append(h("tr",{class:all?"rdone":""},h("th",{class:"mgc0"},h("button",{type:"button",class:"mgname",title:"Open "+c.name+" (details, scans, history)",onclick:()=>{closeSheet();setTimeout(()=>cableTracker(jid,c.name),60);}},
-          h("strong",{},c.name,ftypeOf(j,c)?h("span",{class:"ftchip sm"}," 🔌 "+ftypeOf(j,c)):null),h("small",{},subOf(c)),(()=>{const st=stageOf(j,c);if(!st)return null;const w=stageWho(j,c,st);return h("small",{class:"stgsm"},"▶ "+st.name+(w.length?" · 👷 "+w.map(x=>techName(x).split(" ")[0]).join(", "):""));})(),(()=>{const ll=locLine(j,c);return ll?h("small",{class:"locln"},ll):null;})(),badOf(j,c).length?h("small",{class:"stgblk",style:"cursor:pointer",onclick:e=>{e.stopPropagation();badSheet(j.id,c.id);}},badOf(j,c).map(b=>badTxt(j,b)).join(" · ")):null,blkOpen(j,c).length?h("small",{class:"stgblk"},blkTxt(j,c)):null,caAny(j)&&caLine(j,c,ss.map(x=>x.id))?h("small",{class:"caline"},caLine(j,c,ss.map(x=>x.id))):null,spoolNo(j,c.id)?h("small",{style:"color:var(--over);font-weight:700"},"⚠ No spool"):null)),ss.map(st=>cell(c,st))));});});
+          h("strong",{},c.name,ftypeOf(j,c)?h("span",{class:"ftchip sm"}," 🔌 "+ftypeOf(j,c)):null),h("small",{},subOf(c)),(()=>{const st=stageOf(j,c);if(!st)return null;const w=stageWho(j,c,st);if(can&&ss.includes(st))return w.length?h("small",{class:"stgsm"},"👷 "+w.map(x=>techName(x).split(" ")[0]).join(", ")):null;return h("small",{class:"stgsm"},"▶ "+st.name+(w.length?" · 👷 "+w.map(x=>techName(x).split(" ")[0]).join(", "):""));})(),(()=>{const ll=locLine(j,c);return ll?h("small",{class:"locln"},ll):null;})(),badOf(j,c).length?h("small",{class:"stgblk",style:"cursor:pointer",onclick:e=>{e.stopPropagation();badSheet(j.id,c.id);}},badOf(j,c).map(b=>badTxt(j,b)).join(" · ")):null,blkOpen(j,c).length?h("small",{class:"stgblk"},blkTxt(j,c)):null,caAny(j)&&caLine(j,c,ss.map(x=>x.id))?h("small",{class:"caline"},caLine(j,c,ss.map(x=>x.id))):null,spoolNo(j,c.id)?h("small",{style:"color:var(--over);font-weight:700"},"⚠ No spool"):null),nextBtn(c)),ss.map(st=>cell(c,st))));});});
     if(!cs.length)tableBox.append(h("div",{class:"status",style:"padding:10px"},V.hideDone?"Everything here is checked off ✓":"No cables match."));
     else tableBox.append(h("div",{class:"mgscroll"},tbl));
     tableBox.append(h("div",{class:"status mgkey"},isRackJob(j)?"Tap a box to check it off. Tap a ✓ to undo (it asks first).":"Tap a box to check it off. Tap a ✓ to undo (it asks first). ½ = one end signed off. 📷 = tap to scan that cable."));
@@ -5586,7 +5606,9 @@ function renderMyWork(v){const d=TODAY(),me=myTech(),t=today();
   const st=tstate(j,tk),state=heldOn(tk||j,d)?"held":st?st.state:"";
   const crew=workingOn(j,d).filter(x=>x!==me.id&&tk&&onTaskNow(j,tk,x,d));
   const TL=tk?taskLink(j,tk):null,step=TL?(TL.step||TL.steps[0]):null,left=linkLeft(j,TL);
-  const chip=state==="working"?h("span",{class:"wchip work"},"● Working · since "+fmtTime(st.at)):state==="hold"?h("span",{class:"wchip hold"},"⏸ On hold · waiting on your lead"):state==="held"?h("span",{class:"wchip hold"},"⏸ Lead put this on hold"):(tk&&(taskProg(j,tk)||{}).pct>0)?h("span",{class:"wchip work"},"● In progress · "+taskProg(j,tk).pct+"%"):h("span",{class:"wchip"},"Not started");/* Dec 10: cables already checked = in progress */
+  const chip=state==="working"?h("span",{class:"wchip work"},"● Working · since "+fmtTime(st.at)):state==="hold"?h("span",{class:"wchip hold"},"⏸ On hold · waiting on your lead"):state==="held"?h("span",{class:"wchip hold"},"⏸ Lead put this on hold"):(tk&&(taskProg(j,tk)||{}).pct>0)?(()=>{const pc=taskProg(j,tk).pct,L=taskLink(j,tk),nu=pc===100&&L?nextUp(j,L.cables):null;
+      /* Dec 16: a step-named task ("Fiber pull") at 100% while its cables still have steps left said "100% · all done" — say what's next instead */
+      return nu&&!nu.done?h("span",{class:"wchip work"},"✓ "+(L.step?L.step.name:"Your step")+" done · "+nu.txt):h("span",{class:"wchip work"},"● In progress · "+pc+"%");})():h("span",{class:"wchip"},"Not started");/* Dec 10: cables already checked = in progress */
   const card=h("div",{class:"wcard main"},h("div",{class:"wlbl"},"Your task"),chip,
     h("div",{class:"wtitle"},tk?taskTitle(j,tk):j.name),h("div",{class:"wsub"},[tk?j.name:"",j.site,j.loc].filter(Boolean).join(" · ")),
     atCabOf(j,me.id,d)?h("div",{class:"wat"},"📍 You're at "+atCabOf(j,me.id,d)):null,
@@ -5632,8 +5654,10 @@ function renderMyWork(v){const d=TODAY(),me=myTech(),t=today();
   if(CAN_POST()){const myTs=tk?tasksForTech(j,me.id,d):[],bx=h("div",{class:"bricks"}),nd=docsFor(j.id,tk?tk.id:undefined).length||docsFor(j.id).length,on=openNotesOf(j),sw=switchCount(me,d)-(tk?1:0),lc=myTs.length>1?myTs.reduce((a,x)=>{const L2=taskLink(j,x);return a+(L2?linkLeft(j,L2).length:0);},0):step?left.length:0;
     {const myA=caMine(j,me.id,true),all=caMine(j,me.id);if(all.size){const sn=[...new Set([...all.values()].flat())].map(sid=>(stepsOf(j).find(x=>x.id===sid)||{}).name).filter(Boolean);
       bx.append(brick("👷","My "+itemNoun(j),(myA.size?myA.size+" left":"All done ✓")+" · "+sn.join(", ")+" · "+all.size+" "+itemNoun(j,all.size)+" given to you",()=>markGrid(j.id,{tid:"",tids:null,mineC:true}),"pri"));}}
-    if(cablesOf(j).length&&stepsOf(j).length)bx.append(brick("✓","Check off work",step?(lc?lc+" "+itemNoun(j,lc)+" left on "+(myTs.length>1?"your "+myTs.length+" tasks":"this task"):"All "+itemNoun(j)+" done ✓"):cablesOf(j).length+" "+itemNoun(j),()=>markGrid(j.id,isPullLead(j,me.id)?{tid:"",tids:null,plTids:myTs.map(x=>x.id)}:{tid:tk?tk.id:"",tids:myTs.map(x=>x.id)}),"pri"));
-    if(!isRackJob(j)&&termStepOf(j))bx.append(brick("✍","Mass terminate",endNamesOf(j).src+" or "+endNamesOf(j).dst+" end · many cables at once",()=>massTerm(j.id,"")));
+    /* Dec 16 (tech walk-through): the big "✓ Check off cables" / "Mass terminate" buttons sit right under the task name, so their tiles here were the same thing twice */
+    const bigOn=!!tk&&cablesOf(j).length&&stepsOf(j).length;
+    if(cablesOf(j).length&&stepsOf(j).length&&!bigOn)bx.append(brick("✓","Check off work",step?(lc?lc+" "+itemNoun(j,lc)+" left on "+(myTs.length>1?"your "+myTs.length+" tasks":"this task"):(()=>{const L=tk&&taskLink(j,tk),nu=L&&nextUp(j,L.cables);return nu&&!nu.done?"Your step is done · "+nu.txt:"All "+itemNoun(j)+" done ✓";})()):cablesOf(j).length+" "+itemNoun(j),()=>markGrid(j.id,isPullLead(j,me.id)?{tid:"",tids:null,plTids:myTs.map(x=>x.id)}:{tid:tk?tk.id:"",tids:myTs.map(x=>x.id)}),"pri"));
+    if(!isRackJob(j)&&termStepOf(j)&&!bigOn)bx.append(brick("✍","Mass terminate",endNamesOf(j).src+" or "+endNamesOf(j).dst+" end · many cables at once",()=>massTerm(j.id,"")));
     if(needsScan(j))bx.append(brick(isLaptop()?"⌨":"📷","Scan a cable","Pick the cable, then scan",()=>scanFindCable(j.id)));
     if(tk&&stepsOf(j).length){const ms=myStepIds(j,me.id,myTs);bx.append(brick("🧩","My steps",ms?dutyNames(j,[...ms]).join(", "):"Pick what you do here (e.g. pull lead)",()=>dutySheet(j.id,tk.id)));}
     if(sw>0)bx.append(brick("⇄","Switch task",sw+" other open task"+(sw>1?"s":"")+" you can move to",switchTaskSheet));
@@ -7147,8 +7171,8 @@ function signOff(jid,cid,sid){
   const wrap=h("div",{class:"popwrap"}),pop=h("div",{class:"pop",role:"dialog","aria-modal":"true","aria-label":"Sign off"});wrap.append(pop);
   const esc=e=>{if(e.key==="Escape")close();};const close=()=>{wrap.remove();document.removeEventListener("keydown",esc);};
   document.addEventListener("keydown",esc);wrap.addEventListener("click",e=>{if(e.target===wrap)close();});
-  const pick=new Set(),endPick={ids:new Set()};let who=(myTech()||{}).id||"",fin=false,note="",rf="",rt="";
-  const draw=()=>{const j=S.jobs.find(x=>x.id===jid),c=j&&cablesOf(j).find(x=>x.id===cid),st=j&&stepsOf(j).find(x=>x.id===sid);if(!c||!st){close();return;}
+  const pick=new Set(),endPick={ids:new Set()};let who=(myTech()||{}).id||"",fin=false,note="",rf="",rt="",moreOpen=false,quickEl=null;
+  const draw=()=>{quickEl=null;const j=S.jobs.find(x=>x.id===jid),c=j&&cablesOf(j).find(x=>x.id===cid),st=j&&stepsOf(j).find(x=>x.id===sid);if(!c||!st){close();return;}
     const m=markOf(j,cid,sid),parts=partsOf(j,cid,sid),can=CAN_POST();pop.textContent="";
     pop.append(h("div",{style:"display:flex;justify-content:space-between;align-items:flex-start;gap:8px"},
       h("div",{},h("strong",{style:"font-size:1.05rem"},c.name+" · "+st.name),h("div",{class:"status"},[rowOf(c),c.from&&c.to?c.from+" → "+c.to:(c.to||c.from||"")].filter(Boolean).join(" · "))),
@@ -7182,6 +7206,18 @@ function signOff(jid,cid,sid){
           h("div",{class:"enddid"},did.length?did.map(p=>h("span",{class:"pill good",style:"margin-right:4px"},"✓ "+partWho(p))):h("span",{class:"status"},"Not done yet")),
           h("div",{class:"endact"},sel,b,did.length&&(MGR()||did.some(p=>p.by===myId))?h("button",{type:"button",class:"btn ghost small",onclick:async()=>{if(await undoEnd(jid,cid,sid,k))setTimeout(draw,300);}},"↩ Undo"):null));};
       const ends=stepEnds(j,st);
+      /* Dec 16 (tech walk-through): one tap per end, signs as you (managers: the assigned tech) and closes. The detailed rows fold under "More". */
+      {const openEnds=ends.filter(k=>!parts.some(p=>endOf(p,k)));
+        if(!m&&openEnds.length){const asg=caOf(j,sid,cid).filter(t=>techById(t)),who1=k=>MGR()&&asg.length?asg[k==="dst"&&asg.length>1?1:0]:me;
+          const go=async(ks,btn)=>{if(!ks.every(who1)){toast("Your login isn't linked to a crew member — use More below to pick who did it");return;}btn.disabled=true;
+            const jj=S.jobs.find(x=>x.id===jid)||j,raw=rawMark(jj,cid,sid)||{},now=Date.now(),np=[...(raw.parts||[]),...ks.map(k=>({by:myId||"",techId:who1(k),at:now,what:en[k],from:"",to:"",note:""}))];
+            const both=ends.every(x=>np.some(p=>endOf(p,x))),wasDone=raw.at&&raw.done!==false,finish=both||wasDone;
+            await writeMark(jj,cid,sid,{parts:np,done:!!finish,at:wasDone?raw.at:now,by:wasDone&&raw.by?raw.by:(myId||"")});
+            logEvent([...new Set(ks.map(who1))].map(techName).join(", ")+" did the "+ks.map(k=>en[k].toLowerCase()).join(" + ")+" end: "+st.name.toLowerCase()+" on "+c.name+(finish&&!wasDone?" · step complete":""),{ev:"cables",jobId:j.id});
+            toast(finish&&!wasDone?"✓ "+st.name+" complete · "+c.name:"✓ "+ks.map(k=>en[k]).join(" + ")+" end · "+c.name);close();};
+          const bs=openEnds.map(k=>{const b=h("button",{type:"button",class:"btn soq",onclick:()=>go([k],b)},"✓ "+en[k]+" end");return b;});
+          if(openEnds.length>1){const b=h("button",{type:"button",class:"btn ghost soq",onclick:()=>go(openEnds,b)},"✓ Both ends");bs.push(b);}
+          quickEl=h("div",{class:"soquick"},h("div",{class:"sobtns"},bs),h("div",{class:"status"},"Signs as "+(who1(openEnds[0])?techName(who1(openEnds[0])):"you")+(parts.length?" · "+en[ends.find(k=>parts.some(p=>endOf(p,k)))]+" end already signed":"")));}}
       const oneRow=k=>{const did=parts.filter(p=>endOf(p,k)),asg=caOf(j,sid,cid).filter(t=>techById(t)),didIds=new Set(did.map(p=>p.techId));
         if(!endPick.init){endPick.init=1;(asg.length?asg:me?[me]:[]).filter(t=>!didIds.has(t)).forEach(t=>endPick.ids.add(t));}
         const pool=MGR()?techs:techs.filter(t=>t.id===me);
@@ -7195,9 +7231,14 @@ function signOff(jid,cid,sid){
         [["both","Both ends"],["dst",en.dst+" only"],["src",en.src+" only"]].map(([v,l])=>h("button",{type:"button",class:"skill","aria-pressed":String((ends.length===2?"both":ends[0])===v),onclick:async()=>{
           const jj=S.jobs.find(x=>x.id===jid);const steps=stepsOf(jj).map(x=>x.id===sid?Object.assign({},x,{ends:v}):x);
           try{await db.collection("jobs").doc(jid).update({steps,updatedAt:Date.now()});jj.steps=steps;toast(st.name+": "+l.toLowerCase()+" on every cable of this job");draw();}catch(e){writeErr(e);}}},l))):null;
-      pop.append(h("div",{class:"flabel",style:"margin-top:14px"},ends.length===2?"Each end · who did it":en[ends[0]]+" end · who did it"),endsPick,
+      pop.append(h("div",{class:"flabel","data-fold":"1",style:"margin-top:14px"},ends.length===2?"Each end · who did it":en[ends[0]]+" end · who did it"),endsPick,
         h("div",{class:"endbox"},...(ends.length===2?[endRow("src"),endRow("dst")]:[oneRow(ends[0])])));}
-    pop.append(...[h("div",{class:"flabel",style:"margin-top:14px"},MGR()?"Or sign off for (whole cable, ports, notes)":"Or sign off your part (whole cable, ports, notes)"),
+    if(!isSplit(st)&&!m&&(myTech()||MGR())){const me=(myTech()||{}).id||"",b=h("button",{type:"button",class:"btn soq",onclick:async()=>{b.disabled=true;
+        const raw=rawMark(j,cid,sid)||{},now=Date.now(),part={by:myId||"",techId:me,at:now,what:"Whole cable",from:"",to:"",note:""};
+        await writeMark(j,cid,sid,{parts:[...(raw.parts||[]),part],done:true,at:now,by:myId||""});logEvent((me?techName(me):names[myId]||"Someone")+" signed off "+st.name.toLowerCase()+" on "+c.name+" · step complete",{ev:"cables",jobId:j.id});
+        toast("✓ "+st.name+" · "+c.name);close();}},"✓ "+st.name+" done");
+      quickEl=h("div",{class:"soquick"},h("div",{class:"sobtns"},b),h("div",{class:"status"},"Signs as "+(me?techName(me):"you")));}
+    pop.append(...[h("div",{class:"flabel","data-fold":isSplit(st)?null:"1",style:"margin-top:14px"},MGR()?"Or sign off for (whole cable, ports, notes)":"Or sign off your part (whole cable, ports, notes)"),
       techSel?techSel:h("div",{class:"status"},(myTech()||{}).name||names[myId]||"You"),
       h("div",{class:"skillpick",style:"margin-top:8px;align-items:center"},chips.map(x=>h("button",{type:"button",class:"skill","aria-pressed":String(pick.has(x)),onclick:()=>{pick.has(x)?pick.delete(x):pick.add(x);if(x==="Whole cable"&&pick.has(x))fin=true;draw();}},x)),
         MGR()?h("button",{type:"button",class:"linkbtn",title:"Rename the two ends for this job",onclick:async()=>{const a=prompt("Name for the source end on this job (e.g. ODF, Rack, MDF):",en.src);if(a==null)return;const b=prompt("Name for the destination end (e.g. FBR, 2-post, IDF):",en.dst);if(b==null)return;
@@ -7216,7 +7257,10 @@ function signOff(jid,cid,sid){
           logEvent((tid?techName(tid):names[myId]||"Someone")+" signed off "+st.name.toLowerCase()+" on "+c.name+(partTxt(part)?" ("+partTxt(part)+")":"")+(finish&&!(raw.at&&raw.done!==false)?" · step complete":""),{ev:"cables",jobId:j.id});
           if(finish&&stepCount(j,sid)===cablesOf(j).length)logEvent("All "+cablesOf(j).length+" cables "+st.name.toLowerCase()+": "+j.name,{ev:"cables",jobId:j.id});
           pick.clear();rf="";rt="";note="";fin=false;toast("Signed off");draw();}},"Sign off"),
-        h("button",{type:"button",class:"btn ghost",onclick:()=>{setMarks(j,[[cid,sid]],!m).then(draw);}},m?"Reopen step":"Mark complete"))].filter(Boolean));};
+        h("button",{type:"button",class:"btn ghost",onclick:()=>{setMarks(j,[[cid,sid]],!m).then(draw);}},m?"Reopen step":"Mark complete"))].filter(Boolean));
+    if(quickEl){pop.insertBefore(quickEl,pop.children[2]||null);const fm=pop.querySelector("[data-fold]");
+      if(fm){const det=h("details",{class:"somore"},h("summary",{},"More · pick who did it, ports, notes"));det.open=moreOpen;det.addEventListener("toggle",()=>moreOpen=det.open);
+        const rest=[];let n=fm;while(n){rest.push(n);n=n.nextSibling;}det.append(...rest);pop.append(det);}}};
   document.body.append(wrap);draw();
 }
 /* ===== SCANNING + CABLE CHECKLIST (Torpedo cable installation check list) ===== */
