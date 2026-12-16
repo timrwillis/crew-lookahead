@@ -7732,7 +7732,8 @@ function ckTable(j){const head=["Cable","Cable Serial #","Cable QR code URL","So
 /* scan a cable's serial or label to jump straight to it */
 /* Cat6 / copper jobs never scan: no cable or enclosure scan steps */
 const isCat6Job=j=>!!j&&!isRackJob(j)&&(j.kind==="cat6"||(cablesOf(j).length>0&&cablesOf(j).every(isPortCable)));
-const needsScan=j=>!!j&&!isQuick(j)&&!isCat6Job(j)&&!isRackJob(j)&&cablesOf(j).length>0&&(j.scanCk===true||!!j.scanSteps||stepsOf(j).some(st=>/^scan_/.test(st.id))||(j.scanCk!==false&&cablesOf(j).some(c=>ckScanN(ckOf(j,c.id))>0)));
+/* Dec 16 (Tim): only torpedo pulls get the scan-cable button. Cat6, reel fiber and rack jobs never do (WAP/AP barcode scans will live in a separate install check-off list later). */
+const needsScan=j=>!!j&&!isQuick(j)&&!isCat6Job(j)&&!isRackJob(j)&&isTorpedo(j)&&cablesOf(j).length>0&&(j.scanCk===true||!!j.scanSteps||stepsOf(j).some(st=>/^scan_/.test(st.id))||(j.scanCk!==false&&cablesOf(j).some(c=>ckScanN(ckOf(j,c.id))>0)));
 /* open jobs with cables to scan; anyone on the crew can scan, assigned or not */
 const scanJobs=()=>S.jobs.filter(j=>!j.doneOn&&needsScan(j));
 function scanAny(){const js=scanJobs(),me=myTech(),mine=me?assignOn(me.id,TODAY()):null;
@@ -8909,7 +8910,7 @@ function cableTracker(jid,q0,f0){
     {const nOpen=openNotesOf(j).length,urg=urgentNotes(j,{cab:fCab||undefined,sys:fSys||undefined}).length,go=fn=>()=>{closeSheet();setTimeout(fn,60);};
       const tile=(ic,txt,fn,o)=>h("button",{type:"button",class:"ntile"+(o&&o.main?" main":"")+(o&&o.warn?" warn":""),onclick:fn,title:o&&o.tip||txt},h("span",{class:"ic","aria-hidden":"true"},ic),h("span",{},txt),o&&o.badge?h("span",{class:"badge"},o.badge):null);
       const doT=[cs.some(c=>c.pull)?tile("🧵","Work a row",go(()=>pullView(j.id,{cab:fCab||undefined,sys:fSys||undefined})),{main:true,tip:"Pick the row you're on and check off the whole row"}):null,
-        can&&!isRackJob(j)?tile(isLaptop()?"⌨":"📷","Scan a cable",()=>scanFindCable(j.id)):null,
+        can&&needsScan(j)?tile(isLaptop()?"⌨":"📷","Scan a cable",()=>scanFindCable(j.id)):null,
         can&&bulkSteps(j).length?tile("✍","Sign off",()=>bulkSignOff(j.id),{tip:"Sign off porting / testing on several cables"}):null,
         tile("📝","Notes",go(()=>notesSheet(j.id,{cab:fCab,sys:fSys})),{badge:nOpen?String(nOpen):"",warn:urg>0})].filter(Boolean);
       const seeT=[isRackJob(j)?tile("🔌","Port schedules",go(()=>portList(j.id,fCab||"")),{badge:Object.keys(j.ports||{}).length?String(Object.keys(j.ports||{}).length):""}):null,tile("🏷","Labels",go(()=>cableLabels(j.id))),tile("📅","Report",go(()=>cableReport(j.id)),{tip:"Dates & report"}),
