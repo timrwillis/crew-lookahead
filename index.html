@@ -7067,7 +7067,8 @@ async function setMarks(j,pairs,on,byUid,opt){opt=opt||{};if(!pairs.length)retur
   j.marks=Object.assign({},j.marks||{});
   pairs.forEach(([cid,sid])=>{const raw=rawMark(j,cid,sid),keep=raw&&raw.parts&&raw.parts.length;
     let val=on?(keep?Object.assign({},raw,{done:true,at:Date.now(),by}):{at:Date.now(),by}):(keep?Object.assign({},raw,{done:false}):null);
-    {const ca=on?caOf(j,sid,cid):[];if(val&&ca.length)val=Object.assign({},val,{techIds:ca.slice()});}
+    /* Dec 16 (Tim: "still saying a guy that is not on the crew today set the rack"): assigned techs only get the credit on cable jobs, and only if they're working today; else it's whoever tapped (or the people picked) */
+    {const td=TODAY(),ca=on&&!opt.noAssign&&!isRackJob(j)?caOf(j,sid,cid).filter(id=>!offRec(id,td)&&!outOn(id,td)):[];if(val&&ca.length)val=Object.assign({},val,{techIds:ca.slice()});}
     if(val&&on&&opt.techIds&&opt.techIds.length)val=Object.assign({},val,{techIds:opt.techIds.slice()});if(val&&on&&opt.fromCk)val=Object.assign({},val,{fromCk:true});
     if(on&&blkOf(j,cid)[sid])upd["marks."+cid+"._blk."+sid]=null;/* Dec 8: who was assigned = who did it, for the report and checklist */
     j.marks[cid]=Object.assign({},j.marks[cid]||{},{[sid]:val});upd["marks."+cid+"."+sid]=val;});
@@ -11208,7 +11209,7 @@ const rackNamesOf=j=>cablesOf(j).map(c=>c.name).filter(Boolean);
    - rack details: c.rtype (rack type), c.ru, c.mount ["U42 Patch panel 48"…], label, row, note (rackDetail).
    - one shared rack record: any pull job whose cabinet / 2-post / destination names a rack finds it (rackFind) and shows its status; the rack shows which jobs land in it (rackUses). */
 const rkNorm=s=>String(s||"").toUpperCase().replace(/[\s_.]+/g,"");
-const rbShort=n=>{const p=String(n||"").trim().split(/\s+/);return p[0]+(p[1]?" "+p[1][0]+".":"");};
+const rbShort=n=>{const p=String(n||"").trim().split(/\s+/);return p[0]+(p[1]&&/^[A-Za-z]/.test(p[1])?" "+p[1][0]+".":"");};
 function rackIndex(){if(memo.rkidx)return memo.rkidx;const m=new Map();
   S.jobs.filter(j=>isRackJob(j)).sort((a,b)=>(!!a.doneOn-!!b.doneOn)).forEach(j=>cablesOf(j).forEach(c=>{[c.name,c.label].forEach(v=>{const k=rkNorm(v);if(k.length>2&&!m.has(k))m.set(k,{j,c});});}));
   return memo.rkidx=m;}
@@ -11254,7 +11255,8 @@ function rackBoard(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)ret
     rowKeys.forEach(r=>{const list=rows.get(r).slice().sort((a,b)=>(a.pos||0)-(b.pos||0)||natCmp(a.name,b.name)),open=list.filter(c=>!markOf(j,c.id,S0.id)),sh=P_.hideDone?open:list;
       const allSel=open.length&&open.every(c=>P_.sel.has(c.id));
       const card=h("div",{class:"panel rkrow"},h("div",{class:"rkrowhd"},h("strong",{},r),h("span",{class:"status"},(list.length-open.length)+"/"+list.length+" "+S0.name.toLowerCase()),
-        can&&open.length?h("button",{type:"button",class:"btn ghost small",onclick:()=>{open.forEach(c=>allSel?P_.sel.delete(c.id):P_.sel.add(c.id));draw();}},allSel?"Unpick row":"Pick whole row ("+open.length+")"):null));
+        can&&open.length?h("button",{type:"button",class:"btn ghost small",onclick:()=>{open.forEach(c=>allSel?P_.sel.delete(c.id):P_.sel.add(c.id));draw();}},allSel?"Unpick row":"Pick whole row ("+open.length+")"):null,
+        m&&open.length<list.length?h("button",{type:"button",class:"linkbtn",onclick:()=>rackWhoSheet(jid,list.filter(c=>markOf(j,c.id,S0.id)).map(c=>c.id),S0.id,()=>rackBoard(jid))},"✏️ Who did "+S0.name.toLowerCase()+" here"):null));
       const grid=h("div",{class:"rktiles"});
       sh.forEach(c=>{const dn=!!markOf(j,c.id,S0.id),sel=P_.sel.has(c.id),uses=rackUses(j,c);
         grid.append(h("div",{class:"rktile"+(dn?" done":"")+(sel?" sel":"")},
@@ -11268,10 +11270,18 @@ function rackBoard(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)ret
       card.append(grid);box.append(card);});
     if(can){const n=P_.sel.size,who=[...P_.who];
       box.append(h("div",{class:"rkbar"},h("button",{type:"button",class:"btn",disabled:!n,onclick:async()=>{const pairs=[...P_.sel].map(id=>[id,S0.id]);
-          await setMarks(j,pairs,true,myId,who.length?{techIds:who}:{});toast(S0.name+" ✓ on "+pairs.length+" rack"+(pairs.length===1?"":"s"));P_.sel.clear();draw();}},
+          await setMarks(j,pairs,true,myId,who.length?{techIds:who}:me?{techIds:[me]}:{noAssign:true});toast(S0.name+" ✓ on "+pairs.length+" rack"+(pairs.length===1?"":"s"));P_.sel.clear();draw();}},
         n?"✓ Mark "+n+" rack"+(n===1?"":"s")+" · "+S0.name+(who.length?" · by "+who.map(id=>rbShort(techName(id))).join(", "):""):"Pick racks to mark"),
         n?h("button",{type:"button",class:"btn ghost small",onclick:()=>{P_.sel.clear();draw();}},"Clear"):null));}};
   openView("🗄 Racks · "+j0.name,[box]);liveSheet=draw;draw();}
+/* fix who did a step on one or more racks (keeps the date) */
+function rackWhoSheet(jid,cids,sid,back){const j=S.jobs.find(x=>x.id===jid);if(!j||!MGR())return;const st=stepsOf(j).find(x=>x.id===sid);if(!st)return;
+  const m0=rawMark(j,cids[0],sid)||{},pick=new Set(Array.isArray(m0.techIds)?m0.techIds:[]),box=h("div",{class:"chips full"}),crew=membersOn(j,TODAY());
+  const draw=()=>{box.textContent="";activeTechs().slice().sort((a,b)=>(crew.includes(b.id)-crew.includes(a.id))||String(a.name).localeCompare(String(b.name))).forEach(t=>box.append(h("button",{type:"button",class:"chipbtn","aria-pressed":String(pick.has(t.id)),onclick:()=>{pick.has(t.id)?pick.delete(t.id):pick.add(t.id);draw();}},(pick.has(t.id)?"✓ ":"")+t.name+(crew.includes(t.id)?"":" · not on it today"))));};draw();
+  openSheet("✏️ Who did "+st.name+(cids.length>1?" · "+cids.length+" racks":" · "+((cablesOf(j).find(c=>c.id===cids[0])||{}).name||"")),[h("p",{class:"status full",style:"margin:0"},"Pick who really did it. The date stays the same."),box],
+    async()=>{if(!pick.size){formErr("Pick at least one person.");return false;}const upd={updatedAt:Date.now()};
+      cids.forEach(cid=>{const mk=rawMark(j,cid,sid);if(mk)upd["marks."+cid+"."+sid]=Object.assign({},mk,{techIds:[...pick]});});
+      try{await db.collection("jobs").doc(jid).update(upd);toast("Updated");logEvent(st.name+" on "+cids.length+" rack"+(cids.length===1?"":"s")+" credited to "+[...pick].map(techName).join(", ")+" · "+j.name,{ev:"cables",jobId:jid});if(back)setTimeout(back,60);}catch(e){writeErr(e);return false;}});}
 function rackDetail(jid,cid,back){const j=S.jobs.find(x=>x.id===jid),c=j&&cablesOf(j).find(x=>x.id===cid);if(!c)return;const m=MGR(),st=stepsOf(j).filter(x=>!/^scan_/.test(x.id));
   const types=[...new Set([...(j.rackTypes||[]),...RACK_TYPES_DEFAULT,c.rtype||c.type].filter(Boolean))];
   const inp=(id,v,ph)=>h("input",{id,value:v||"",placeholder:ph||"",autocomplete:"off",disabled:!m});
@@ -11279,7 +11289,9 @@ function rackDetail(jid,cid,back){const j=S.jobs.find(x=>x.id===jid),c=j&&cables
   const ty=h("select",{id:"rdType",disabled:!m},h("option",{value:""},"—"),types.map(t=>h("option",{value:t,selected:(c.rtype||c.type)===t},t)));
   const mt=h("textarea",{id:"rdMount",rows:"5",disabled:!m,placeholder:"What's mounted, top to bottom, one per line\ne.g.\nU45 Fiber enclosure 1U\nU44 Patch panel 48 port\nU42 Switch"});mt.value=(c.mount||[]).join("\n");
   const nt=h("textarea",{id:"rdNote",rows:"2",disabled:!m});nt.value=c.note||"";
-  const hist=h("div",{class:"stack",style:"gap:2px"},st.map(x=>{const mk=rawMark(j,c.id,x.id);return h("div",{class:"status"},(mk?"✓ ":"○ ")+x.name+(mk?" · "+(markWhoShort(j,c.id,x.id)||"")+(mk.at?" · "+fmtS(iso(new Date(mk.at))):""):""));}));
+  const hist=h("div",{class:"stack",style:"gap:4px"},st.map(x=>{const mk=rawMark(j,c.id,x.id);
+    return h("div",{class:"status",style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},h("span",{},(mk?"✓ ":"○ ")+x.name+(mk?" · "+(markWhoShort(j,c.id,x.id)||"")+(mk.at?" · "+fmtS(iso(new Date(mk.at))):""):"")),
+      mk&&m?h("button",{type:"button",class:"linkbtn",onclick:()=>rackWhoSheet(jid,[c.id],x.id,()=>rackDetail(jid,cid,back))},"✏️ Change who"):null);}));
   const uses=rackUses(j,c);
   const useBox=h("div",{class:"stack",style:"gap:4px"},uses.length?uses.map(u=>h("button",{type:"button",class:"chipbtn",style:"justify-content:flex-start;text-align:left",onclick:()=>{closeSheet();goJob(u.j.id);}},"🧵 "+u.j.name+" · "+u.n+" cable"+(u.n===1?"":"s")+" land here"+(u.pulled?" · "+u.pulled+" pulled":""))):[h("p",{class:"status",style:"margin:0"},"No pull job names this rack yet. Once a job's cabinet, 2-post or destination column says "+c.name+(c.label?" or "+c.label:"")+", it shows here and that job sees if the rack is set.")]);
   const fields=[h("div",{class:"field full"},h("label",{},"Steps"),hist),
