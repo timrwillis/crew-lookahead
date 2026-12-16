@@ -2032,7 +2032,7 @@ function quickAdd(){const can=CAN_POST(),m=MGR(),go=fn=>()=>{closeSheet();setTim
     can&&scanJobs().length?["📷","Scan a cable","Fiber scan steps",scanAny]:null,
     can?["⚑","Flag a problem","Alerts the lead right away",()=>flagForm()]:null,
     m?["＋","New job","Step-by-step job setup",()=>jobWizard()]:null,
-    m?["⧉","Copy a past job","Same steps, systems, tools, crew needs",()=>openView("Copy which job?",[h("div",{class:"full moregrid"},[...S.jobs].filter(j=>!isQuick(j)).sort((a,b)=>(b.start||"")<(a.start||"")?-1:1).map(j=>h("button",{type:"button",class:"moreitem",onclick:()=>{closeSheet();setTimeout(()=>duplicateJob(j),60);}},h("span",{},h("strong",{},j.name),h("small",{},[j.doneOn?"Done "+fmtS(j.doneOn):"Open",cablesOf(j).length?cablesOf(j).length+" cables":"",tasksOf(j).length?tasksOf(j).length+" tasks":""].filter(Boolean).join(" · "))))))])]:null,
+    m?["⧉","Copy a past job","Same steps, systems, tools, crew needs",()=>copyPastJob()]:null,
     m?["⚡","Quick task","One-off ask, not part of a job",()=>quickForm(null)]:null,
     can?["✎","Note or ask","Note for the crew or ask the boss",()=>{msgSeg="notes";setTab("messages",true);setTimeout(()=>{const t=document.getElementById("msgText");if(t)t.focus();},150);}]:null,
     can?["☎","Call in","Late, sick, or out today",()=>callInForm()]:null,
@@ -6857,7 +6857,7 @@ function jobEditMenu(j){if(!j)return;if(!MGR()){jobForm(j);return;}const go=f=>(
     opt("📝","Details","Name, dates, how long, techs needed, priority, tools, notes",()=>jobForm(j,"details")),
     locJobOk(j)?opt("📍",isTorpedo(j)?"ODF → CC locations":"Source & destination","Which columns hold each end · where each step is done",()=>locSetupSheet(j.id)):null,
     opt("🔁","Job type",KIND_NAMES[jobKindOf(j)]+" · change it if the job was made as the wrong type",()=>changeTypeSheet(j.id)),
-    !isCat6Job(j)&&!isRackJob(j)&&cn?opt("📋","Torpedo checklist & scans",isTorpedo(j)?"On · cable checklist + scan steps. Tap to turn off":"Off · turn on for torpedo pulls (checklist + scan steps)",()=>torpToggle(j.id)):null,
+    !isCat6Job(j)&&!isRackJob(j)&&cn?opt("📋","Fiber checklist & scans",needsScan(j)?"On · QR / S/N scans + cable checklist. Tap to turn off":"Off · turn on to scan each reel's QR and S/N (checklist + scan steps)",()=>torpToggle(j.id)):null,
     opt("🔗","Linked jobs",linksOf(j).length?linksOf(j).map(id=>(S.jobs.find(x=>x.id===id)||{}).name).join(", "):(isRackJob(j)?"Tie these racks to the pull job that ports into them":"Tie this job to the rack install for its racks"),()=>linkSheet(j.id)),
     h("div",{class:"flabel emgrp"},"Cabinets & racks"),
     cn||cabsOf(j).length?opt("✏️",isRackJob(j)?"Rename racks":"Rename cabinets",isRackJob(j)?"One box per rack, find & replace, rows from prints":"One box per cabinet; cables, phases and tasks follow",()=>renameRacksSheet(j.id)):null,
@@ -6884,6 +6884,17 @@ function jobEditMenu(j){if(!j)return;if(!MGR()){jobForm(j);return;}const go=f=>(
 function confirmDelete(j){const cn=cablesOf(j).length,tn=tasksOf(j).length;
   confirmBox("Delete “"+j.name+"”?",(tn||cn?"Its "+[tn?tn+" task"+(tn>1?"s":""):"",cn?cn+" cables":""].filter(Boolean).join(" and ")+" will be deleted too. ":"")+"You can tap Undo right after, or restore it from Messages → Deleted for "+TRASH_DAYS+" days.","Delete job",
     async()=>{closeSheet();try{await softDelete("jobs",j.id,j.name);render();}catch(e){writeErr(e);}});}
+/* Dec 16: pick a job to copy (search + newest first); from the + menu and the first New job screen */
+function copyPastJob(){const box=h("div",{class:"full stack",style:"gap:8px"}),list=h("div",{class:"moregrid"});
+  const qi=h("input",{type:"search",placeholder:"Search past jobs…","aria-label":"Search past jobs",autocomplete:"off"});
+  const all=[...S.jobs].filter(j=>!isQuick(j)).sort((a,b)=>(b.start||"")<(a.start||"")?-1:1);
+  const drawL=()=>{list.textContent="";const w=qi.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hit=all.filter(j=>{const t=[j.name,j.site,j.client,j.jobNo,j.profile,(KIND_NAMES||{})[jobKindOf(j)]].join(" ").toLowerCase();return w.every(x=>t.includes(x));});
+    hit.slice(0,40).forEach(j=>list.append(h("button",{type:"button",class:"moreitem",onclick:()=>{closeSheet();setTimeout(()=>duplicateJob(j),60);}},h("span",{},h("strong",{},j.name),
+      h("small",{},[j.doneOn?"Done "+fmtS(j.doneOn):"Open",(KIND_NAMES||{})[jobKindOf(j)]||"",cablesOf(j).length?cablesOf(j).length+" cables":"",tasksOf(j).length?tasksOf(j).length+" tasks":""].filter(Boolean).join(" · "))))));
+    if(!hit.length)list.append(h("p",{class:"status"},"No job matches."));};
+  qi.addEventListener("input",drawL);box.append(h("p",{class:"status",style:"margin:0"},"Its steps, cabinets, phases, tasks, tools and crew needs come over. You pick the name, start date and whether to keep the cable list and crew."),qi,list);drawL();
+  openView("⧉ Copy which job?",[box]);setTimeout(()=>qi.focus(),60);}
 function duplicateJob(j){
   const nm=h("input",{id:"dupName",value:j.name+" (copy)",autocomplete:"off"}),st=h("input",{id:"dupStart",type:"date",value:TODAY()});
   const cb=(id,l,on)=>{const c=h("input",{type:"checkbox",id,checked:on});return [c,h("label",{class:"check",for:id,style:"text-transform:none;letter-spacing:0"},c,l)];};
@@ -7008,7 +7019,7 @@ function importerBox(fields,onRows,opts){opts=opts||{};
       if(names.length>1){const ss=h("select",{id:"impSheet","aria-label":"Sheet"},names.map(n=>h("option",{value:n},n)));ss.addEventListener("change",()=>pick(ss.value));out.before(h("div",{class:"field"},h("label",{for:"impSheet"},"Sheet"),ss));}
       pick(names[0]);}catch(e){toast("Couldn't read that file. Try saving it as .xlsx or .csv.");}});
   box.append(h("div",{class:"field"},h("label",{for:"impFile"},"Excel or CSV file"),file),
-    !opts.photos?null:h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},phBtn,slBtn,pkBtn,phIn,phNote,h("span",{class:"status",style:"flex-basis:100%"},"Pick one or more screenshots of the cable list (header row too, if it's in a separate shot). They're read on this device, not uploaded. Fiber run sheet (Rack · PP # · SPP# · 2 Post Rack Location)? Use 🏷 to build the labels and the cables together.")),
+    !opts.photos?null:h("div",{style:"display:flex;gap:8px;align-items:center;flex-wrap:wrap"},phBtn,opts.noFiber?null:slBtn,opts.noFiber?null:pkBtn,phIn,phNote,h("span",{class:"status",style:"flex-basis:100%"},"Pick one or more screenshots of the cable list (header row too, if it's in a separate shot). They're read on this device, not uploaded."+(opts.noFiber?"":" Fiber run sheet (Rack · PP # · SPP# · 2 Post Rack Location)? Use 🏷 to build the labels and the cables together."))),
     opts.photos?slWrap:null,opts.photos?pkWrap:null,
     paste,out);
   return box;}
@@ -7066,7 +7077,7 @@ try{trackSort=localStorage.getItem("ctSort")||"";trackGroup=localStorage.getItem
 const partWho=p=>p.techId&&techById(p.techId)?techName(p.techId):(names[p.by]||"Someone");
 /* Dec 10: which ends a two-end step is done at. Torpedo fiber comes pre-terminated at the source, so its port/terminate step is destination only.
    st.ends = "both" | "src" | "dst" (set by managers in the sign-off popup); unset = torpedo jobs' port/term/splice steps → dst, else both */
-/* Dec 16 (Tim): only torpedo pulls get the checklist + scans. j.torpedo true/false (set in New job or Edit job → Torpedo checklist & scans) wins over the guess. */
+/* j.torpedo true/false wins over the guess (only decides one-end terminations; scans are j.scanCk on any fiber job, Dec 16 revert) */
 const isTorpedo=j=>j&&j.torpedo===true?true:j&&j.torpedo===false?false:/torpedo/i.test((j&&(j.profile||""))+" "+(j&&j.name||""))||(stepsOf(j).some(s=>s.id==="scan_src")&&stepsOf(j).some(s=>s.id==="scan_dst"));
 function stepEnds(j,st){const e=st&&st.ends;
   /* Dec 15 (Tim: "I need to be able to pick what end (field/cabinet) I am mass terminating for"): Cat6 terminations always have a cabinet end and a field end */
@@ -7503,14 +7514,14 @@ async function dropScanSteps(jid){const j=S.jobs.find(x=>x.id===jid);if(!j)retur
   const steps=stepsOf(j).filter(st=>!(scanIds.has(st.id)&&!used(st.id)));
   try{const upd={scanCk:false,updatedAt:Date.now()};if(steps.length!==stepsOf(j).length)upd.steps=steps;if(j.scanSteps)upd.scanSteps=null;
     await db.collection("jobs").doc(j.id).update(upd);if(upd.steps)toast("Took the scan steps off "+j.name+" (Cat6 doesn't scan)");}catch(e){}}
-/* Dec 16: Edit job → Torpedo checklist & scans on/off */
-async function torpToggle(jid){const j=S.jobs.find(x=>x.id===jid);if(!j)return;const on=!isTorpedo(j);
-  if(!confirm(on?"Turn ON the torpedo checklist & scans for "+j.name+"?\n\nAdds the scan steps (cable label, source enclosure, destination enclosure) and the 5-item checklist on every cable.":"Turn OFF the torpedo checklist & scans for "+j.name+"?\n\nScan steps nobody has used are taken off; anything already scanned stays on record."))return;
-  try{await saveVersion(j,on?"Before turning on torpedo checklist":"Before turning off torpedo checklist");
-    await db.collection("jobs").doc(jid).update(on?{torpedo:true,scanCk:true,scanSteps:null,updatedAt:Date.now()}:{torpedo:false,updatedAt:Date.now()});
-    const jj=S.jobs.find(x=>x.id===jid);if(jj){jj.torpedo=on;if(on){jj.scanCk=true;delete jj.scanSteps;}}
+/* Dec 16: Edit job → Fiber checklist & scans on/off (j.scanCk) */
+async function torpToggle(jid){const j=S.jobs.find(x=>x.id===jid);if(!j)return;const on=!needsScan(j);
+  if(!confirm(on?"Turn ON the fiber checklist & scans for "+j.name+"?\n\nAdds the scan steps (reel QR + S/N, enclosures) and the 5-item checklist on every cable.":"Turn OFF the fiber checklist & scans for "+j.name+"?\n\nScan steps nobody has used are taken off; anything already scanned stays on record."))return;
+  try{await saveVersion(j,on?"Before turning on fiber checklist":"Before turning off fiber checklist");
+    await db.collection("jobs").doc(jid).update(on?{scanCk:true,scanSteps:null,updatedAt:Date.now()}:{scanCk:false,scanSteps:null,updatedAt:Date.now()});
+    const jj=S.jobs.find(x=>x.id===jid);if(jj){jj.scanCk=on;delete jj.scanSteps;}
     if(on)setTimeout(()=>ensureScanSteps(S.jobs.find(x=>x.id===jid)),300);else await dropScanSteps(jid);
-    toast(on?"Torpedo checklist & scans on":"Torpedo checklist & scans off");logEvent((on?"Torpedo checklist on: ":"Torpedo checklist off: ")+j.name,{ev:"job",jobId:jid});}catch(e){writeErr(e);}}
+    toast(on?"Fiber checklist & scans on":"Fiber checklist & scans off");logEvent((on?"Fiber checklist on: ":"Fiber checklist off: ")+j.name,{ev:"job",jobId:jid});}catch(e){writeErr(e);}}
 async function ensureScanSteps(j){if(!MGR()||!j||isCat6Job(j)||!cablesOf(j).length||scanStepsAdding.has(j.id)||!missingScanSteps(j))return;scanStepsAdding.add(j.id);
   try{const have=stepsOf(j),map={},drop=[],add=[];
     SCAN_STEP_DEFS.forEach(([kind,id,name])=>{if((j.scanSteps||{})[kind]==="none"){map[kind]="none";return;}const lk=scanLike(j,kind),has=have.some(st=>st.id===id);
@@ -7742,8 +7753,8 @@ function ckTable(j){const head=["Cable","Cable Serial #","Cable QR code URL","So
 /* scan a cable's serial or label to jump straight to it */
 /* Cat6 / copper jobs never scan: no cable or enclosure scan steps */
 const isCat6Job=j=>!!j&&!isRackJob(j)&&(j.kind==="cat6"||(cablesOf(j).length>0&&cablesOf(j).every(isPortCable)));
-/* Dec 16 (Tim): only torpedo pulls get the scan-cable button. Cat6, reel fiber and rack jobs never do (WAP/AP barcode scans will live in a separate install check-off list later). */
-const needsScan=j=>!!j&&!isQuick(j)&&!isCat6Job(j)&&!isRackJob(j)&&isTorpedo(j)&&cablesOf(j).length>0&&(j.scanCk===true||!!j.scanSteps||stepsOf(j).some(st=>/^scan_/.test(st.id))||(j.scanCk!==false&&cablesOf(j).some(c=>ckScanN(ckOf(j,c.id))>0)));
+/* Dec 16 (Tim): fiber jobs (reel/torpedo: QR + S/N) get the scan-cable button unless j.scanCk===false; Cat6 and rack jobs never do (WAP/AP barcode scans = separate install check-off list later). */
+const needsScan=j=>!!j&&!isQuick(j)&&!isCat6Job(j)&&!isRackJob(j)&&cablesOf(j).length>0&&j.scanCk!==false&&(j.scanCk===true||!!j.scanSteps||stepsOf(j).some(st=>/^scan_/.test(st.id))||(j.scanCk!==false&&cablesOf(j).some(c=>ckScanN(ckOf(j,c.id))>0)));
 /* open jobs with cables to scan; anyone on the crew can scan, assigned or not */
 const scanJobs=()=>S.jobs.filter(j=>!j.doneOn&&needsScan(j));
 function scanAny(){const js=scanJobs(),me=myTech(),mine=me?assignOn(me.id,TODAY()):null;
@@ -10515,7 +10526,7 @@ const notPerCable=n=>/close|punch|walk|as-?built|report|rough/i.test(n);
 const FIBER_STEP_SUGG=["Pull","Dress","Terminate/Splice","Label","Test","VFL","Certify"];
 function wizBuiltins(){return[
   {key:"cat6",name:"Cat6 cabinet pulls",kind:"cat6",icon:"🟦",desc:"Label workbook, pulls by cabinet and system",steps:CAB_STEPS_DEFAULT.slice(),scan:{}},
-  {key:"reel",name:"Reel fiber pulls",kind:"fiber",icon:"🟨",desc:"Cable list, pulled off the reel",steps:["Pull","Dress","Terminate/Splice","Label","Test"],scan:{},task:"Fiber pulls"},
+  {key:"reel",name:"Reel fiber pulls",kind:"fiber",icon:"🟨",desc:"Cable list, pulled off the reel · scan QR + S/N",steps:["Pull","Dress","Terminate/Splice","Label","Test"],scan:{cable:true},task:"Fiber pulls"},
   {key:"torpedo",name:"Torpedo pulls",kind:"fiber",icon:"🟧",desc:"Pre-terminated trunks",steps:["Pull","Dress","Label","VFL"],scan:{cable:true,src:true,dst:true},task:"Fiber pull"},
   {key:"racks",name:"Rack install",kind:"racks",icon:"🗄",desc:"Zone, prints, rack labels, rows",steps:rackInit().steps.map(x=>x.name),scan:{}},
   {key:"other",name:"Other work",kind:"other",icon:"📋",desc:"No cables, just phases and tasks",steps:[],scan:{}}];}
@@ -10523,7 +10534,7 @@ const KIND_NAME={cat6:"Cat6 style",fiber:"Fiber style",racks:"Rack install",othe
 const profKind=p=>p.kind||(Array.isArray(p.steps)&&p.steps.some(x=>/scan/i.test((x&&x.name)||""))?"fiber":"cat6");
 const stepNames=a=>(a||[]).map(x=>typeof x==="string"?x:(x&&x.name)||"").map(x=>x.trim()).filter(Boolean);
 const scanKey=sc=>SCAN_STEP_DEFS.map(d=>!!(sc||{})[d[0]]).join(",");
-const SCAN_ASK={cable:"Cable label / QR",src:"Source enclosure / panel",dst:"Destination enclosure / panel"};
+const SCAN_ASK={cable:"Reel QR code + S/N",src:"Source enclosure / panel",dst:"Destination enclosure / panel"};
 function wizProfiles(){const saved=profilesCache||[];
   const b=wizBuiltins().map(B=>{const o=saved.find(x=>x.builtin===B.key);if(!o)return Object.assign({builtin:B.key},B);
     return Object.assign({},B,{builtin:B.key,docId:o.id,changed:true,steps:stepNames(o.steps).length?stepNames(o.steps):B.steps,scan:o.scan||B.scan,phases:o.phases||null});});
@@ -10553,12 +10564,16 @@ function jobWizard(){
   const isCable=()=>W.kind==="cat6"||W.kind==="fiber";
   const order=()=>{const pre=W.newProf?["kind","newprof"]:["kind"];
     if(W.kind==="racks")return pre.concat(["basics","rkWhere","rkTypes","rkPrints","rkLabels","rkRows","rkSteps","crew","review"]);
-    if(W.kind==="cat6")return pre.concat(["basics","cables","cabinets","steps","crew","review"]);
-    /* Dec 16: the scan question only comes up for torpedo-style profiles (the checklist + scans are torpedo only) */
-    if(W.kind==="fiber")return pre.concat(["basics"],wzTorp()?["scan"]:[],["cables","cabinets","steps","crew","review"]);
+    const cab=fileCabs()&&!W.cabsSeen?[]:["cabinets"];
+    if(W.kind==="cat6")return pre.concat(["basics","cables"],cab,["steps","crew","review"]);
+    /* every fiber job gets the scan question (reel fiber = QR + S/N); Cat6/racks/other never */
+    if(W.kind==="fiber")return pre.concat(["basics"],["scan"],["cables"],cab,wzTorp()&&(W.fiber||[]).length?["locs"]:[],["steps","crew","review"]);
     return pre.concat(["basics","phase","crew","review"]);};
+  /* Dec 16: cabinets read from the loaded file (null = none, or one-per-cable = wrong column) → the cabinets screen is skipped; review still opens it */
+  const fileCabs=()=>{const L=W.kind==="cat6"?W.recs:W.kind==="fiber"?W.fiber:null;if(!L||!L.length)return null;const per={};L.forEach(r=>{if(r.rack)per[r.rack]=(per[r.rack]||0)+1;});
+    const k=Object.keys(per);if(!k.length)return null;if(k.length>3&&Object.values(per).every(n=>n===1))return null;return k.sort(natCmp);};
   /* load a profile's preset into the walkthrough */
-  const wzTorp=()=>!!W.prof&&(W.prof.key==="torpedo"||W.prof.builtin==="torpedo"||/torpedo/i.test(W.prof.name||"")||SCAN_STEP_DEFS.some(d=>(W.prof.scan||{})[d[0]]));
+  const wzTorp=()=>!!W.prof&&(W.prof.key==="torpedo"||W.prof.builtin==="torpedo"||/torpedo/i.test(W.prof.name||"")||!!((W.prof.scan||{}).src&&(W.prof.scan||{}).dst));
   function applyProf(p){W.prof=p;W.kind=p.kind;W.scan=Object.assign({},p.kind==="fiber"?p.scan||{}:{});W.scanOn=SCAN_STEP_DEFS.some(d=>W.scan[d[0]]);
     if(p.kind==="cat6"||p.kind==="fiber")W.steps=(p.steps.length?p.steps:p.kind==="cat6"?CAB_STEPS_DEFAULT:["Pull","Dress","Label","Test"]).map(n=>({name:n}));
     if(p.kind==="racks"&&p.steps.length)W.rk.steps=p.steps.map(n=>({name:n}));
@@ -10585,8 +10600,8 @@ function jobWizard(){
   const go=s=>{scr=s;draw();const sh=$(".sheet");if(sh)sh.scrollTop=0;};
   /* Dec 10: a loaded file that wasn't confirmed with "Use these…" used to be dropped by Next. Next now uses it. */
   const usePending=()=>{const b=[...body.querySelectorAll("button")].find(x=>/^Use these/.test(x.textContent.trim())&&!x.disabled);if(!b)return true;b.click();setTimeout(next,80);return false;};
-  const next=()=>{const o=order();go(o[o.indexOf(scr)+1]);};
-  const back=()=>{if(scr==="phase"&&pi>0){pi--;draw();return;}const o=order();go(o[Math.max(0,o.indexOf(scr)-1)]);};
+  const next=()=>{if(scr==="cables"&&!W.cabsSeen){const fc=fileCabs();if(fc)W.cabs=fc;}const o=order(),i=o.indexOf(scr);go(i<0?"review":o[i+1]);};
+  const back=()=>{if(scr==="phase"&&pi>0){pi--;draw();return;}const o=order(),i=o.indexOf(scr);go(i<0?"review":o[Math.max(0,i-1)]);};
   const q=(t,sub)=>[h("h3",{style:"margin:0;font-size:1.25rem"},t),sub?h("p",{class:"status",style:"margin:0"},sub):null].filter(Boolean);
   const nav=(nextLbl,ok,extra)=>h("div",{style:"display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px"},
     scr==="kind"?h("span"):h("button",{type:"button",class:"btn ghost",onclick:back},"‹ Back"),
@@ -10600,6 +10615,7 @@ function jobWizard(){
         ...ps.filter(p=>!p.custom).map(card),
         ...(own.length?[h("div",{class:"flabel",style:"margin-top:4px"},"Your profiles"),...own.map(card)]:[]),
         big("＋","Set up a new profile","Your own job type with its own steps",W.newProf,()=>{W.newProf=true;W.prof=null;W.kind="";go("newprof");}),
+        S.jobs.some(j=>!isQuick(j))?big("⧉","Copy a past job","Same steps, cabinets, tasks, tools and crew",false,()=>{closeSheet();setTimeout(copyPastJob,60);}):null,
         h("div",{style:"display:flex;gap:16px;flex-wrap:wrap"},
           h("button",{type:"button",class:"linkbtn",onclick:()=>manageProfiles(()=>{closeSheet();setTimeout(()=>jobWizard(),60);})},"Manage profiles"),
           h("button",{type:"button",class:"linkbtn",onclick:()=>{closeSheet();setTimeout(()=>jobForm(null),60);}},"Use the full form instead")));
@@ -10653,14 +10669,23 @@ function jobWizard(){
             if(!r.recs.length){W.recs=null;sm.textContent="";sm.append(h("p",{class:"err"},"No labels found. Name each sheet like “1.14 BMS” with one label per row."));return;}
             W.recs=r.recs;W.sum=r.sum;W.warn=r.warn;W.syss=[...new Set(r.recs.map(x=>x.type).filter(Boolean))].sort((a,b)=>sysRank({},a)-sysRank({},b)||natCmp(a,b));show();}
           catch(e){sm.textContent="";toast("Couldn't read that file. Save it as .xlsx and try again.");}});
-        body.append(...q("Load the label workbook","One sheet per cabinet and system, named like “1.14 BMS”. Next you'll pick which sheets are cable IDs and which are print labels, and which column is which."),
-          h("div",{class:"field"},h("label",{for:"wzFile"},"Label workbook (.xlsx)"),file),sm,nav("Next",usePending,h("button",{type:"button",class:"btn ghost",onclick:()=>{W.recs=null;next();}},"Skip for now")));show();}
+        /* Dec 16: or one cable list (one sheet, CSV, paste, photos) with Cable ID / Cabinet / System / Device columns */
+        const CAT6_FIELDS=CABLE_FIELDS.map(f=>f.k==="type"?{k:"type",l:"System",re:/system|^sys\b|service|^type$|bms|camera|wap/}:f.k==="from"?{k:"from",l:"Device",re:/device|from|camera|^ap\b|location|desc/}:f);
+        const one=h("details",{class:"wzdet",open:!!W.cat6List},h("summary",{},"Or one cable list: a single sheet, CSV, paste or photos"),
+          h("p",{class:"status",style:"margin:6px 0"},"One row per cable with Cable ID, Cabinet and System (BMS / Cameras / WAPs…) columns; Device is optional."),
+          importerBox(CAT6_FIELDS,recs=>{const out=recs.filter(r=>String(r.name||"").trim()).map(r=>{const o={name:String(r.name).trim(),rack:String(r.rack||"").trim(),type:sysName(r.type)||"Other"};
+              ["from","to","note","pull","len"].forEach(k=>{if(r[k]&&String(r[k]).trim())o[k]=String(r[k]).trim();});if(r.extra)o.extra=Object.assign({},r.extra);return o;});
+            if(!out.length){toast("No cables in that list");return;}const sum={};out.forEach(r=>{const c=r.rack||"(no cabinet)";sum[c]=sum[c]||{};sum[c][r.type]=(sum[c][r.type]||0)+1;});
+            W.recs=out;W.sum=sum;W.cat6List=true;W.warn=out.some(r=>!r.rack)?[out.filter(r=>!r.rack).length+" cables have no cabinet"]:[];
+            W.syss=[...new Set(out.map(x=>x.type))].sort((a,b)=>sysRank({},a)-sysRank({},b)||natCmp(a,b));show();},{go:"Use these cables",keepExtra:true,photos:true,noFiber:true}));
+        body.append(...q("Load the cables","The label workbook (one sheet per cabinet and system, named like “1.14 BMS”), or one cable list below."),
+          h("div",{class:"field"},h("label",{for:"wzFile"},"Label workbook (.xlsx)"),file),one,sm,nav("Next",usePending,h("button",{type:"button",class:"btn ghost",onclick:()=>{W.recs=null;next();}},"Skip for now")));show();}
       else{const sm=h("div",{class:"status"},W.fiber?"✓ "+W.fiber.length+" cables loaded":"");
         body.append(...q("Load the cable list","Excel, CSV, photos or screenshots of the list, or copy and paste from a sheet."+(W.scanOn?" Scans and the cable checklist get turned on.":"")),
           importerBox(CABLE_FIELDS,recs=>{W.fiber=recs;sm.textContent="✓ "+recs.length+" cables loaded";},{go:"Use these cables",keepExtra:true,photos:true}),sm,
           nav("Next",usePending,h("button",{type:"button",class:"btn ghost",onclick:()=>{W.fiber=null;next();}},"Skip for now")));}
       return;}
-    if(scr==="cabinets"){
+    if(scr==="cabinets"){W.cabsSeen=true;
       if(!W.cabs.length&&W.recs)W.cabs=[...new Set(W.recs.map(r=>r.rack).filter(Boolean))].sort(natCmp);
       if(!W.cabs.length&&W.fiber)W.cabs=[...new Set(W.fiber.map(r=>r.rack).filter(Boolean))].sort(natCmp);
       const secBox=h("div",{class:"panel stack",style:"gap:6px;margin-top:8px"});
@@ -10679,10 +10704,25 @@ function jobWizard(){
       body.append(oneWarn);
       body.append(...q("Which cabinets does this job feed?","IDFs, racks or rooms. "+(W.recs||W.fiber?"Filled in from your file; add or remove any.":"Type them in, like 1.14, 1.15.")),cabinetEditor(W.cabs,null,{onRackJob:id=>{W.links=[...new Set([...(W.links||[]),id])];}}),secBox,
         nav("Next",null,W.cabs.length?null:h("button",{type:"button",class:"btn ghost",onclick:next},"Skip")));return;}
+    if(scr==="locs"){if(!W.loc)W.loc={src:"ODF",dst:"CC",path:true};const L=W.loc;
+      const tj={id:"_wz",kind:"fiber",torpedo:true,cables:(W.fiber||[]).slice(0,60).map((r,i)=>Object.assign({},r,{id:"w"+i,name:String(r.name)})),steps:[],endNames:{src:L.src,dst:L.dst},locs:L.cols||undefined};
+      if(!L.cols)L.cols=Object.assign({},locGuess(tj));tj.locs=L.cols;
+      const cols=cableCols(tj,true).filter(c=>!/^_/.test(c.k)),prev=h("div",{class:"panel stack",style:"gap:4px"});
+      const drawPrev=()=>{prev.textContent="";tj.endNames={src:L.src,dst:L.dst};locCache.delete(tj);const paths=new Set();tj.cables.forEach(c=>{const d=dstPlace(tj,c);if(c.rack&&d)paths.add(c.rack+" → "+d);});
+        prev.append(h("strong",{},"How the pulls will read"),...tj.cables.slice(0,4).map(c=>h("div",{class:"status"},h("strong",{style:"color:var(--ink)"},c.name),"  "+(routeLabel(tj,c)||"— pick the columns below —"))),
+          h("div",{class:"status"},paths.size?paths.size+" pull path"+(paths.size===1?"":"s")+": "+[...paths].sort(natCmp).slice(0,6).join(" · ")+(paths.size>6?" …":""):"No pull paths found yet (pick the CC column)."));};
+      const sel=k=>{const x=h("select",{"aria-label":k},h("option",{value:""},"— none —"),...cols.map(c=>h("option",{value:c.k,selected:L.cols[k]===c.k},c.l+(tj.cables[0]?" · e.g. "+String(c.get(tj.cables[0])||"").slice(0,24):""))));x.addEventListener("change",()=>{L.cols[k]=x.value;drawPrev();});return x;};
+      const tag=k=>{const i=h("input",{value:L[k],style:"max-width:120px","aria-label":k==="src"?"Source end name":"Destination end name"});i.addEventListener("input",()=>{L[k]=i.value.trim()||(k==="src"?"ODF":"CC");drawPrev();});return i;};
+      const pc=h("input",{type:"checkbox",id:"wzPath",checked:L.path});pc.addEventListener("change",()=>L.path=pc.checked);
+      body.append(...q("Where does each cable run?","The pre-terminated end stays at the source; the other end is pulled to the destination. The app shows the path on every pull and the right end's location on each step."),
+        h("div",{style:"display:flex;gap:10px;flex-wrap:wrap;align-items:center"},h("span",{},"Source end:"),tag("src"),h("span",{},"Destination end:"),tag("dst")),prev,
+        h("details",{class:"wzdet"},h("summary",{},"Columns look wrong? Pick them"),...LOC_FIELDS.map(([k,l])=>h("div",{class:"field"},h("label",{},l),sel(k)))),
+        h("label",{for:"wzPath",style:"display:flex;gap:8px;align-items:flex-start"},pc,h("span",{},h("strong",{},"One task per pull path"),h("small",{class:"status",style:"display:block"},"e.g. MCI12-4 → CCB-3, inside each ODF's phase."))),
+        nav("Next"));drawPrev();return;}
     if(scr==="scan"){
       const ck=(k)=>{const id="wzScan_"+k,cb=h("input",{type:"checkbox",id,checked:!!W.scan[k]});cb.addEventListener("change",()=>{W.scan[k]=cb.checked;});
         return h("label",{class:"check",for:id,style:"text-transform:none;letter-spacing:0"},cb,SCAN_ASK[k]);};
-      body.append(...q("Torpedo checklist & scans?","Torpedo pulls get the 5-item cable checklist and scans (cable label, both enclosures). Each scan gets its own step, checks itself off and flows into the live Google Sheet."),
+      body.append(...q("Checklist & scans?","Fiber off the reel gets its QR code and S/N scanned, plus the 5-item cable checklist (enclosure scans optional). Each scan gets its own step, checks itself off and flows into the live Google Sheet."),
         big("📷","Yes, checklist + scans","Pick what gets scanned",W.scanOn,()=>{W.scanOn=true;if(!SCAN_STEP_DEFS.some(d=>W.scan[d[0]]))SCAN_STEP_DEFS.forEach(d=>W.scan[d[0]]=true);draw();}),
         big("🚫","No checklist or scans","Just check off steps",!W.scanOn,()=>{W.scanOn=false;next();}));
       if(W.scanOn)body.append(h("div",{class:"flabel"},"What needs to be scanned?"),...SCAN_STEP_DEFS.map(d=>ck(d[0])),
@@ -10750,9 +10790,10 @@ function jobWizard(){
       body.append(...q("Look right?"),h("div",{class:"panel stack",style:"gap:6px"},
         rv("basics",h("strong",{},W.name)," · starts "+fmtS(W.start)+" · about "+W.weeks+" week"+(W.weeks>1?"s":"")),
         isCable()?rv("cables",ncab?ncab+(W.kind==="cat6"?" labels":" cables"):"No cables yet (you can load them later)"):null,
-        isCable()&&W.cabs.length?rv("cabinets","Cabinets: "+(W.cabs.length>8?W.cabs.slice(0,8).join(", ")+" +"+(W.cabs.length-8)+" more":W.cabs.join(", "))+(W.secSplit?" · split into "+W.secSplit+" sections":"")):null,
+        isCable()&&W.cabs.length?rv("cabinets",(W.cabsSeen?"":"From your file · ")+"Cabinets: "+(W.cabs.length>8?W.cabs.slice(0,8).join(", ")+" +"+(W.cabs.length-8)+" more":W.cabs.join(", "))+(W.secSplit?" · split into "+W.secSplit+" sections":W.cabs.length>1?" · tap to split into sections":"")):null,
         W.kind==="cat6"?rv("steps","Each cabinet → its systems → "+W.steps.map(x=>x.name).join(" → ")):null,
         W.kind==="fiber"?rv("steps","Each cable → "+W.steps.map(x=>x.name+(x.ends&&x.ends!=="both"?" ("+(x.ends==="dst"?"destination":"source")+" end)":"")).join(" → ")):null,
+        W.kind==="fiber"&&W.loc&&order().includes("locs")?rv("locs","📍 "+W.loc.src+" → "+W.loc.dst+(W.loc.path?" · one task per pull path":"")):null,
         W.kind==="fiber"?rv("scan",W.scanOn?"Scans: "+SCAN_STEP_DEFS.filter(d=>W.scan[d[0]]).map(d=>SCAN_ASK[d[0]]).join(", "):"No scanning"):null,
         W.kind==="cat6"||W.kind==="fiber"?null:h("ol",{style:"margin:0;padding-left:20px"},W.phases.map(p=>h("li",{},h("strong",{},p.name),p.tasks.length?": "+p.tasks.join(", "):"",isCable()&&p.perCable?h("span",{class:"status"}," · per "+(W.kind==="cat6"?"pull":"cable")):null))),
         rv("crew",W.crew.size?W.crew.size+" on the crew: "+[...W.crew].map(id=>(techById(id)||{}).name||"").filter(Boolean).join(", "):"No crew picked yet")),
@@ -10789,7 +10830,7 @@ function jobWizard(){
       scanCk:!!scanMap,kind:W.kind,cabinets:W.cabs.slice(),cables,steps,createdAt:Date.now(),updatedAt:Date.now(),by:myId||"",addedBy:myId||"",addedAt:Date.now()};
     if(W.kind==="cat6")body_.sysOrder=W.syss.length?W.syss:SYS_ORDER_DEFAULT.slice();
     if(W.secSplit&&W.cabs.length>1){const k=W.secSplit,per=Math.ceil(W.cabs.length/k);body_.sections=Array.from({length:k},(_,i)=>({id:"sec"+i+Date.now().toString(36),name:"Section "+String.fromCharCode(65+i),cabs:W.cabs.slice(i*per,(i+1)*per).map(String)})).filter(x=>x.cabs.length);}
-    if(pullSort)body_.pullSort=pullSort;if(scanMap){body_.scanSteps=scanMap;body_.torpedo=true;}if(W.prof)body_.profile=W.prof.name;if(W.links&&W.links.length)body_.links=W.links.slice();
+    if(pullSort)body_.pullSort=pullSort;if(scanMap){body_.scanSteps=scanMap;body_.scanCk=true;if(wzTorp())body_.torpedo=true;}else if(W.kind==="fiber")body_.scanCk=false;if(W.prof)body_.profile=W.prof.name;if(W.links&&W.links.length)body_.links=W.links.slice();
     try{const ref=await db.collection("jobs").add(body_);lastNewJob=Object.assign({id:ref.id},body_);
       if(W.links&&W.links.length)W.links.forEach(id=>{const rj=S.jobs.find(x=>x.id===id);if(rj)db.collection("jobs").doc(id).update({links:[...new Set([...(rj.links||[]),ref.id])],updatedAt:Date.now()}).catch(()=>{});});
       logEvent("New job: "+body_.name+(cables.length?" ("+cables.length+" cables)":""),{ev:"cables",jobId:ref.id});
@@ -10798,6 +10839,11 @@ function jobWizard(){
       if(W.crew.size&&body_.start<=TODAY())setTimeout(()=>{try{takeOffOthers(ref.id,[...W.crew],null,TODAY());}catch(e){}},700);
       /* Dec 16 (lead walk-through): land on the new job's Setup tab (its checklist says what's left) instead of back on My day */
       setTimeout(()=>{try{jobTabs[ref.id]="setup";localStorage.setItem("cl_jobtab",JSON.stringify(jobTabs));}catch(e){}goJob(ref.id);},250);
+      /* Dec 16: torpedo locations + pull-path tasks picked in the walkthrough */
+      if(W.kind==="fiber"&&W.loc&&cables.length&&order().includes("locs")){const L=W.loc;setTimeout(async()=>{try{const jj=Object.assign({},S.jobs.find(x=>x.id===ref.id)||lastNewJob,{locs:L.cols,endNames:{src:L.src,dst:L.dst}});
+          locCache.delete(jj);const upd={locs:L.cols,endNames:{src:L.src,dst:L.dst},updatedAt:Date.now()};
+          if(L.path){const pl=pathTaskPlan(jj);if(pl.add.length){upd.phases=pl.phases;upd.tasks=pl.tasks;upd.pathTasks=true;}}
+          await db.collection("jobs").doc(ref.id).update(upd);if(upd.pathTasks)toast(upd.tasks.length+" pull-path tasks made");}catch(e){}},600);}
       if(W.kind==="cat6"&&cables.length)setTimeout(()=>pullBuilder(ref.id),700);
       else if(W.kind==="fiber"&&scanMap&&MGR())setTimeout(()=>{const jj=S.jobs.find(x=>x.id===ref.id);if(jj)ensureScanSteps(jj);},800);}
     catch(e){writeErr(e);}}
@@ -11021,12 +11067,10 @@ function rackScreen(scr,W,body_,u){let body;const R=W.rk,{q,nav,next,draw}=u;
       locBox.append(h("label",{for:"rkLoc"},"Zone from the project"),sel);};
     const pSel=projs.length?h("select",{id:"rkProj"},h("option",{value:""},"No project"),projs.map(p=>h("option",{value:p.id,selected:R.projId===p.id},p.name))):null;
     if(pSel)pSel.addEventListener("change",()=>{R.projId=pSel.value;R.locIdx="";drawLoc();});
-    const cnt=num("rkCount",R.count,v=>{R.count=v;if(!R.rowsEdited)R.rows=[];});
-    body.append(...q("What zone, and how many racks?","You can change any of this later."),
+    body.append(...q("What zone is it?","The rack count comes from your labels or prints (or the rows step). You can change any of this later."),
       pSel?h("div",{class:"field"},h("label",{for:"rkProj"},"Project"),pSel):null,locBox,
       h("div",{class:"field"},h("label",{for:"rkZone"},"Zone"),zoneIn),
-      h("div",{class:"field"},h("label",{for:"rkCount"},"How many racks?"),cnt),
-      nav("Next",()=>{if(!R.zone.trim()){toast("Type the zone");zoneIn.focus();return false;}if(!R.count){toast("How many racks?");cnt.focus();return false;}}));
+      nav("Next",()=>{if(!R.zone.trim()){toast("Type the zone");zoneIn.focus();return false;}}));
     drawLoc();setTimeout(()=>zoneIn.focus(),30);return;}
   if(scr==="rkTypes"){const ch=rackTypeChoices();R.types.forEach(t=>{if(!ch.includes(t))ch.push(t);});
     const box=h("div",{class:"chips",style:"gap:8px"});
@@ -11041,16 +11085,33 @@ function rackScreen(scr,W,body_,u){let body;const R=W.rk,{q,nav,next,draw}=u;
   if(scr==="rkPrints"){const file=h("input",{type:"file",id:"rkPrintFile",multiple:true,accept:"application/pdf,.pdf,image/*"}),list=h("div",{class:"stack",style:"gap:4px"});
     const show=()=>{list.textContent="";R.prints.forEach((f,i)=>list.append(h("div",{class:"chip",style:"justify-self:start"},"📄 "+f.name,h("button",{type:"button",class:"iconbtn","aria-label":"Remove "+f.name,onclick:()=>{R.prints.splice(i,1);show();}},"✕"))));
       if(!R.prints.length)list.append(h("span",{class:"status"},"No prints yet"));};
-    file.addEventListener("change",()=>{[...file.files].forEach(f=>{if(!R.prints.some(x=>x.name===f.name&&x.size===f.size))R.prints.push(f);});file.value="";show();});
+    file.addEventListener("change",()=>{[...file.files].forEach(f=>{if(!R.prints.some(x=>x.name===f.name&&x.size===f.size))R.prints.push(f);});file.value="";show();drawRead();});
+    /* Dec 16: read the rack tags + ROW labels off the floor plan PDFs (on this device) → rack labels + rows */
+    const rd=h("div",{class:"stack",style:"gap:6px"});
+    const drawRead=()=>{rd.textContent="";const pdfs=R.prints.filter(f=>/\.pdf$/i.test(f.name)||f.type==="application/pdf");if(!pdfs.length)return;
+      if(R.readOk){rd.append(h("p",{style:"margin:0;color:var(--ok);font-weight:600"},"✓ "+R.readOk));return;}
+      const note=h("div",{class:"status"});
+      rd.append(h("button",{type:"button",class:"btn small",style:"justify-self:start",onclick:async()=>{note.textContent="Reading…";
+        try{let pages=[];for(const f of pdfs)pages=pages.concat(await pdfTokens(f,t=>note.textContent=t));const found=rowsFromTokens(pages,[]);
+          if(!found.length){note.textContent="No rack tags with ROW labels found in "+(pdfs.length>1?"these prints":"this print")+" (scans and pictures can't be read). Load the labels on the next step instead.";return;}
+          const rn=v=>{const m=String(v).match(/\d+/);return m?"Row "+m[0]:String(v);},rows=[];found.forEach(f=>{const n=rn(f.row),last=rows[rows.length-1];if(last&&last.name===n)last.n++;else rows.push({name:n,n:1,type:R.types[0]||"",each:null});});
+          const g=found.filter(f=>f.how==="guess").length;
+          rd.textContent="";rd.append(h("div",{class:"panel stack",style:"gap:4px"},h("strong",{},"Found "+found.length+" racks in "+rows.length+" row"+(rows.length===1?"":"s")),
+            h("div",{class:"status"},rows.map(r=>r.name+": "+r.n).join(" · ")),
+            h("div",{class:"status"},found.slice(0,4).map(f=>f.name).join(", ")+(found.length>4?" … "+found[found.length-1].name:"")),
+            g?h("div",{class:"status",style:"color:var(--over)"},"⚠ "+g+" rack"+(g>1?"s":"")+" had no ROW label close by; check them on the rows step."):null,
+            h("button",{type:"button",class:"btn small",style:"justify-self:start",onclick:()=>{R.labels=found.map(f=>({name:f.name,note:"",type:""}));R.labSrc="the prints";R.rows=rows;R.rowN=rows.length;R.count=found.length;R.rowsEdited=true;R.rowsFromLab=true;
+              R.readOk=found.length+" rack labels and "+rows.length+" rows from the prints";drawRead();toast("Racks and rows filled in");}},"✓ Use these racks + rows")));}
+        catch(e){note.textContent="Couldn't read that PDF.";}}},"🔎 Read rack names + rows from the prints"),note);};
     body.append(...q("Load the prints","Rack layout / elevation PDFs. They're saved to the job's Documents › Prints so the crew can open them. Files up to 15 MB; bigger prints work best as a link later."),
-      h("div",{class:"field"},h("label",{for:"rkPrintFile"},"Prints (PDF or photo)"),file),list,
-      nav("Next",null,R.prints.length?null:h("button",{type:"button",class:"btn ghost",onclick:next},"Skip for now")));show();return;}
+      h("div",{class:"field"},h("label",{for:"rkPrintFile"},"Prints (PDF or photo)"),file),list,rd,
+      nav("Next",null,R.prints.length?null:h("button",{type:"button",class:"btn ghost",onclick:next},"Skip for now")));show();drawRead();return;}
   if(scr==="rkLabels"){const file=h("input",{type:"file",id:"rkLabFile",accept:".xlsx,.xls,.csv,.txt"}),sm=h("div",{class:"stack",style:"gap:4px"});
     const ta=h("textarea",{id:"rkLabPaste",rows:"5",placeholder:"Or paste labels here, one per line, in order\ne.g.\nDH2.A01\nDH2.A02",style:"width:100%"});
     const show=()=>{sm.textContent="";if(!R.labels.length)return;const L=R.labels;
       sm.append(h("p",{style:"margin:0;color:var(--ok);font-weight:600"},"✓ "+L.length+" label"+(L.length>1?"s":"")+(R.labSrc?" from "+R.labSrc:"")),
         h("p",{class:"status",style:"margin:0"},L.slice(0,6).map(x=>x.name).join(", ")+(L.length>6?" … "+L[L.length-1].name:"")));
-      if(R.count&&L.length!==R.count)sm.append(h("p",{class:"status",style:"color:var(--over);margin:0"},"⚠ You said "+R.count+" racks but there are "+L.length+" labels. "+(L.length>R.count?"Extra labels won't be used unless you add racks to the rows.":"Racks without a label get a name like “Row 1 · Rack 3”.")),
+      if(false&&R.count&&L.length!==R.count)sm.append(h("p",{class:"status",style:"color:var(--over);margin:0"},"⚠ You said "+R.count+" racks but there are "+L.length+" labels. "+(L.length>R.count?"Extra labels won't be used unless you add racks to the rows.":"Racks without a label get a name like “Row 1 · Rack 3”.")),
         h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>{R.count=L.length;R.rows=[];R.rowsEdited=false;show();}},"Make it "+L.length+" racks"));
       sm.append(h("button",{type:"button",class:"linkbtn",style:"justify-self:start",onclick:()=>{R.labels=[];R.labSrc="";show();}},"Clear labels"));};
     file.addEventListener("change",async()=>{const f=file.files[0];if(!f)return;sm.textContent="Reading…";
@@ -11067,6 +11128,7 @@ function rackScreen(scr,W,body_,u){let body;const R=W.rk,{q,nav,next,draw}=u;
   if(scr==="rkRows"){
     /* Dec 10: labels like SFBR-JU2-39-01 / …(ROW-39) carry the row: fill the rows from them (once; any edit or "regen" wins after) */
     if(!R.rowsEdited&&!R.rowsFromLab&&R.labels.length){const rr=rackRowsFromLabels(R.labels);if(rr){R.rows=rr.map(x=>({name:"Row "+x.row,n:x.n,type:R.types[0]||"",each:null}));R.rowN=rr.length;R.count=R.labels.length;R.rowsFromLab=true;}}
+    if(!R.count&&R.labels.length)R.count=R.labels.length;
     if(!R.rows.length){if(!R.perRow&&R.count&&R.rowN===1)R.perRow=R.count;rackRowsAuto(R);}
     const rowsBox=h("div",{class:"stack",style:"gap:6px"}),sumBox=h("div",{class:"stack",style:"gap:4px"});
     const regen=()=>{R.rowsEdited=false;rackRowsAuto(R);drawRows();};
@@ -11075,7 +11137,7 @@ function rackScreen(scr,W,body_,u){let body;const R=W.rk,{q,nav,next,draw}=u;
     const pre=h("input",{id:"rkPre",value:R.prefix,style:"width:90px",autocomplete:"off"});pre.addEventListener("input",()=>{R.prefix=pre.value;regen();});
     const fld=(id,l,el)=>h("div",{class:"field"},h("label",{for:id},l),el);
     function drawSum(){sumBox.textContent="";const tot=R.rows.reduce((a,r)=>a+(r.n|0),0),pl=rackPlan(R);
-      sumBox.append(h("p",{style:"margin:0;font-weight:600;color:"+(R.count&&tot!==R.count?"var(--over)":"var(--ok)")},tot+" rack"+(tot===1?"":"s")+" in "+R.rows.length+" row"+(R.rows.length===1?"":"s")+(R.count?(tot===R.count?" ✓":" · you said "+R.count):"")));
+      sumBox.append(h("p",{style:"margin:0;font-weight:600;color:"+(R.count&&tot!==R.count?"var(--over)":"var(--ok)")},tot+" rack"+(tot===1?"":"s")+" in "+R.rows.length+" row"+(R.rows.length===1?"":"s")+(R.labels.length?(tot===R.labels.length?" ✓ matches your "+tot+" labels":" · you have "+R.labels.length+" labels"):"")));
       if(R.types.length>1){const by={};pl.racks.forEach(x=>by[x.type]=(by[x.type]||0)+1);sumBox.append(h("p",{class:"status",style:"margin:0"},Object.entries(by).map(([t,n])=>n+" "+t).join(" · ")));}
       if(R.labels.length&&pl.extra.length)sumBox.append(h("p",{class:"status",style:"color:var(--over);margin:0"},"⚠ "+pl.extra.length+" label"+(pl.extra.length>1?"s":"")+" left over: "+pl.extra.slice(0,4).map(x=>x.name).join(", ")+(pl.extra.length>4?"…":"")));
       const unl=pl.racks.filter(x=>x.placeholder).length;if(R.labels.length&&unl)sumBox.append(h("p",{class:"status",style:"color:var(--over);margin:0"},"⚠ "+unl+" rack"+(unl>1?"s":"")+" without a label"));}
