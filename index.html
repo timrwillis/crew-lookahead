@@ -2822,6 +2822,7 @@ function jtCables(j){const m=MGR(),cn=cablesOf(j).length,rk=isRackJob(j),c6=isCa
     m?jtBtn("🎯",rk?"Just a few racks now":"Priority cables","Work a few now, hold the rest",()=>focusSheet(j.id)):null,
     m?jtBtn("👷","Assign "+(rk?"racks":"cables"),"Who does which "+(rk?"racks":"cables"),()=>assignCablesSheet(j.id)):null,
     !rk&&m?jtBtn("＋","Add info to cables","Run sheets, prints, photos → more columns",()=>cableInfoImport(j.id)):null,
+    m&&!isRackJob(j)&&rackFillPlan(j).n?jtBtn("🗄","Fill in rack labels ("+rackFillPlan(j).n+")","From the rack install: "+Object.keys(rackFillPlan(j).per).join(", "),()=>rackFillApply(j.id)):null,
     locJobOk(j)&&m?jtBtn("📍",isTorpedo(j)?"ODF → CC locations":"Source & destination",j.locs?routeLabel(j,cablesOf(j)[0])||"Set":"Which columns hold each end · where each step is done",()=>locSetupSheet(j.id)):null,
     !rk&&j.kind==="fiber"?jtBtn("🧵","Spools","This job's spools in Material",()=>openSpools(j.id)):null,
     m?jtBtn(rk?"🗄":"⚙",rk?"Racks & labels":"Cables & steps",rk?"Add, rename, rows from prints":"Edit the list, steps, tools per step",()=>rk?rackSetupSheet(j.id):cableEditor(j)):null);
@@ -11241,6 +11242,9 @@ function rackBoard(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)ret
     const done=racks.filter(c=>markOf(j,c.id,S0.id)).length;
     box.append(h("div",{class:"rkbhd"},h("strong",{},done+" of "+racks.length+" racks · "+S0.name),h("span",{class:"bar",style:"flex:1;min-width:80px"},h("i",{style:"width:"+(racks.length?Math.round(done*100/racks.length):0)+"%"})),
       h("button",{type:"button",class:"btn ghost small",onclick:()=>markGrid(jid,{grid:true})},"▦ Grid")));
+    if(m){const nl=racks.filter(c=>c.label&&c.label!==c.name).length,users=new Set();racks.forEach(c=>rackUses(j,c).forEach(u=>users.add(u.j.id)));
+      box.append(h("div",{class:"rkbhd"},h("button",{type:"button",class:"btn ghost small",onclick:()=>renameRacksSheet(jid)},"🏷 Rack labels · "+nl+"/"+racks.length),
+        users.size?h("button",{type:"button",class:"btn ghost small",onclick:()=>rackFillUsers(jid)},"📤 Send labels to the "+users.size+" job"+(users.size===1?"":"s")+" using these racks"):h("span",{class:"status"},"Labels go to any pull job whose cabinet or 2-post names these racks.")));}
     box.append(h("div",{class:"flabel"},"1 · What are you marking?"),h("div",{class:"chips"},st.map(x=>{const n=racks.filter(c=>markOf(j,c.id,x.id)).length;
       return h("button",{type:"button",class:"chipbtn","aria-pressed":String(x.id===P_.sid),onclick:()=>{P_.sid=x.id;P_.sel.clear();draw();}},x.name+" · "+n+"/"+racks.length);})));
     if(can){const crew=membersOn(j,d),pool=activeTechs().filter(t=>P_.all||!crew.length||crew.includes(t.id)||P_.who.has(t.id)||t.id===me).sort((a,b)=>(crew.includes(b.id)-crew.includes(a.id))||String(a.name).localeCompare(String(b.name)));
@@ -11264,7 +11268,7 @@ function rackBoard(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)ret
             h("span",{class:"rkn"},(dn?"✓ ":sel?"☑ ":"")+c.name),c.label&&c.label!==c.name?h("small",{},"🏷 "+c.label):null,
             h("small",{class:"rkst"},st.map(x=>(markOf(j,c.id,x.id)?"●":"○")+" "+x.name.split(" ")[0]).join("  ")),
             dn?h("small",{class:"rkwho"},"by "+(markWhoShort(j,c.id,S0.id)||"?")):null,
-            uses.length?(()=>{const n=uses.reduce((a,u)=>a+u.n,0),pl=uses.reduce((a,u)=>a+u.pulled,0);return h("small",{class:"rkuse"},"🧵 "+n+" cable"+(n===1?"":"s")+" land here"+(pl?" · "+pl+" pulled":""));})():null),
+            uses.length?(()=>{const n=uses.reduce((a,u)=>a+u.n,0),pl=uses.reduce((a,u)=>a+u.pulled,0);return h("small",{class:"rkuse"},"🧵 "+n+(n===1?" cable lands here":" cables land here")+(pl?" · "+pl+" pulled":""));})():null),
           h("button",{type:"button",class:"rkinfo","aria-label":"Details for "+c.name,onclick:()=>rackDetail(jid,c.id,()=>rackBoard(jid))},"ⓘ")));});
       if(!sh.length)grid.append(h("span",{class:"status"},"All done in this row ✓"));
       card.append(grid);box.append(card);});
@@ -11275,6 +11279,33 @@ function rackBoard(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)ret
         n?h("button",{type:"button",class:"btn ghost small",onclick:()=>{P_.sel.clear();draw();}},"Clear"):null));}};
   openView("🗄 Racks · "+j0.name,[box]);liveSheet=draw;draw();}
 /* fix who did a step on one or more racks (keeps the date) */
+/* Dec 16 (Tim: "add labels to the racks for when we attach them to another job so it's already populated whenever we merge the jobs"):
+   a pull job's cables pick up the label (+ row, type, RU) of each rack they touch. Only blanks get filled; the cable's own values win.
+   Cabinet / source side (c.rack, from) → extra "Rack label"; where it lands (2-post / destination / to) → extra "2-post label"; plus "Rack row". */
+const RF_COLS={src:"Rack label",dst:"2-post label",row:"Rack row"};
+function rackFillPlan(j){if(!j||isRackJob(j)||isQuick(j))return {cables:null,n:0,per:{}};let n=0;const per={};
+  const cables=cablesOf(j).map(c=>{let o=null;const put=(k,v)=>{v=String(v||"").trim();if(!v)return;const ex=(o||c).extra||{};if(String(ex[k]||"").trim())return;
+      if(!o)o=Object.assign({},c,{extra:Object.assign({},c.extra||{})});o.extra[k]=v;n++;per[k]=(per[k]||0)+1;};
+    const src=rackFind(c.rack)||rackFind(String(c.from||"").split(/,\s*/)[0]);
+    const dst=[locJobOk(j)?locVal(j,c,"dstRack"):"",String(c.to||"").split(/,\s*/)[0]].map(rackFind).find(Boolean);
+    if(src&&src.c.label&&src.c.label!==c.rack)put(RF_COLS.src,src.c.label);
+    if(dst&&dst!==src&&dst.c.label)put(RF_COLS.dst,dst.c.label);
+    const rr=(dst||src);if(rr&&rr.c.rack)put(RF_COLS.row,rr.c.rack);
+    return o||c;});
+  return {cables:n?cables:null,n,per};}
+async function rackFillApply(jid,quiet){const j=S.jobs.find(x=>x.id===jid);if(!j||!MGR())return 0;const pl=rackFillPlan(j);if(!pl.n)return 0;
+  if(!quiet&&!confirm("Fill in "+pl.n+" value"+(pl.n===1?"":"s")+" on "+j.name+" from the rack installs?\n\n"+Object.entries(pl.per).map(([k,v])=>"• "+k+": "+v).join("\n")+"\n\nOnly empty boxes are filled; nothing already on a cable is changed. A copy is saved first."))return 0;
+  try{await saveVersion(j,"Before filling rack labels");await db.collection("jobs").doc(jid).update({cables:pl.cables,updatedAt:Date.now()});
+    toast(pl.n+" rack value"+(pl.n===1?"":"s")+" filled in");logEvent("Filled "+pl.n+" rack labels/rows from rack installs: "+j.name,{ev:"cables",jobId:jid});return pl.n;}catch(e){writeErr(e);return 0;}}
+/* after a rack job and another job get linked, or a rack job's labels change: fill the jobs that use those racks */
+async function rackFillAfterLink(aId,bId){const a=S.jobs.find(x=>x.id===aId),b=S.jobs.find(x=>x.id===bId);if(!a||!b||!MGR())return;
+  const other=isRackJob(a)?b:isRackJob(b)?a:null;if(!other)return;memo={};const pl=rackFillPlan(other);if(pl.n)await rackFillApply(other.id,false);}
+async function rackFillUsers(rjid){memo={};const rj=S.jobs.find(x=>x.id===rjid);if(!rj||!MGR())return;
+  const ids=new Set();cablesOf(rj).forEach(c=>rackUses(rj,c).forEach(u=>ids.add(u.j.id)));
+  const todo=[...ids].map(id=>S.jobs.find(x=>x.id===id)).filter(x=>x&&!x.doneOn&&rackFillPlan(x).n);
+  if(!todo.length){toast("Every job that uses these racks already has their labels");return;}
+  if(!confirm("Fill the rack labels into "+todo.length+" job"+(todo.length===1?"":"s")+" that use these racks?\n\n"+todo.map(x=>"• "+x.name+" · "+rackFillPlan(x).n+" values").join("\n")+"\n\nOnly empty boxes are filled. A copy of each job is saved first."))return;
+  let n=0;for(const x of todo)n+=await rackFillApply(x.id,true);toast(n+" values filled in "+todo.length+" job"+(todo.length===1?"":"s"));}
 function rackWhoSheet(jid,cids,sid,back){const j=S.jobs.find(x=>x.id===jid);if(!j||!MGR())return;const st=stepsOf(j).find(x=>x.id===sid);if(!st)return;
   const m0=rawMark(j,cids[0],sid)||{},pick=new Set(Array.isArray(m0.techIds)?m0.techIds:[]),box=h("div",{class:"chips full"}),crew=membersOn(j,TODAY());
   const draw=()=>{box.textContent="";activeTechs().slice().sort((a,b)=>(crew.includes(b.id)-crew.includes(a.id))||String(a.name).localeCompare(String(b.name))).forEach(t=>box.append(h("button",{type:"button",class:"chipbtn","aria-pressed":String(pick.has(t.id)),onclick:()=>{pick.has(t.id)?pick.delete(t.id):pick.add(t.id);draw();}},(pick.has(t.id)?"✓ ":"")+t.name+(crew.includes(t.id)?"":" · not on it today"))));};draw();
@@ -11527,7 +11558,8 @@ function rackSetupSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())
 const linksOf=j=>Array.isArray(j&&j.links)?j.links.filter(id=>S.jobs.some(x=>x.id===id)):[];
 async function setLink(aId,bId,on){if(!aId||!bId||aId===bId)return;for(const [x,y] of [[aId,bId],[bId,aId]]){const jj=S.jobs.find(z=>z.id===x);if(!jj)continue;
     const cur=Array.isArray(jj.links)?jj.links:[],next=on?[...new Set([...cur,y])]:cur.filter(id=>id!==y);if(next.length===cur.length&&next.every((v,i)=>v===cur[i]))continue;
-    await db.collection("jobs").doc(x).update({links:next,updatedAt:Date.now()});}}
+    await db.collection("jobs").doc(x).update({links:next,updatedAt:Date.now()});}
+  if(on)setTimeout(()=>{rackFillAfterLink(aId,bId).catch(()=>{});},900);}
 /* racks set on the linked rack jobs (first step = set) */
 function linkedRackInfo(j){const rj=linksOf(j).map(id=>S.jobs.find(x=>x.id===id)).filter(x=>x&&isRackJob(x));if(!rj.length)return null;let n=0,of=0;
   rj.forEach(x=>{const st=stepsOf(x)[0];cablesOf(x).forEach(c=>{of++;if(st&&markOf(x,c.id,st.id))n++;});});return {jobs:rj,n,of};}
