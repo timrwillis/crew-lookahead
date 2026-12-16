@@ -334,6 +334,8 @@ details summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 .mywfold{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:10px 0;color:var(--muted);font:inherit;cursor:pointer}.rvline{display:flex;justify-content:space-between;gap:10px;align-items:baseline;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:6px 0;color:inherit;font:inherit;cursor:pointer}.rvline:last-child{border-bottom:0}.rvline .rvedit{color:var(--accent);font-size:.85rem;white-space:nowrap}.rkbhd{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.rkrow{display:grid;gap:8px}.rkrowhd{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.rkrowhd .btn{margin-left:auto}.rktiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.rktile{position:relative;min-width:0}.rktap{width:100%;min-height:64px;text-align:left;display:flex;flex-direction:column;gap:2px;padding:8px 26px 8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;cursor:pointer;overflow-wrap:anywhere}.rktap small{color:var(--muted);font-size:.76rem}.rktap .rkn{font-weight:700}.rktile.sel .rktap{border:2px solid var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--bg))}.rktile.done .rktap{border-color:var(--ok);opacity:.8}.rktile.done .rkn{color:var(--ok)}.rktap .rkuse{color:var(--accent)}.rkinfo{position:absolute;top:4px;right:4px;border:0;background:none;color:var(--muted);font-size:1rem;cursor:pointer;padding:4px}.rkbar{position:sticky;bottom:0;display:flex;gap:8px;align-items:center;padding:10px 0;background:var(--bg);border-top:1px solid var(--line)}.rkbar .btn{flex:1;min-height:48px}html.modal-open,html.modal-open body{overflow:hidden}#scrim,.sheet,.sheet .form,.mgscroll,#form{overscroll-behavior:contain}
 .mgsum{position:sticky;bottom:0;z-index:2;background:var(--panel);border-top:1px solid var(--line);font-size:.78rem;padding:5px 3px 8px!important;vertical-align:top}.mgsum strong{display:block}.mgsum small{color:var(--muted)}.mgsum i{display:block;height:3px;margin:3px auto 0;max-width:42px;background:var(--ok);border-radius:2px}.mgsum.all strong{color:var(--ok)}
 .mgt tfoot th.mgc0{position:sticky;bottom:0;left:0;z-index:4;background:var(--panel);border-top:1px solid var(--line);font-size:.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:6px 8px}
+.popgo{position:sticky;bottom:-1px;z-index:6;margin:0 -2px -2px;padding:10px 2px 4px;background:var(--panel,#fff);border-top:1px solid var(--line);display:flex}.popgo[hidden]{display:none}.popgo .goproxy{margin:0;max-width:100%}
+.goproxy{margin-right:auto;max-width:min(70%,520px);white-space:normal;text-align:left;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent,#ff7a1a) 25%,transparent)}.goproxy[hidden]{display:none}
 .mgzoom{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
 .mgz-s .mgnext{display:none}.mgz-s .mgb{width:26px;height:22px;font-size:.72rem;border-radius:6px}.mgz-s .mgt td{padding:1px 2px}.mgz-s .mgt tbody th{padding:1px 6px}.mgz-s .mgc0 small,.mgz-s .mgc0 .locln,.mgz-s .mgc0 .caline{display:none}.mgz-s .mgc0 span{font-size:.78rem}.mgz-s .mgt{font-size:.76rem}.mgz-s .mgscroll{max-height:80vh}
 .mgz-l .mgb{width:52px;height:46px;font-size:1.15rem}.mgz-l .mgt{font-size:.95rem}.mgz-l .mgt td{padding:6px}
@@ -6463,6 +6465,32 @@ $("#sheetX").addEventListener("click",userClose);
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#scrim").hidden)userClose();});
 /* Dec 16 (Tim: "each pop up screen should scroll independently so the main page in the background doesn't move with a mouse scroll"): lock the page while a popup/page is open */
 {const sc=$("#scrim"),lock=()=>document.documentElement.classList.toggle("modal-open",!sc.hidden);new MutationObserver(lock).observe(sc,{attributes:true,attributeFilter:["hidden"]});lock();
+  /* Dec 16 (Tim: "any button at the bottom of a pop up, or that appears after something is selected, should stay put so we don't scroll to accept it"):
+     when a screen's main "do it" button (last plain .btn whose text starts like ✓ / Use / Save / Sign / Update…) is scrolled out of view, a copy sits in the pinned bottom bar
+     (same text, same disabled state, tapping it taps the real one). Forms with their own Save (sheetSave) already have it in that bar. */
+  {const pr=h("button",{type:"button",class:"btn goproxy",hidden:true});let tgt=null,raf=0;
+    pr.addEventListener("click",()=>{if(tgt&&!tgt.disabled&&document.contains(tgt))tgt.click();});
+    const GO_RX=/^\s*(✓|✔|📤|✍|💾|📥|Pick |Use |Update |Save|Apply|Sign|Mark |Create|Add |Import|Merge|Fix |Send|Done|Move |Set |Give |Make |Start |Put |Link|Close task|Finish)/;
+    const find=f=>{if(!f)return null;const bs=[...f.querySelectorAll("button.btn")].filter(b=>!b.closest(".actions,.rkbar,.endbar,.endbtns,.mgtools,.mgbar")&&!b.classList.contains("ghost")&&!b.classList.contains("small")&&!b.classList.contains("mgnext")&&!b.closest(".popgo")&&b.getClientRects().length&&GO_RX.test(b.textContent));return bs[bs.length-1]||null;};
+    /* the same for the stand-alone popups (.popwrap .pop: mass terminate / bulk sign-off and friends): a sticky bar at the bottom of the popup */
+    const pp=h("button",{type:"button",class:"btn goproxy"});let ptg=null;pp.addEventListener("click",()=>{if(ptg&&!ptg.disabled&&document.contains(ptg))ptg.click();});
+    const popUpd=()=>{const pop=[...document.querySelectorAll(".popwrap .pop")].filter(x=>x.getClientRects().length).pop();
+      document.querySelectorAll(".popgo").forEach(b=>{if(!pop||b.parentNode!==pop)b.remove();});if(!pop)return;
+      ptg=find(pop);let bar=pop.querySelector(":scope>.popgo");
+      const pr_=pop.getBoundingClientRect(),r=ptg&&ptg.getBoundingClientRect(),need=ptg&&!(r.top>=pr_.top+10&&r.bottom<=pr_.bottom-(bar&&!bar.hidden?bar.offsetHeight:0)-2);
+      if(!need){if(bar&&!bar.hidden)bar.hidden=true;return;}
+      if(!bar){bar=h("div",{class:"popgo"},pp);pop.append(bar);}else if(pp.parentNode!==bar)bar.append(pp);
+      if(bar.hidden)bar.hidden=false;if(pp.textContent!==ptg.textContent)pp.textContent=ptg.textContent;if(pp.disabled!==!!ptg.disabled)pp.disabled=!!ptg.disabled;};
+    const set=(k,v)=>{if(pr[k]!==v)pr[k]=v;};
+    const upd=()=>{raf=0;try{popUpd();}catch(e){}const act=$("#form>.actions");if(sc.hidden||!act||sheetSave){set("hidden",true);return;}
+      tgt=find($("#form"));if(!tgt){set("hidden",true);return;}const sh=$(".sheet").getBoundingClientRect(),ar=act.getBoundingClientRect(),r=tgt.getBoundingClientRect();
+      if(r.top>=sh.top+30&&r.bottom<=ar.top+2){set("hidden",true);return;}
+      if(pr.parentNode!==act)act.insertBefore(pr,act.firstChild);set("textContent",tgt.textContent);set("disabled",!!tgt.disabled);set("hidden",false);};
+    const q=()=>{if(!raf)raf=requestAnimationFrame(upd);};
+    document.addEventListener("scroll",q,true);window.addEventListener("resize",q);
+    new MutationObserver(ms=>{if(ms.some(m=>!pr.contains(m.target)&&m.target!==pr))q();}).observe($("#form"),{childList:true,subtree:true,attributes:true,attributeFilter:["disabled","hidden","class"]});
+    new MutationObserver(q).observe(sc,{attributes:true,attributeFilter:["hidden"]});
+    new MutationObserver(ms=>{if(ms.some(m=>[...m.addedNodes,...m.removedNodes].some(n=>n.classList&&n.classList.contains("popwrap"))||(m.target.closest&&m.target.closest(".pop")&&!m.target.closest(".popgo"))))q();}).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:["disabled","hidden","class"]});}
   sc.addEventListener("wheel",e=>{const sh=sc.querySelector(".sheet");if(!sh||sh.contains(e.target))return;e.preventDefault();sh.scrollTop+=e.deltaY;},{passive:false});}
 /* phone back button closes the open sheet instead of leaving the screen */
 window.addEventListener("popstate",()=>{if(!$("#scrim").hidden&&sheetBack)userClose();});
