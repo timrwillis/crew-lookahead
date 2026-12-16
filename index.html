@@ -6891,6 +6891,7 @@ function jobEditMenu(j){if(!j)return;if(!MGR()){jobForm(j);return;}const go=f=>(
     isRackJob(j)&&rackDoubles(j)?opt("🔗","Merge double racks","Racks on the job twice (made-up name + name from the prints)",()=>mergeRacksSheet(j.id)):null,
     isRackJob(j)?opt("📄","Rack rows from prints","Read the floor plan PDF and fill in each rack's row",()=>printRowsSheet(j.id)):null,
     isRackJob(j)?opt("🗄","Racks & labels",cn+" racks · "+stepsOf(j).map(x=>x.name).join(" / "),()=>rackSetupSheet(j.id),true):null,
+    isRackJob(j)&&cn?opt("📥","Import rack labels from a file",cablesOf(j).filter(c=>c.label).length+" of "+cn+" racks labeled · matched by rack tag",()=>rackLabelImport(j.id)):null,
     !isRackJob(j)&&!cn&&cabsOf(j).length?opt("🗄","Make it a rack install","Racks + labels, and just Set / Label (/ Verify) tasks. No systems.",()=>rackSetupSheet(j.id)):null,
     !isRackJob(j)&&cabsOf(j).length?opt("🗂","Set up by cabinet & system",phasesOf(j).some(p=>p.cab)?"Rebuild: each cabinet with its own systems":"Each cabinet gets its own BMS, Cameras, WAPs…",()=>organizeByCabinet(j),!phasesOf(j).some(p=>p.cab)):null,
     opt("🗄","Cabinets",cabsOf(j).length?cabsOf(j).join(", "):"IDFs, racks or rooms this job feeds",()=>cabinetsForm(j)),
@@ -11243,7 +11244,7 @@ function rackBoard(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)ret
     box.append(h("div",{class:"rkbhd"},h("strong",{},done+" of "+racks.length+" racks · "+S0.name),h("span",{class:"bar",style:"flex:1;min-width:80px"},h("i",{style:"width:"+(racks.length?Math.round(done*100/racks.length):0)+"%"})),
       h("button",{type:"button",class:"btn ghost small",onclick:()=>markGrid(jid,{grid:true})},"▦ Grid")));
     if(m){const nl=racks.filter(c=>c.label&&c.label!==c.name).length,users=new Set();racks.forEach(c=>rackUses(j,c).forEach(u=>users.add(u.j.id)));
-      box.append(h("div",{class:"rkbhd"},h("button",{type:"button",class:"btn ghost small",onclick:()=>renameRacksSheet(jid)},"🏷 Tags, labels & rows · "+nl+"/"+racks.length+" labeled"),
+      box.append(h("div",{class:"rkbhd"},h("button",{type:"button",class:"btn ghost small",onclick:()=>renameRacksSheet(jid)},"🏷 Tags, labels & rows · "+nl+"/"+racks.length+" labeled"),h("button",{type:"button",class:"btn ghost small",onclick:()=>rackLabelImport(jid)},"📥 Import labels from a file"),
         users.size?h("button",{type:"button",class:"btn ghost small",onclick:()=>rackFillUsers(jid)},"📤 Send labels to the "+users.size+" job"+(users.size===1?"":"s")+" using these racks"):h("span",{class:"status"},"Labels go to any pull job whose cabinet or 2-post names these racks.")));}
     box.append(h("div",{class:"flabel"},"1 · What are you marking?"),h("div",{class:"chips"},st.map(x=>{const n=racks.filter(c=>markOf(j,c.id,x.id)).length;
       return h("button",{type:"button",class:"chipbtn","aria-pressed":String(x.id===P_.sid),onclick:()=>{P_.sid=x.id;P_.sel.clear();draw();}},x.name+" · "+n+"/"+racks.length);})));
@@ -11306,8 +11307,55 @@ async function rackFillUsers(rjid){memo={};const rj=S.jobs.find(x=>x.id===rjid);
   const ids=new Set();cablesOf(rj).forEach(c=>rackUses(rj,c).forEach(u=>ids.add(u.j.id)));
   const todo=[...ids].map(id=>S.jobs.find(x=>x.id===id)).filter(x=>x&&!x.doneOn&&rackFillPlan(x).n);
   if(!todo.length){toast("Every job that uses these racks already has their labels");return;}
-  if(!confirm("Fill the rack labels into "+todo.length+" job"+(todo.length===1?"":"s")+" that use these racks?\n\n"+todo.map(x=>"• "+x.name+" · "+rackFillPlan(x).n+" values").join("\n")+"\n\nOnly empty boxes are filled. A copy of each job is saved first."))return;
+  if(!confirm("Fill the rack labels into "+todo.length+(todo.length===1?" job that uses":" jobs that use")+" these racks?\n\n"+todo.map(x=>"• "+x.name+" · "+rackFillPlan(x).n+" values").join("\n")+"\n\nOnly empty boxes are filled. A copy of each job is saved first."))return;
   let n=0;for(const x of todo)n+=await rackFillApply(x.id,true);toast(n+" values filled in "+todo.length+" job"+(todo.length===1?"":"s"));}
+/* Dec 16 (Tim: "I should be able to import the labels from a file"): Excel/CSV/paste → match each row to a rack by its tag (or its current label),
+   then set the label (and row) from the columns picked. Only matched racks change; a copy of the job is saved first. */
+function rackLabelImport(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())return;
+  let rows=[],src="",cTag=-1,cLab=-1,cRow=-1,over=false;const box=h("div",{class:"full stack",style:"gap:10px"}),out=h("div",{class:"stack",style:"gap:6px"});
+  const file=h("input",{type:"file",accept:".xlsx,.xls,.csv,.txt"}),ta=h("textarea",{rows:"4",placeholder:"Or paste from a sheet: rack tag ⇥ label ⇥ row (one rack per line)",style:"width:100%"});
+  const cell=(r,i)=>i<0?"":String(r[i]==null?"":r[i]).trim();
+  const guess=()=>{const j=S.jobs.find(x=>x.id===jid),idx=new Map();cablesOf(j).forEach(c=>{idx.set(rkNorm(c.name),c);if(c.label)idx.set(rkNorm(c.label),c);});
+    const w=Math.max(0,...rows.map(r=>r.length)),hits=Array.from({length:w},(_,i)=>rows.filter(r=>idx.has(rkNorm(cell(r,i)))).length);
+    cTag=hits.indexOf(Math.max(...hits));if(hits[cTag]===0)cTag=-1;
+    const head=rows.find(r=>r.some(v=>/[a-z]/i.test(String(v||""))))||[],hd=i=>String(head[i]||"").toLowerCase();
+    const pick=(re,ex)=>{for(let i=0;i<w;i++)if(i!==cTag&&!ex.includes(i)&&re.test(hd(i)))return i;return -1;};
+    cLab=pick(/label|2\s*-?post|location|loc\b|z-?loc/,[]);
+    if(cLab<0){for(let i=0;i<w;i++){if(i===cTag)continue;const vs=rows.map(r=>cell(r,i)).filter(Boolean);if(vs.length&&vs.filter(v=>(v.match(/-/g)||[]).length>=2).length>=vs.length*0.6&&!vs.some(v=>idx.has(rkNorm(v)))){cLab=i;break;}}}
+    cRow=pick(/\brow\b/,[cLab]);if(cRow<0){for(let i=0;i<w;i++){if(i===cTag||i===cLab)continue;const vs=rows.map(r=>cell(r,i)).filter(Boolean);if(vs.length&&vs.filter(v=>/^row\s*-?\s*\d+$/i.test(v)).length>=vs.length*0.6){cRow=i;break;}}}};
+  const plan=()=>{const j=S.jobs.find(x=>x.id===jid),idx=new Map();cablesOf(j).forEach(c=>{idx.set(rkNorm(c.name),c);});cablesOf(j).forEach(c=>{if(c.label&&!idx.has(rkNorm(c.label)))idx.set(rkNorm(c.label),c);});
+    const ch=new Map(),miss=[];rows.forEach(r=>{const t=cell(r,cTag);if(!t)return;const c=idx.get(rkNorm(t));if(!c){if(/\d/.test(t))miss.push(t);return;}
+      const lab=cell(r,cLab),rw=cell(r,cRow),o=ch.get(c.id)||{c};if(lab&&lab!==c.label&&(over||!c.label))o.label=lab;
+      if(rw){const nr=/^row\s*-?\s*(\d+)$/i.test(rw)?"Row "+rw.match(/\d+/)[0]:rw;if(nr!==c.rack&&(over||!c.rack))o.rack=nr;}if(o.label||o.rack)ch.set(c.id,o);});
+    return {ch:[...ch.values()],miss};};
+  const draw=()=>{out.textContent="";if(!rows.length)return;const w=Math.max(0,...rows.map(r=>r.length));
+    const sel=(v,set,none)=>{const s_=h("select",{},none?h("option",{value:"-1"},"— none —"):null,...Array.from({length:w},(_,i)=>h("option",{value:String(i),selected:i===v},"Column "+String.fromCharCode(65+i)+" · e.g. "+(rows.map(r=>cell(r,i)).find(x=>x&&/\d/.test(x))||rows.map(r=>cell(r,i)).find(Boolean)||"").slice(0,26))));s_.addEventListener("change",()=>{set(+s_.value);draw();});return s_;};
+    const ov=h("input",{type:"checkbox",checked:over});ov.addEventListener("change",()=>{over=ov.checked;draw();});
+    out.append(h("p",{class:"status",style:"margin:0"},rows.length+" lines from "+src),
+      h("div",{class:"field"},h("label",{},"Which column is the rack tag (or the label it has now)?"),sel(cTag,v=>cTag=v,false)),
+      h("div",{class:"field"},h("label",{},"Which column is the label to print?"),sel(cLab,v=>cLab=v,true)),
+      h("div",{class:"field"},h("label",{},"Which column is the row? (optional)"),sel(cRow,v=>cRow=v,true)),
+      h("label",{class:"check",style:"text-transform:none;letter-spacing:0"},ov,"Replace labels/rows the racks already have"));
+    if(cTag<0){out.append(h("p",{class:"err"},"None of the columns match this job's rack tags. Pick the column with the tags, or check the job's rack tags (🏷 Tags, labels & rows)."));return;}
+    const p=plan();
+    out.append(h("div",{class:"panel stack",style:"gap:4px"},h("strong",{},p.ch.length?"✓ "+p.ch.length+" rack"+(p.ch.length===1?"":"s")+" will change":"Nothing to change"),
+      ...p.ch.slice(0,12).map(o=>h("div",{class:"status"},h("strong",{style:"color:var(--ink)"},o.c.name),o.label?" · label "+(o.c.label?o.c.label+" → ":"")+o.label:"",o.rack?" · row "+(o.c.rack?o.c.rack+" → ":"")+o.rack:"")),
+      p.ch.length>12?h("div",{class:"status"},"+"+(p.ch.length-12)+" more"):null,
+      p.miss.length?h("div",{class:"status",style:"color:var(--over)"},"⚠ "+p.miss.length+" not on this job: "+p.miss.slice(0,6).join(", ")+(p.miss.length>6?"…":"")):null,
+      !over&&cablesOf(S.jobs.find(x=>x.id===jid)).some(c=>c.label)?h("div",{class:"status"},"Racks that already have a label keep it (tick the box above to replace)."):null),
+      h("button",{type:"button",class:"btn",disabled:!p.ch.length,onclick:async()=>{const j=S.jobs.find(x=>x.id===jid),m_=new Map(p.ch.map(o=>[o.c.id,o]));
+        try{await saveVersion(j,"Before importing rack labels");const cables=cablesOf(j).map(c=>{const o=m_.get(c.id);if(!o)return c;const n=Object.assign({},c);if(o.label)n.label=o.label;if(o.rack)n.rack=o.rack;return n;});
+          await db.collection("jobs").doc(jid).update({cables,updatedAt:Date.now()});closeSheet();toast(p.ch.length+" racks updated");logEvent("Imported labels for "+p.ch.length+" racks: "+j.name,{ev:"cables",jobId:jid});
+          setTimeout(()=>{rackBoard(jid);setTimeout(()=>rackFillUsers(jid).catch(()=>{}),400);},80);}catch(e){writeErr(e);}}},"✓ Update "+p.ch.length+" racks"));};
+  file.addEventListener("change",async()=>{const f=file.files[0];if(!f)return;out.textContent="Reading…";
+    try{if(/\.(csv|txt)$/i.test(f.name))rows=(await f.text()).split(/\r?\n/).map(l=>l.split(/\t|,/));
+      else{await loadXLSX();const wb=XLSX.read(await f.arrayBuffer(),{type:"array"});rows=[];wb.SheetNames.forEach(n=>{const ws=wb.Sheets[n];if(wb.Workbook&&wb.Workbook.Sheets&&(wb.Workbook.Sheets.find(x=>x.name===n)||{}).Hidden)return;rows.push(...XLSX.utils.sheet_to_json(ws,{header:1,blankrows:false,defval:""}));});}
+      rows=rows.filter(r=>r.some(v=>String(v||"").trim()));src=f.name;file.value="";guess();draw();}
+    catch(e){out.textContent="";toast("Couldn't read that file. Save it as .xlsx or .csv and try again.");}});
+  ta.addEventListener("change",()=>{if(!ta.value.trim())return;rows=ta.value.split(/\r?\n/).map(l=>l.split(/\t/)).filter(r=>r.some(v=>v.trim()));src="pasted list";guess();draw();});
+  box.append(h("p",{class:"status",style:"margin:0"},"Any sheet with the rack tag and its label (a run sheet, a label list, a rack schedule). Each line is matched to a rack by its tag; the label and row columns fill in. Read on this device."),
+    h("div",{class:"field"},h("label",{},"Label file (.xlsx or .csv)"),file),ta,out);
+  openView("📥 Rack labels from a file · "+j0.name,[box]);}
 function rackWhoSheet(jid,cids,sid,back){const j=S.jobs.find(x=>x.id===jid);if(!j||!MGR())return;const st=stepsOf(j).find(x=>x.id===sid);if(!st)return;
   const m0=rawMark(j,cids[0],sid)||{},pick=new Set(Array.isArray(m0.techIds)?m0.techIds:[]),box=h("div",{class:"chips full"}),crew=membersOn(j,TODAY());
   const draw=()=>{box.textContent="";activeTechs().slice().sort((a,b)=>(crew.includes(b.id)-crew.includes(a.id))||String(a.name).localeCompare(String(b.name))).forEach(t=>box.append(h("button",{type:"button",class:"chipbtn","aria-pressed":String(pick.has(t.id)),onclick:()=>{pick.has(t.id)?pick.delete(t.id):pick.add(t.id);draw();}},(pick.has(t.id)?"✓ ":"")+t.name+(crew.includes(t.id)?"":" · not on it today"))));};draw();
