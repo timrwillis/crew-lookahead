@@ -4065,7 +4065,8 @@ function quickCard(j){const q=j.quick||{},dd=doneDate(j),act=quickActive(j);
         start?h("button",{class:"btn small",type:"button",style:"background:var(--quick);color:#fff",onclick:()=>quickStart(j)},"Start now"):null,
         canDone&&!start?h("button",{class:"btn "+(act?"":"ghost ")+"small",type:"button",onclick:()=>quickDone(j)},"Done"):null,
         n?h("button",{class:"btn ghost small",type:"button",onclick:()=>docsGallery(j.id)},"Docs ("+n+")"):null,
-        moreBtn(j.name,[canDone&&start?["✓","Mark done",()=>quickDone(j)]:null,dd&&MGR()?["📝","Close-out notes",()=>quickDone(j,true)]:null,!n&&CAN_POST()?["📎","Add documents",()=>docsGallery(j.id)]:null,MGR()?["✏️",dd?"Details":"Edit",()=>quickForm(j)]:null]));})());}
+        MGR()&&!parentJob(j)?h("button",{class:"btn ghost small",type:"button",onclick:()=>linkJobSheet(j)},"🔗 Link to a job"):null,
+        moreBtn(j.name,[canDone&&start?["✓","Mark done",()=>quickDone(j)]:null,MGR()&&parentJob(j)?["🔗","Change the job it's linked to",()=>linkJobSheet(j)]:null,dd&&MGR()?["📝","Close-out notes",()=>quickDone(j,true)]:null,!n&&CAN_POST()?["📎","Add documents",()=>docsGallery(j.id)]:null,MGR()?["✏️",dd?"Details":"Edit",()=>quickForm(j)]:null]));})());}
 /* ===== FIX-ITS & FOLLOW-UPS (Dec 15) =====
    Tim: attach tasks / fix-it tickets to a job, also after it's closed, so the job's record shows what had to be done.
    A fix-it is a quick task with quick.parentId = the job (crew, priority, Start now, close-out with who + notes all work as usual). */
@@ -4101,6 +4102,22 @@ async function quickStart(j){const d=TODAY();if(!crewOn(j,d).length){toast("Assi
 /* Dec 8: quick task close-out = who completed it + notes. Managers: j.closeout {note,techIds,at,by}; crew (marks only): marks.done {at,by,note,techIds} */
 const qClose=j=>{const c=j&&j.closeout,m=j&&j.marks&&j.marks.done;if(c)return c;if(m&&(m.note||(m.techIds&&m.techIds.length)))return {note:m.note||"",techIds:m.techIds||[],at:m.at,by:m.by};return null;};
 const qWhoDid=j=>{const c=qClose(j);return c&&c.techIds&&c.techIds.length?c.techIds.map(techName).join(", "):"";};
+/* Dec 16 (Tim: "link a quick task to a job before I close it and it should be stored in that job"): pick a job (open or closed) for a quick task → quick.parentId/fixKind; shows in that job's Fix-its & tasks box */
+function jobLinkPicker(cur,onPick){const box=h("div",{class:"stack",style:"gap:6px"}),list=h("div",{class:"stack",style:"gap:4px;max-height:46vh;overflow:auto"});
+  const qi=h("input",{type:"search",placeholder:"Search jobs (open and closed)…","aria-label":"Search jobs",autocomplete:"off"});
+  const all=realJobs().slice().sort((a,b)=>(a.id===cur?-1:b.id===cur?1:0)||(!!a.doneOn-!!b.doneOn)||String(a.name||"").localeCompare(String(b.name||"")));
+  const drawL=()=>{list.textContent="";const w=qi.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hit=all.filter(x=>{const t=[x.name,x.site,x.client,x.jobNo].join(" ").toLowerCase();return w.every(y=>t.includes(y));});
+    [{id:"",name:"Not part of a job"}].concat(hit.slice(0,60)).forEach(x=>list.append(h("button",{type:"button",class:"chipbtn","aria-pressed":String((cur||"")===x.id),style:"text-align:left;justify-content:flex-start;width:100%",
+      onclick:()=>{cur=x.id;onPick(x.id);drawL();}},((cur||"")===x.id?"✓ ":"")+(x.doneOn?"✓ ":"")+(x.name||"Untitled job")+(x.doneOn?" · closed "+fmtS(x.doneOn):x.id?" · open":""))));
+    if(!hit.length)list.append(h("p",{class:"status"},"No job matches."));};
+  qi.addEventListener("input",drawL);drawL();box.append(qi,list);return box;}
+function linkJobSheet(j){if(!MGR())return;const q=j.quick||{};let pid=q.parentId||"",fk=q.fixKind||"follow";
+  const kind=h("div",{class:"seg-ctl",style:"display:grid;grid-template-columns:repeat(2,1fr)"},FIX_KINDS.map(([k,l])=>h("button",{type:"button","data-v":k,"aria-pressed":String(fk===k),onclick:()=>{fk=k;kind.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.v===k)));}},l)));
+  openSheet("🔗 Link · "+j.name,[h("p",{class:"status full",style:"margin:0"},"It shows in that job's “Fix-its & follow-ups” box (closed jobs too), with who did it and the close-out notes."),
+      h("div",{class:"field full"},h("label",{},"Which job?"),jobLinkPicker(pid,v=>{pid=v;})),h("div",{class:"field full"},h("label",{},"What is it?"),kind)],
+    async()=>{try{await db.collection("jobs").doc(j.id).update({"quick.parentId":pid,"quick.fixKind":fk,updatedAt:Date.now()});
+      const pj=pid&&S.jobs.find(x=>x.id===pid);if(pj){logEvent("Linked to "+(pj.name||"job")+": "+j.name,{ev:"quick",jobId:pj.id});toast("Linked to "+pj.name);}else toast("Not linked to a job");}catch(e){writeErr(e);return false;}});}
 function quickDone(j,edit){const d=edit?(doneDate(j)||TODAY()):TODAY(),crew=crewOn(j,d),me=(myTech()||{}).id,c0=qClose(j)||{};
   const pre=new Set(c0.techIds&&c0.techIds.length?c0.techIds:crew.length?crew:me?[me]:[]);
   const pool=activeTechs().slice().sort((a,b)=>(pre.has(b.id)?1:0)-(pre.has(a.id)?1:0)||String(a.name).localeCompare(String(b.name)));
@@ -4109,9 +4126,14 @@ function quickDone(j,edit){const d=edit?(doneDate(j)||TODAY()):TODAY(),crew=crew
     if(!showAll)who.append(h("button",{type:"button",class:"linkbtn",onclick:()=>{showAll=true;drawWho();}},"＋ Someone else"));};
   drawWho();
   const ta=h("textarea",{id:"qcNote",rows:"4",placeholder:"What was done, anything left, parts used, who to follow up with… (optional)"});ta.value=c0.note||"";
-  openSheet((edit?"Close-out · ":"Done · ")+j.name,[h("div",{class:"field full"},h("label",{},"Who completed it"),who),h("div",{class:"field full"},h("label",{for:"qcNote"},"Close-out notes"),ta),
+  const q0=j.quick||{};let pid=q0.parentId||"";
+  const linkF=MGR()?h("details",{class:"field full wzdet",open:!pid},h("summary",{},pid&&parentJob(j)?"🔗 Linked to "+parentJob(j).name+" · change":"🔗 Link it to a job (stored on that job, open or closed)"),jobLinkPicker(pid,v=>{pid=v;})):null;
+  openSheet((edit?"Close-out · ":"Done · ")+j.name,[linkF,h("div",{class:"field full"},h("label",{},"Who completed it"),who),h("div",{class:"field full"},h("label",{for:"qcNote"},"Close-out notes"),ta),
       edit?null:h("p",{class:"status full",style:"margin:0"},"Tap Save to mark it done. Notes are optional.")].filter(Boolean),
-    async()=>{const ids=[...pre],note=ta.value.trim();await quickFinish(j,ids,note,edit);});}
+    async()=>{const ids=[...pre],note=ta.value.trim();
+      if(MGR()&&pid!==(q0.parentId||"")){try{await db.collection("jobs").doc(j.id).update({"quick.parentId":pid,"quick.fixKind":q0.fixKind||"follow",updatedAt:Date.now()});}catch(e){writeErr(e);return false;}
+        j=Object.assign({},j,{quick:Object.assign({},q0,{parentId:pid,fixKind:q0.fixKind||"follow"})});}
+      await quickFinish(j,ids,note,edit);});}
 async function quickFinish(j,ids,note,edit){const d=edit?(doneDate(j)||TODAY()):TODAY(),crew=crewOn(j,d),q=j.quick||{};
   const co={note,techIds:ids,at:Date.now(),by:myId||""};
   try{if(edit){if(MGR())await db.collection("jobs").doc(j.id).update({closeout:co,updatedAt:Date.now()});else await db.collection("jobs").doc(j.id).update({"marks.done":Object.assign({},(j.marks||{}).done||{},{note,techIds:ids}),updatedAt:Date.now()});toast("Close-out saved");return;}
