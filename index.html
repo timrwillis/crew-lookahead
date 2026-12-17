@@ -8026,7 +8026,7 @@ function cableData(j){const cs=cablesOf(j),ss=stepsOf(j),who=u=>u?realName(u):""
       company:{serials:CK_SCANS.map(([k,l])=>[l,ck[k]||""]),
         checks:CK_ITEMS.map((t,i)=>{const it=(ck.items||{})[i+1];return [t,...(it&&it.at?[ckWho(it),"TRUE",ckDate(it.at),"NA","",it.remark||""]:["","FALSE","","NA","",""])];})}};});
   return{job:j.name||"",updated:T(Date.now()),steps:ss.map(x=>x.name),scriptV:FEED_SCRIPT_V,cables};}
-const FEED_SCRIPT_V=3;
+const FEED_SCRIPT_V=4;
 async function gzB64(str){const cs=new Blob([str]).stream().pipeThrough(new CompressionStream("gzip"));const u=new Uint8Array(await new Response(cs).arrayBuffer());let b="";for(let i=0;i<u.length;i+=32768)b+=String.fromCharCode.apply(null,u.subarray(i,i+32768));return btoa(b);}
 /* the feed doc must stay under Firestore's 1 MB limit, so the full data goes in gzipped; the plain copies are only kept for old pasted scripts when they fit */
 async function writeFeed(j,loud){if(!j||!j.feedId||!db)return false;
@@ -8073,6 +8073,7 @@ function refreshCables() {
 
 // Crew Lookahead → Refresh now: always rebuild every tab, even if nothing changed
 function refreshAll() {
+  ensureTimer_();
   PropertiesService.getDocumentProperties().deleteProperty("feedAt");
   const p = PropertiesService.getDocumentProperties();
   Object.keys(p.getProperties()).filter(k => k.indexOf("cableTabs") === 0).forEach(k => p.deleteProperty(k));
@@ -8107,6 +8108,7 @@ function status_(msg) {
 
 // the app calls this the moment something changes (needs the Web app deployment, see step 6 in the app)
 function doGet(e) {
+  ensureTimer_();
   refreshCables();
   return ContentService.createTextOutput("ok");
 }
@@ -8245,10 +8247,23 @@ function setup() {
   ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger("refreshCables").timeBased().everyMinutes(1).create();
   refreshCables();
+  SpreadsheetApp.getActive().toast("Auto-refresh is on: every minute.", "Crew Lookahead", 5);
+}
+
+// Google sometimes drops the 1-minute timer (sign-in expired, a copied sheet, too many failures).
+// Refresh now and the app's instant ping put it back if it's missing.
+function ensureTimer_() {
+  try {
+    const has = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === "refreshCables");
+    if (!has) ScriptApp.newTrigger("refreshCables").timeBased().everyMinutes(1).create();
+  } catch (e) {}
 }
 
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu("Crew Lookahead").addItem("Refresh now", "refreshAll").addToUi();
+  SpreadsheetApp.getUi().createMenu("Crew Lookahead")
+    .addItem("Refresh now", "refreshAll")
+    .addItem("Fix auto-refresh (turn the timer back on)", "setup")
+    .addToUi();
 }
 `;}
 function liveSheetPanel(jid){const box=h("div",{class:"full stack"});
