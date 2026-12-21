@@ -6349,29 +6349,41 @@ function renderChecklists(v){const m=MGR(),x=mclOpen&&CHECKLISTS.find(y=>y.id===
       const cur=mclSortOf(x.id);const next=cur[0]&&cur[0].i===i?[{i,d:-cur[0].d},...cur.slice(1)]:[{i,d:num?-1:1},...cur.filter(k=>k.i!==i).slice(0,1)];mclSetSort(x.id,next);drawSort();drawList();}},"↕ "+c):null).filter(Boolean)));};
   drawSort();
   v.append(h("div",{class:"sechead"},h("button",{type:"button",class:"btn ghost small",onclick:()=>{mclOpen="";render();}},"‹ Checklists"),
-      m?h("span",{style:"display:flex;gap:6px;flex-wrap:wrap"},h("button",{type:"button",class:"btn ghost",onclick:()=>mclExtraForm(x.id)},"＋ Extra spool"),h("button",{type:"button",class:"btn",onclick:()=>mclToJob(x.id)},"📎 Save to a job"),h("button",{type:"button",class:"btn ghost small",onclick:()=>mclMenu(x.id)},"⋯")):null),
+      h("span",{style:"display:flex;gap:6px;flex-wrap:wrap"},m?h("button",{type:"button",class:"btn ghost",onclick:()=>mclExtraForm(x.id)},"＋ Extra spool"):null,h("button",{type:"button",class:"btn ghost",onclick:()=>mclExcel(x.id)},"⬇ Excel"),m?h("button",{type:"button",class:"btn",onclick:()=>mclToJob(x.id)},"📎 Save to a job"):null,m?h("button",{type:"button",class:"btn ghost small",onclick:()=>mclMenu(x.id)},"⋯"):null)),
     h("h2",{style:"margin:4px 0"},x.name||"Checklist"),
     h("div",{class:"status"},[x.jobId?"Job: "+jobName(x.jobId):"",x.file?"From "+x.file:"",k.have+" have · "+k.miss+" missing · "+(k.n-k.have-k.miss)+" not checked"+(k.extra?" · "+k.extra+" extra":"")].filter(Boolean).join(" · ")),
     h("div",{class:"bar mclbar"},h("i",{style:"width:"+(k.n?Math.round((k.have+k.miss)*100/k.n):0)+"%"})),
     f,qi,sortBar,list);drawList();}
 function mclMenu(id){const x=CHECKLISTS.find(y=>y.id===id);if(!x)return;
   openView("⋯ "+(x.name||"Checklist"),[h("div",{class:"full stack"},
+    h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();mclExcel(id);}},"⬇ Download as an Excel workbook"),
     h("button",{type:"button",class:"btn ghost",onclick:()=>{const nm=prompt("Name",x.name||"");if(nm==null)return;db.collection("material").doc(id).update({name:nm.trim()||x.name,item:nm.trim()||x.name,updatedAt:Date.now()}).then(()=>{closeSheet();}).catch(writeErr);}},"✏️ Rename"),
     h("button",{type:"button",class:"btn ghost",onclick:()=>{if(!confirm("Mark every row that isn't checked as ✓ Have?"))return;const rows=(x.rows||[]).map(r=>r.s?r:Object.assign({},r,{s:"have",by:myId||"",at:Date.now()}));db.collection("material").doc(id).update({rows,updatedAt:Date.now()}).then(()=>closeSheet()).catch(writeErr);}},"✓ Mark the rest as Have"),
     h("button",{type:"button",class:"btn ghost",onclick:()=>{if(!confirm("Clear every check and note to count again?"))return;const rows=(x.rows||[]).map(r=>r.s==="extra"?r:({c:r.c,s:"",note:""}));db.collection("material").doc(id).update({rows,updatedAt:Date.now()}).then(()=>closeSheet()).catch(writeErr);}},"↺ Start the count over"),
     h("button",{type:"button",class:"btn ghost",style:"color:var(--over)",onclick:()=>{if(!confirm("Delete this checklist? Files already saved to a job stay there."))return;db.collection("material").doc(id).delete().then(()=>{mclOpen="";closeSheet();render();}).catch(writeErr);}},"🗑 Delete checklist"))]);}
 function mclRowsOut(x){const cols=x.cols||[],st={have:"Have",missing:"MISSING",extra:"EXTRA (not on list)","":"Not checked"};
   return [[...cols,"Status","Note","Checked by","When"],...mclOrder(x).map(i=>x.rows[i]).map(r=>[...(r.c||[]),st[r.s||""],r.note||"",r.by?(names[r.by]||""):"",r.at&&r.s?new Date(r.at).toLocaleString():""])];}
+/* Dec 21 (Tim: "turn a checklist I have into an Excel workbook"): one builder for the download and Save to a job.
+   Tabs: Checklist (every row, in the list's sort order) · Missing · Not checked · Extra · Summary. */
+function mclWorkbook(x,X){const wb=X.utils.book_new(),all=mclRowsOut(x).map((r,ri)=>ri?r.map(v=>typeof v==="string"&&/^-?\d+(\.\d+)?$/.test(v.trim())&&!/^0\d/.test(v.trim())?Number(v):v):r),nc=(x.cols||[]).length,k=mclCount(x);
+  const widths=all[0].map((_,ci)=>({wch:Math.min(48,Math.max(8,...all.slice(0,400).map(r=>String(r[ci]==null?"":r[ci]).length+2)))}));
+  const add=(rows,name)=>{const ws=X.utils.aoa_to_sheet(rows);ws["!cols"]=widths;if(rows.length>1)ws["!autofilter"]={ref:X.utils.encode_range({s:{r:0,c:0},e:{r:rows.length-1,c:rows[0].length-1}})};ws["!freeze"]={xSplit:0,ySplit:1};X.utils.book_append_sheet(wb,ws,name);};
+  add(all,"Checklist");
+  const tab=(test,name)=>{const r=all.slice(1).filter(row=>test(row[nc]));if(r.length)add([all[0],...r],name);};
+  tab(v=>v==="MISSING","Missing");tab(v=>v==="Not checked","Not checked");tab(v=>/^EXTRA/.test(v),"Extra");
+  const sum=[["Checklist",x.name||"Checklist"],["From file",x.file||""],["Job",x.jobId?jobName(x.jobId):""],["Rows on the list",k.n],["Have",k.have],["Missing",k.miss],["Not checked",k.n-k.have-k.miss],["Extra (not on list)",k.extra||0],["Made",new Date().toLocaleString()],["By",meName()]];
+  const ws=X.utils.aoa_to_sheet(sum);ws["!cols"]=[{wch:20},{wch:48}];X.utils.book_append_sheet(wb,ws,"Summary");
+  const nm=((x.name||"Checklist").replace(/[^\w\s.-]+/g," ").replace(/\s+/g," ").trim())+" checked "+TODAY()+".xlsx";
+  return {wb,nm,k};}
+async function mclExcel(id){const x=CHECKLISTS.find(y=>y.id===id);if(!x)return;
+  try{const X=await loadXlsx(),{wb,nm}=mclWorkbook(x,X);X.writeFile(wb,nm);toast("Downloaded "+nm);}catch(e){toast("Couldn't make the Excel file");}}
 function mclToJob(id){let jid=(CHECKLISTS.find(y=>y.id===id)||{}).jobId||"",busy=false;const box=h("div",{class:"full stack",style:"gap:10px"});
   const draw=()=>{const x=CHECKLISTS.find(y=>y.id===id);if(!x)return;box.textContent="";const k=mclCount(x),js=jobSelect("ckSaveJob",jid);js.addEventListener("change",()=>{jid=js.value;draw();});
     box.append(h("p",{class:"status",style:"margin:0"},"Makes an Excel file of this checklist (every row with Have / MISSING / Not checked, the note, who checked it and when) and puts it in the job's Documents, folder “Material”. Missing rows and extra spools also get their own tabs."),
       ...(k.n-k.have-k.miss?[h("div",{class:"alert"},"⚠ "+(k.n-k.have-k.miss)+" row"+(k.n-k.have-k.miss>1?"s are":" is")+" not checked yet. They'll show as “Not checked”.")]:[]),
       h("div",{class:"field"},h("label",{for:"ckSaveJob"},"Job"),js),
       h("button",{type:"button",class:"btn",disabled:!jid,onclick:async e=>{if(busy)return;busy=true;e.target.disabled=true;
-        try{const X=await loadXlsx(),wb=X.utils.book_new(),all=mclRowsOut(x);X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet(all),"Checklist");
-          const miss=[all[0],...all.slice(1).filter(r=>r[(x.cols||[]).length]==="MISSING")];if(miss.length>1)X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet(miss),"Missing");
-          const ext=[all[0],...all.slice(1).filter(r=>/^EXTRA/.test(r[(x.cols||[]).length]))];if(ext.length>1)X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet(ext),"Extra");
-          const nm=((x.name||"Checklist").replace(/[^\w\s.-]+/g," ").replace(/\s+/g," ").trim())+" checked "+TODAY()+".xlsx";
+        try{const X=await loadXlsx(),{wb,nm}=mclWorkbook(x,X);
           const file=new File([X.write(wb,{bookType:"xlsx",type:"array"})],nm,{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
           const ids=await uploadFiles([file],jid,"",{folder:"Material",quiet:true});
           if(ids.length){await db.collection("material").doc(id).update({jobId:jid,savedAt:Date.now(),updatedAt:Date.now()});logEvent("Checklist saved: "+nm+" · "+jobName(jid)+" ("+k.have+" have, "+k.miss+" missing)",{ev:"doc",jobId:jid});
