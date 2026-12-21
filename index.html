@@ -6349,7 +6349,7 @@ function renderChecklists(v){const m=MGR(),x=mclOpen&&CHECKLISTS.find(y=>y.id===
       const cur=mclSortOf(x.id);const next=cur[0]&&cur[0].i===i?[{i,d:-cur[0].d},...cur.slice(1)]:[{i,d:num?-1:1},...cur.filter(k=>k.i!==i).slice(0,1)];mclSetSort(x.id,next);drawSort();drawList();}},"↕ "+c):null).filter(Boolean)));};
   drawSort();
   v.append(h("div",{class:"sechead"},h("button",{type:"button",class:"btn ghost small",onclick:()=>{mclOpen="";render();}},"‹ Checklists"),
-      h("span",{style:"display:flex;gap:6px;flex-wrap:wrap"},m?h("button",{type:"button",class:"btn ghost",onclick:()=>mclExtraForm(x.id)},"＋ Extra spool"):null,h("button",{type:"button",class:"btn ghost",onclick:()=>mclExcel(x.id)},"⬇ Excel"),m?h("button",{type:"button",class:"btn",onclick:()=>mclToJob(x.id)},"📎 Save to a job"):null,m?h("button",{type:"button",class:"btn ghost small",onclick:()=>mclMenu(x.id)},"⋯"):null)),
+      h("span",{style:"display:flex;gap:6px;flex-wrap:wrap"},m?h("button",{type:"button",class:"btn ghost",onclick:()=>mclExtraForm(x.id)},"＋ Extra spool"):null,h("button",{type:"button",class:"btn ghost",onclick:()=>mclExcel(x.id)},"⬇ Excel"),m?h("button",{type:"button",class:"btn ghost",onclick:()=>mclToMat(x.id)},"📦 To materials"):null,m?h("button",{type:"button",class:"btn",onclick:()=>mclToJob(x.id)},"📎 Save to a job"):null,m?h("button",{type:"button",class:"btn ghost small",onclick:()=>mclMenu(x.id)},"⋯"):null)),
     h("h2",{style:"margin:4px 0"},x.name||"Checklist"),
     h("div",{class:"status"},[x.jobId?"Job: "+jobName(x.jobId):"",x.file?"From "+x.file:"",k.have+" have · "+k.miss+" missing · "+(k.n-k.have-k.miss)+" not checked"+(k.extra?" · "+k.extra+" extra":"")].filter(Boolean).join(" · ")),
     h("div",{class:"bar mclbar"},h("i",{style:"width:"+(k.n?Math.round((k.have+k.miss)*100/k.n):0)+"%"})),
@@ -6357,6 +6357,7 @@ function renderChecklists(v){const m=MGR(),x=mclOpen&&CHECKLISTS.find(y=>y.id===
 function mclMenu(id){const x=CHECKLISTS.find(y=>y.id===id);if(!x)return;
   openView("⋯ "+(x.name||"Checklist"),[h("div",{class:"full stack"},
     h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();mclExcel(id);}},"⬇ Download as an Excel workbook"),
+    h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(()=>mclToMat(id),60);}},"📦 Put it in the stock or spools list"),
     h("button",{type:"button",class:"btn ghost",onclick:()=>{const nm=prompt("Name",x.name||"");if(nm==null)return;db.collection("material").doc(id).update({name:nm.trim()||x.name,item:nm.trim()||x.name,updatedAt:Date.now()}).then(()=>{closeSheet();}).catch(writeErr);}},"✏️ Rename"),
     h("button",{type:"button",class:"btn ghost",onclick:()=>{if(!confirm("Mark every row that isn't checked as ✓ Have?"))return;const rows=(x.rows||[]).map(r=>r.s?r:Object.assign({},r,{s:"have",by:myId||"",at:Date.now()}));db.collection("material").doc(id).update({rows,updatedAt:Date.now()}).then(()=>closeSheet()).catch(writeErr);}},"✓ Mark the rest as Have"),
     h("button",{type:"button",class:"btn ghost",onclick:()=>{if(!confirm("Clear every check and note to count again?"))return;const rows=(x.rows||[]).map(r=>r.s==="extra"?r:({c:r.c,s:"",note:""}));db.collection("material").doc(id).update({rows,updatedAt:Date.now()}).then(()=>closeSheet()).catch(writeErr);}},"↺ Start the count over"),
@@ -6375,16 +6376,95 @@ function mclWorkbook(x,X){const wb=X.utils.book_new(),all=mclRowsOut(x).map((r,r
   const ws=X.utils.aoa_to_sheet(sum);ws["!cols"]=[{wch:20},{wch:48}];X.utils.book_append_sheet(wb,ws,"Summary");
   const nm=((x.name||"Checklist").replace(/[^\w\s.-]+/g," ").replace(/\s+/g," ").trim())+" checked "+TODAY()+".xlsx";
   return {wb,nm,k};}
+/* Dec 21 (Tim: "the Excel sheet should be a table and I should be able to filter/sort how I want after it's exported"):
+   real Excel tables (Insert › Table style, banded rows, filter/sort buttons on every heading) via ExcelJS; SheetJS (filter row only) if ExcelJS can't load. */
+let exceljsLib=null;
+function loadExcelJS(){if(window.ExcelJS)return Promise.resolve(window.ExcelJS);if(exceljsLib)return exceljsLib;
+  exceljsLib=new Promise((res,rej)=>{const sc=document.createElement("script");sc.src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js";
+    sc.onload=()=>window.ExcelJS?res(window.ExcelJS):rej(new Error("exceljs"));sc.onerror=()=>{exceljsLib=null;rej(new Error("exceljs"));};document.head.append(sc);});return exceljsLib;}
+const xlNum=v=>typeof v==="string"&&/^-?\d+(\.\d+)?$/.test(v.trim())&&!/^0\d/.test(v.trim())?Number(v):v;
+/* tabs = [{name, rows:[[header…],[…]…], table:true|false}] → Blob; every table tab gets a real Excel table */
+async function xlTablesBlob(tabs){const EX=await loadExcelJS(),wb=new EX.Workbook();wb.creator="Crew Lookahead";wb.created=new Date();const used=new Set();
+  tabs.forEach((t,ti)=>{let nm=String(t.name||"Sheet").replace(/[\[\]:*?\/\\]/g," ").slice(0,31)||"Sheet";while(used.has(nm.toLowerCase()))nm=nm.slice(0,28)+" "+(ti+1);used.add(nm.toLowerCase());
+    const ws=wb.addWorksheet(nm,{views:[{state:"frozen",ySplit:t.table===false?0:1}]}),head=t.rows[0]||[],body=t.rows.slice(1);
+    const widths=head.map((_,ci)=>Math.min(50,Math.max(10,...t.rows.slice(0,400).map(r=>String(r[ci]==null?"":r[ci]).length+3))));
+    if(t.table!==false&&head.length&&body.length){const seen={};
+      ws.addTable({name:("T_"+nm).replace(/[^A-Za-z0-9_]/g,"_").slice(0,240)+"_"+ti,ref:"A1",headerRow:true,totalsRow:false,style:{theme:"TableStyleMedium2",showRowStripes:true},
+        columns:head.map(hd=>{let c=String(hd==null||hd===""?"Column":hd);seen[c]=(seen[c]||0)+1;if(seen[c]>1)c+=" "+seen[c];return {name:c,filterButton:true};}),
+        rows:body.map(r=>head.map((_,ci)=>{const v=r[ci];return v==null?"":v;}))});}
+    else t.rows.forEach(r=>ws.addRow(r));
+    widths.forEach((w,ci)=>{ws.getColumn(ci+1).width=t.colW?t.colW[ci]||w:w;});});
+  const buf=await wb.xlsx.writeBuffer();return new Blob([buf],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});}
+function dlBlob(blob,nm){const u=URL.createObjectURL(blob),a=document.createElement("a");a.href=u;a.download=nm;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000);}
+function mclTabs(x){const all=mclRowsOut(x).map((r,ri)=>ri?r.map(xlNum):r),nc=(x.cols||[]).length,k=mclCount(x),tabs=[{name:"Checklist",rows:all}];
+  [[v=>v==="MISSING","Missing"],[v=>v==="Not checked","Not checked"],[v=>/^EXTRA/.test(v),"Extra"]].forEach(([test,name])=>{const r=all.slice(1).filter(row=>test(row[nc]));if(r.length)tabs.push({name,rows:[all[0],...r]});});
+  tabs.push({name:"Summary",table:false,colW:[22,50],rows:[["Checklist",x.name||"Checklist"],["From file",x.file||""],["Job",x.jobId?jobName(x.jobId):""],["Rows on the list",k.n],["Have",k.have],["Missing",k.miss],["Not checked",k.n-k.have-k.miss],["Extra (not on list)",k.extra||0],["Made",new Date().toLocaleString()],["By",meName()]]});
+  return tabs;}
+const mclFileName=x=>((x.name||"Checklist").replace(/[^\w\s.-]+/g," ").replace(/\s+/g," ").trim())+" checked "+TODAY()+".xlsx";
+/* the checklist as a File (tables); falls back to the SheetJS workbook */
+async function mclFile(x){const nm=mclFileName(x);let blob;
+  try{blob=await xlTablesBlob(mclTabs(x));}catch(e){const X=await loadXlsx(),{wb}=mclWorkbook(x,X);blob=new Blob([X.write(wb,{bookType:"xlsx",type:"array"})],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});}
+  return new File([blob],nm,{type:blob.type});}
 async function mclExcel(id){const x=CHECKLISTS.find(y=>y.id===id);if(!x)return;
-  try{const X=await loadXlsx(),{wb,nm}=mclWorkbook(x,X);X.writeFile(wb,nm);toast("Downloaded "+nm);}catch(e){toast("Couldn't make the Excel file");}}
+  try{toast("Making the Excel file…");const f=await mclFile(x);dlBlob(f,f.name);toast("Downloaded "+f.name);}catch(e){toast("Couldn't make the Excel file");}}
+/* Dec 21 (Tim: "a checklist should be able to be put into the materials list"): checklist rows → Material.
+   Stock list = rows grouped into items with a count (picked columns name the item; same item + job already on the list gets the count added).
+   Spools list = one spool per row (connector + length columns, the other columns go in the note). Remembers when it was sent (x.sentTo). */
+function mclToMat(id){const x0=CHECKLISTS.find(y=>y.id===id);if(!x0)return;const cols=x0.cols||[];
+  const vals=ci=>(x0.rows||[]).map(r=>String((r.c||[])[ci]==null?"":(r.c||[])[ci]).trim()).filter(Boolean);
+  const uniq=ci=>{const v=vals(ci);return v.length>2&&new Set(v).size>=v.length*0.9;};
+  const findCol=rx=>cols.findIndex(c=>rx.test(String(c)));
+  let dest="stock",which="have",loc="",jid=x0.jobId||"",busy=false,addTo=true;
+  let pick=new Set(cols.map((c,i)=>i).filter(i=>!uniq(i)&&vals(i).length));if(!pick.size)pick=new Set([0]);
+  let conn=(()=>{const i=findCol(/dest.*conn|conn/i);return i<0?-1:i;})(),lenC=findCol(/length|\blen\b|\(m\)|\bft\b|feet/i),unit=lenC>=0&&/\(m\)|meter|\bm\b/i.test(cols[lenC])?"m":"ft";
+  const box=h("div",{class:"full stack",style:"gap:10px"});
+  const rowsIn=x=>(x.rows||[]).filter(r=>which==="all"?r.s!=="missing":which==="have"?(r.s==="have"||r.s==="extra"):(r.s==="have"||r.s==="extra"||!r.s));
+  const cell=(r,i)=>String((r.c||[])[i]==null?"":(r.c||[])[i]).trim();
+  const draw=()=>{const x=CHECKLISTS.find(y=>y.id===id)||x0;box.textContent="";const rs=rowsIn(x);
+    const chip=(on,l,fn)=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(!!on),onclick:()=>{fn();draw();}},l);
+    const sel=(v,set,none)=>{const se=h("select",{},none?h("option",{value:"-1"},none):null,cols.map((c,i)=>h("option",{value:String(i),selected:i===v},c+(vals(i)[0]?" · e.g. "+vals(i)[0]:""))));se.addEventListener("change",()=>{set(+se.value);draw();});return se;};
+    const js=jobSelect("mclMatJob",jid);js.addEventListener("change",()=>{jid=js.value;});
+    const li=h("input",{type:"text",value:loc,placeholder:"Shop, truck 2, jobsite…","aria-label":"Location"});li.addEventListener("input",()=>{loc=li.value;});
+    const sent=x.sentTo&&x.sentTo[dest];
+    box.append(h("div",{class:"chips"},h("span",{class:"mglbl"},"Put it in"),chip(dest==="stock","📦 Stock list (counted items)",()=>dest="stock"),chip(dest==="spools","🧵 Spools list (one per row)",()=>dest="spools")),
+      h("div",{class:"chips"},h("span",{class:"mglbl"},"Which rows"),chip(which==="have","✓ Have + extra",()=>which="have"),chip(which==="open","Have + not checked",()=>which="open"),chip(which==="all","All but missing",()=>which="all")),
+      sent?h("div",{class:"alert"},"⚠ This checklist was already put in the "+(dest==="stock"?"stock":"spools")+" list on "+new Date(sent.at).toLocaleDateString()+" ("+sent.n+"). Doing it again "+(dest==="stock"&&addTo?"adds the counts again":"adds them again")+"."):null);
+    let plan=[];
+    if(dest==="stock"){box.append(h("label",{class:"flabel"},"What names the item? (tap the columns)"),h("div",{class:"chips"},cols.map((c,i)=>chip(pick.has(i),c+(uniq(i)?" (all different)":""),()=>{pick.has(i)?pick.delete(i):pick.add(i);if(!pick.size)pick.add(i);}))));
+      const m=new Map();rs.forEach(r=>{const nm=[...pick].sort((a,b)=>a-b).map(i=>{const v=cell(r,i),u=(String(cols[i]).match(/\((m|ft|feet|in)\.?\)/i)||[])[1];return v&&u&&/^\d+(\.\d+)?$/.test(v)?v+" "+u.toLowerCase().replace("feet","ft"):v;}).filter(Boolean).join(" · ")||"(blank)";m.set(nm,(m.get(nm)||0)+1);});
+      plan=[...m].sort((a,b)=>natCmp(a[0],b[0]));
+      const ex=nm=>S.material.find(y=>(y.item||"").trim().toLowerCase()===nm.toLowerCase()&&(y.jobId||"")===(jid||""));
+      const ai=h("input",{type:"checkbox",checked:addTo});ai.addEventListener("change",()=>{addTo=ai.checked;draw();});
+      box.append(h("label",{class:"check"},ai,"Same item already on the stock list (same job)? Add to its count"),
+        h("div",{class:"status"},rs.length+" rows → "+plan.length+" item"+(plan.length===1?"":"s")),
+        h("div",{class:"stack",style:"gap:4px;max-height:40vh;overflow:auto"},plan.slice(0,80).map(([nm,n])=>{const e=addTo&&ex(nm);return h("div",{class:"row",style:"display:flex;justify-content:space-between;gap:8px"},h("span",{},nm),h("b",{},(e?(+e.qty||0)+" + ":"")+n));}),plan.length>80?h("div",{class:"status"},"+"+(plan.length-80)+" more"):null));}
+    else{box.append(h("div",{class:"field"},h("label",{},"Connector column"),sel(conn,v=>conn=v,"— none —")),h("div",{class:"field"},h("label",{},"Length column"),sel(lenC,v=>{lenC=v;unit=v>=0&&/\(m\)|meter|\bm\b/i.test(cols[v])?"m":unit;},"— none —")),
+        h("div",{class:"chips"},h("span",{class:"mglbl"},"Length in"),chip(unit==="ft","ft",()=>unit="ft"),chip(unit==="m","m",()=>unit="m")),
+        h("div",{class:"status"},rs.length+" spools · the other columns go in each spool's note"+(rs[0]?" (e.g. "+spItem({len:lenC>=0?cell(rs[0],lenC):"",unit,conn:conn>=0?cell(rs[0],conn):""})+")":"")));}
+    box.append(h("div",{class:"field"},h("label",{},"Location"),li),h("div",{class:"field"},h("label",{for:"mclMatJob"},"Job"),js),
+      h("button",{type:"button",class:"btn",disabled:!rs.length,onclick:async e=>{if(busy)return;busy=true;e.target.disabled=true;const now=Date.now(),note="From checklist “"+(x.name||"Checklist")+"”";
+        try{let b=db.batch(),ops=0;const flush=async()=>{if(ops){await b.commit();b=db.batch();ops=0;}};
+          if(dest==="stock"){for(const [nm,n] of plan){const e2=addTo&&S.material.find(y=>(y.item||"").trim().toLowerCase()===nm.toLowerCase()&&(y.jobId||"")===(jid||""));
+              if(e2)b.update(db.collection("material").doc(e2.id),{qty:(+e2.qty||0)+n,updatedAt:now,updatedBy:myId||""});
+              else b.set(db.collection("material").doc(),{item:nm,part:"",location:loc,qty:n,unit:"ea",per:"",min:"",jobId:jid||"",notes:note,updatedAt:now,updatedBy:myId||""});
+              if(++ops>=400)await flush();}}
+          else{for(const r of rs){const lv=lenC>=0?xlNum(cell(r,lenC).replace(/,/g,"")):"",d={kind:"spool",conn:conn>=0?cell(r,conn):"",len:lv,unit,location:loc,cond:"ok",jobId:jid||"",used:false,
+                note:[note,...cols.map((c,i)=>i!==conn&&i!==lenC&&cell(r,i)?c+": "+cell(r,i):"").filter(Boolean),r.note?"Note: "+r.note:""].filter(Boolean).join(" · "),qty:1,at:now,by:myId||"",updatedAt:now,updatedBy:myId||""};
+              d.item=spItem(d);b.set(db.collection("material").doc(),d);if(++ops>=400)await flush();}}
+          await flush();
+          await db.collection("material").doc(id).update({["sentTo."+dest]:{at:now,by:myId||"",n:dest==="stock"?plan.length+" items":rs.length+" spools"},updatedAt:now});
+          logEvent("Checklist “"+(x.name||"Checklist")+"” put in the "+(dest==="stock"?"stock list ("+plan.length+" items)":"spools list ("+rs.length+" spools)"),{ev:"doc",jobId:jid||""});
+          toast(dest==="stock"?plan.length+" items on the stock list":rs.length+" spools added");closeSheet();
+          matSeg=dest==="stock"?"stock":"spools";try{localStorage.setItem("cl_matseg",matSeg);}catch(_){}render();}
+        catch(err){writeErr(err);}finally{busy=false;}}},dest==="stock"?"📦 Put "+plan.length+" item"+(plan.length===1?"":"s")+" on the stock list":"🧵 Add "+rs.length+" spool"+(rs.length===1?"":"s")));};
+  draw();openView("📦 Put this checklist in Material",[box]);}
 function mclToJob(id){let jid=(CHECKLISTS.find(y=>y.id===id)||{}).jobId||"",busy=false;const box=h("div",{class:"full stack",style:"gap:10px"});
   const draw=()=>{const x=CHECKLISTS.find(y=>y.id===id);if(!x)return;box.textContent="";const k=mclCount(x),js=jobSelect("ckSaveJob",jid);js.addEventListener("change",()=>{jid=js.value;draw();});
     box.append(h("p",{class:"status",style:"margin:0"},"Makes an Excel file of this checklist (every row with Have / MISSING / Not checked, the note, who checked it and when) and puts it in the job's Documents, folder “Material”. Missing rows and extra spools also get their own tabs."),
       ...(k.n-k.have-k.miss?[h("div",{class:"alert"},"⚠ "+(k.n-k.have-k.miss)+" row"+(k.n-k.have-k.miss>1?"s are":" is")+" not checked yet. They'll show as “Not checked”.")]:[]),
       h("div",{class:"field"},h("label",{for:"ckSaveJob"},"Job"),js),
       h("button",{type:"button",class:"btn",disabled:!jid,onclick:async e=>{if(busy)return;busy=true;e.target.disabled=true;
-        try{const X=await loadXlsx(),{wb,nm}=mclWorkbook(x,X);
-          const file=new File([X.write(wb,{bookType:"xlsx",type:"array"})],nm,{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+        try{const file=await mclFile(x),nm=file.name;
           const ids=await uploadFiles([file],jid,"",{folder:"Material",quiet:true});
           if(ids.length){await db.collection("material").doc(id).update({jobId:jid,savedAt:Date.now(),updatedAt:Date.now()});logEvent("Checklist saved: "+nm+" · "+jobName(jid)+" ("+k.have+" have, "+k.miss+" missing)",{ev:"doc",jobId:jid});
             toast("Saved to "+jobName(jid)+" › Documents › Material");closeSheet();}}
