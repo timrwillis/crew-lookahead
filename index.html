@@ -4884,6 +4884,9 @@ let mgF={cab:"",q:"",open:false,sys:"",pull:""};
 let mgZoom=(()=>{try{return localStorage.getItem("cl_mgzoom")||"m";}catch(e){return "m";}})();
 const mgPullOf=c=>c.pull?String(c.pull):"";
 const mgPullShort=k=>{const s_=String(k||"");const i=s_.lastIndexOf(" · ");return i>=0?s_.slice(i+3):s_;};
+/* a row across every system in a cabinet ("1.14 · Row 12" for BMS + Cameras + WAPs): key "R:<cabinet>\u0001<row name>" */
+const mgRowKey=c=>c.pull?"R:"+(c.rack||"")+"\u0001"+mgPullShort(c.pull):"";
+const mgPullMatch=(c,k)=>String(k||"").startsWith("R:")?mgRowKey(c)===k:mgPullOf(c)===k;
 /* system chips + row/pull chips for the check-off grid; each count only counts cables that match the picks above it */
 function mgPickRows(j,redraw,pool){if(!j||isRackJob(j))return [];const out=[];let base=pool||cablesOf(j);if(mgF.cab)base=base.filter(c=>(c.rack||"")===mgF.cab);
   const sysN=new Map();base.forEach(c=>{const k=c.type||"Other";sysN.set(k,(sysN.get(k)||0)+1);});
@@ -4891,15 +4894,19 @@ function mgPickRows(j,redraw,pool){if(!j||isRackJob(j))return [];const out=[];le
   if(sysN.size>1)out.push(h("div",{class:"chips mgcabs mgsys"},h("span",{class:"mglbl"},"System"),h("button",{type:"button",class:"chipbtn","aria-pressed":String(!mgF.sys),onclick:()=>{mgF.sys="";mgF.pull="";redraw();}},"All"),
     [...sysN].sort((a,b)=>sysRank(j,a[0])-sysRank(j,b[0])||natCmp(a[0],b[0])).map(([k,n])=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(mgF.sys===k),onclick:()=>{mgF.sys=mgF.sys===k?"":k;mgF.pull="";redraw();}},k+" · "+n))));
   if(mgF.sys)base=base.filter(c=>(c.type||"Other")===mgF.sys);
-  const pullN=new Map();base.forEach(c=>{const k=mgPullOf(c);pullN.set(k,(pullN.get(k)||0)+1);});
+  const allSys=!mgF.sys&&sysN.size>1,keyOf=allSys?mgRowKey:mgPullOf;
+  if(mgF.pull&&String(mgF.pull).startsWith("R:")!==allSys)mgF.pull="";
+  const pullN=new Map(),sysOfK=new Map();base.forEach(c=>{const k=keyOf(c);pullN.set(k,(pullN.get(k)||0)+1);if(k){if(!sysOfK.has(k))sysOfK.set(k,new Set());sysOfK.get(k).add(c.type||"Other");}});
   if(mgF.pull&&!pullN.has(mgF.pull))mgF.pull="";
   const named=[...pullN.keys()].filter(Boolean);
   if(named.length&&(mgF.cab||mgF.sys||named.length<=30)){const keys=[...pullN.keys()].sort((a,b)=>(!a)-(!b)||natCmp(a,b));
-    const meta=new Map();base.forEach(c=>{const k=mgPullOf(c);if(k&&!meta.has(k))meta.set(k,c);});
-    const lab=k=>{if(!k)return "Not in a pull yet · "+pullN.get(k);const c=meta.get(k)||{},pre=[mgF.cab?"":c.rack,mgF.sys?"":c.type].filter(Boolean).join(" ");return (pre?pre+" · ":"")+mgPullShort(k)+" · "+pullN.get(k);};
-    out.push(keys.length>14?h("div",{class:"chips mgcabs mgpull"},h("span",{class:"mglbl"},"Row / pull"),(()=>{const se=h("select",{"aria-label":"Row or pull"},h("option",{value:"\u0000"},"All "+named.length+" pulls"),keys.map(k=>h("option",{value:k,selected:mgF.pull===k&&!!k},lab(k))));
+    const meta=new Map();base.forEach(c=>{const k=keyOf(c);if(k&&!meta.has(k))meta.set(k,c);});
+    const lab=k=>{if(!k)return "Not in a pull yet · "+pullN.get(k);const c=meta.get(k)||{};
+      if(allSys){const ss=sysOfK.get(k)||new Set();return (mgF.cab?"":c.rack+" · ")+mgPullShort(c.pull)+" · "+(ss.size>1?"all systems ("+[...ss].join(", ")+")":[...ss][0])+" · "+pullN.get(k);}
+      const pre=[mgF.cab?"":c.rack,mgF.sys?"":c.type].filter(Boolean).join(" ");return (pre?pre+" · ":"")+mgPullShort(k)+" · "+pullN.get(k);};
+    out.push(keys.length>14?h("div",{class:"chips mgcabs mgpull"},h("span",{class:"mglbl"},allSys?"Row · every system":"Row / pull"),(()=>{const se=h("select",{"aria-label":"Row or pull"},h("option",{value:"\u0000"},"All "+named.length+(allSys?" rows":" pulls")),keys.map(k=>h("option",{value:k,selected:mgF.pull===k&&!!k},lab(k))));
         se.addEventListener("change",()=>{mgF.pull=se.value==="\u0000"?"":se.value;redraw();});return se;})())
-      :h("div",{class:"chips mgcabs mgpull"},h("span",{class:"mglbl"},"Row / pull"),h("button",{type:"button",class:"chipbtn","aria-pressed":String(!mgF.pull),onclick:()=>{mgF.pull="";redraw();}},"All"),
+      :h("div",{class:"chips mgcabs mgpull"},h("span",{class:"mglbl"},allSys?"Row · every system":"Row / pull"),h("button",{type:"button",class:"chipbtn","aria-pressed":String(!mgF.pull),onclick:()=>{mgF.pull="";redraw();}},"All"),
         keys.map(k=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(!!k&&mgF.pull===k),onclick:()=>{mgF.pull=mgF.pull===k?"":k;redraw();}},lab(k)))));}
   else if(!named.length&&(mgF.cab||mgF.sys)&&MGR())out.push(h("p",{class:"status",style:"margin:0"},"No rows / pulls set up yet. ",h("button",{type:"button",class:"linkbtn",onclick:()=>{closeSheet();setTimeout(()=>pullBuilder(j.id),60);}},"Build pulls ›")));
   return out;}
@@ -5107,7 +5114,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
           racks.map(r=>h("button",{type:"button",class:"chipbtn","aria-pressed":String(mgF.cab===r),onclick:()=>{mgF.cab=r;mgF.pull="";drawHead();drawTable();}},r))):null,
         /* Dec 16 (Tim: "choose your cabinet, system and row a lot easier than a mass list"): system + row/pull chips, counts follow the picks above */
         ...mgPickRows(job(),()=>{drawHead();drawTable();},tl.length?cabsFor(job(),tl):null)),
-      CAN_POST()&&!isRackJob(j)&&termStepOf(j)?(stepEnds(j,termStepOf(j)).length===2?h("div",{class:"endbtns"},[["src","🗄"],["dst","🔌"]].map(([k,ic])=>h("button",{type:"button",class:"btn small mgmass",onclick:()=>{closeSheet();setTimeout(()=>massTerm(jid,k,mgF.pull?c=>mgPullOf(c)===mgF.pull:null,mgF.cab||"",mgF.sys||""),60);}},ic+" ",h("span",{class:"mgmw"},"Mass terminate · "),h("span",{class:"mgms"},"Terminate · "),endNamesOf(j)[k]+" end")))
+      CAN_POST()&&!isRackJob(j)&&termStepOf(j)?(stepEnds(j,termStepOf(j)).length===2?h("div",{class:"endbtns"},[["src","🗄"],["dst","🔌"]].map(([k,ic])=>h("button",{type:"button",class:"btn small mgmass",onclick:()=>{closeSheet();setTimeout(()=>massTerm(jid,k,mgF.pull?(pk=>c=>mgPullMatch(c,pk))(mgF.pull):null,mgF.cab||"",mgF.sys||""),60);}},ic+" ",h("span",{class:"mgmw"},"Mass terminate · "),h("span",{class:"mgms"},"Terminate · "),endNamesOf(j)[k]+" end")))
         :h("button",{type:"button",class:"btn small mgmass",onclick:()=>{closeSheet();setTimeout(()=>massTerm(jid,"",null,mgF.cab||""),60);}},"✍ Mass terminate")):null,
       termFixBar(j),
       toolsBar([
@@ -5139,7 +5146,7 @@ function markGrid(jid,o){o=o||{};const j0=S.jobs.find(x=>x.id===jid);if(!j0)retu
     {const fo=focusOf(j);if(fo&&!mgF.focusAll){const ids=new Set(fo.ids);if(!tl.length||cs.some(c=>ids.has(c.id)))cs=cs.filter(c=>ids.has(c.id));}}
     if(mgF.cab)cs=cs.filter(c=>(c.rack||"")===mgF.cab);
     if(mgF.sys)cs=cs.filter(c=>(c.type||"Other")===mgF.sys);
-    if(mgF.pull)cs=cs.filter(c=>mgPullOf(c)===mgF.pull);
+    if(mgF.pull)cs=cs.filter(c=>mgPullMatch(c,mgF.pull));
     if(mgF.ft)cs=cs.filter(c=>ftypeOf(j,c)===mgF.ft);
     if(mgF.stage)cs=cs.filter(c=>{if(mgF.stage==="_blk")return blkOpen(j,c).length;if(mgF.stage==="_behind")return stageInfo(j,c).skipped.length;const st=stageOf(j,c);return mgF.stage==="_done"?!st:st&&st.id===mgF.stage;});
     const qq=mgF.q.trim().toLowerCase();if(qq)cs=cs.filter(c=>[c.name,c.rack,c.type,c.pull,c.from,c.to,c.label].some(v=>String(v||"").toLowerCase().includes(qq)));
@@ -9274,8 +9281,15 @@ function bulkSignOff(jid,sid0,filt,o){o=o||{};
           syss.map(k=>{const n=pool0.filter(c=>(c.type||"")===k&&(!cabF||c.rack===cabF)&&(!ft||ftypeOf(j,c)===ft)&&!sdone(c)).length;return h("button",{type:"button",class:"chipbtn","aria-pressed":String(sysF===k),onclick:()=>{sysF=sysF===k?"":k;draw();}},k+" ("+n+")");})));}
       /* whole pulls in one tap */
       {const pl=[...new Set(pool.filter(c=>c.pull).map(c=>c.pull))].sort(natCmp);
+        /* Dec 21 (Tim: "terminate all the systems in an entire row"): rows that run through several systems get one "every system" chip */
+        const rk=new Map();pl.forEach(pk=>{const c=pool.find(x=>x.pull===pk);const k=mgRowKey(c);if(!rk.has(k))rk.set(k,[]);rk.get(k).push(pk);});
+        const multiCab=new Set(pool.map(c=>c.rack||"")).size>1;
+        const rowChips=[...rk].filter(([k,ps])=>ps.length>1).map(([k,ps])=>{const c0=pool.find(x=>x.pull===ps[0]);const gl=pool.filter(c=>ps.includes(c.pull)&&!sdone(c)),all=gl.length&&gl.every(c=>pick.has(c.id));
+          return h("button",{type:"button",class:"chipbtn","aria-pressed":String(!!all),disabled:!gl.length,onclick:()=>{gl.forEach(c=>all?pick.delete(c.id):pick.add(c.id));draw();}},"▦ "+(multiCab?(c0.rack||"")+" · ":"")+pullShort({pull:ps[0]})+" · every system ("+gl.length+")");});
+        if(rowChips.length)pop.append(h("div",{class:"chips",style:"gap:6px;align-items:center"},h("span",{class:"status"},"Whole row:"),rowChips));
         if(pl.length)pop.append(h("div",{class:"chips",style:"gap:6px;align-items:center"},h("span",{class:"status"},"Whole pull:"),pl.map(pk=>{const gl=pool.filter(c=>c.pull===pk&&!sdone(c)),all=gl.length&&gl.every(c=>pick.has(c.id));
-          return h("button",{type:"button",class:"chipbtn","aria-pressed":String(!!all),disabled:!gl.length,onclick:()=>{gl.forEach(c=>all?pick.delete(c.id):pick.add(c.id));draw();}},pullShort({pull:pk})+" ("+gl.length+")");})));}
+          const c0=pool.find(x=>x.pull===pk)||{},dup=(rk.get(mgRowKey(c0))||[]).length>1;
+          return h("button",{type:"button",class:"chipbtn","aria-pressed":String(!!all),disabled:!gl.length,onclick:()=>{gl.forEach(c=>all?pick.delete(c.id):pick.add(c.id));draw();}},(multiCab&&dup?(c0.rack||"")+" ":"")+pullShort({pull:pk})+(dup&&c0.type?" "+c0.type:"")+" ("+gl.length+")");})));}
       /* Dec 12 (Tim: "drop down box to drop down box… select any cable from the current list in both and mark off all the ones in between") */
       if(list.length>2){const opt=(sel)=>h("select",{class:"rgsel","aria-label":sel?"Last cable":"First cable"},list.map((c,ix)=>h("option",{value:String(ix),selected:sel?ix===list.length-1:ix===0},c.name)));
         const a1=opt(false),b1=opt(true),go=h("button",{type:"button",class:"btn small"},"Pick these");
