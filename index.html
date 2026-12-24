@@ -1172,6 +1172,15 @@ button.mgall:hover{border-color:var(--accent);color:var(--accent)}.mgall.done{bo
 .sg2foot{margin-top:6px}
 .wherer{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left}
 .stnow{display:block;color:var(--accent);font-weight:600}
+.jpart{display:grid;grid-template-columns:1fr 90px 44px;gap:8px;align-items:center;width:100%;text-align:left;background:transparent;border:1px dashed var(--line,#232d3a);border-radius:10px;padding:6px 10px;margin:-2px 0 6px 22px;color:inherit;font:inherit;cursor:pointer}
+.jpart .bar{height:6px}.jpart .pct{font-size:12px;text-align:right}
+.partbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 10px;margin:6px 0;border:1px solid var(--line,#232d3a);border-left:4px solid var(--accent,#ff7a1a);border-radius:10px}
+.partbox,.matbox{display:flex;flex-direction:column;gap:6px;padding:10px;margin:8px 0;border:1px solid var(--line,#232d3a);border-radius:12px}
+.partrow{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 70px 40px auto;gap:8px;align-items:center}
+.partrow .bar{height:6px}
+.matrow{display:grid;grid-template-columns:minmax(0,1fr) 90px 16px;gap:8px;align-items:center;width:100%;text-align:left;background:transparent;border:1px solid var(--line,#232d3a);border-radius:10px;padding:8px 10px;color:inherit;font:inherit;cursor:pointer}
+.matrow.ok{border-color:var(--done,#22c55e)}.matrow.bad{border-color:var(--over,#ef4444)}.matrow .bar{height:6px}
+@media (max-width:600px){.partrow{grid-template-columns:minmax(0,1fr) 60px 36px}.partrow .status,.partrow .btn{grid-column:1/-1}.jpart{margin-left:8px;grid-template-columns:1fr 60px 40px}}
 </style>
 <link rel="stylesheet" href="theme.css">
 </head>
@@ -2433,6 +2442,7 @@ function renderJobs(v){
   /* on hold = whole job held, or every open task held. Held jobs drop below working ones but keep their priority number. */
   const holdOf=j=>{if(done)return null;if(heldOn(j,t))return {h:j.hold,whole:true};const op=tasksOf(j).filter(x=>taskOpen(x,t));
     if(op.length&&op.every(x=>heldOn(x,t))){const hs=op.map(x=>x.hold).sort((a,b)=>(b.at||0)-(a.at||0));return {h:hs[0],whole:false,tasks:op};}return null;};
+  {const ids=new Set(list.map(x=>x.id));list=list.filter(x=>!(x.partOf&&x.partOf!==x.id&&ids.has(x.partOf)));}
   const rankNo=new Map();if(!done){list.forEach((j,i)=>rankNo.set(j.id,i+1));const on=list.filter(j=>!holdOf(j)),off=list.filter(j=>holdOf(j));list=[...on,...off];}
   if(done){const qd=quickArchList();if(qd.length)v.append(h("div",{style:"margin-bottom:12px"},quickArchive(qd)));}
   if(!list.length){v.append(h("div",{class:"empty"},h("strong",{},done?"No finished jobs yet":"No open jobs"),done?"Jobs land here when they're marked done.":(MGR()?"Tap “Add job” to put the next one on the board.":"Nothing's on the board yet.")));return;}
@@ -2440,7 +2450,7 @@ function renderJobs(v){
   const groups=[],byP={};list.forEach(j=>{const k=j.projectId||"";if(!byP[k]){byP[k]=[];groups.push(k);}byP[k].push(j);});
   groups.forEach(k=>{const pj=projById(k);if(groups.length>1||pj)v.append(h("div",{class:"month",style:"margin-top:10px"},pj?pj.name:"No project"));
     const firstHeld=byP[k].find(j=>holdOf(j));
-    v.append(h("div",{class:"jlist"},byP[k].map(j=>{const pct=jobPct(j),ho=holdOf(j);
+    v.append(h("div",{class:"jlist"},byP[k].map(j=>[].concat(((j)=>{const pct=jobPct(j),ho=holdOf(j);
       if(ho){const x=ho.h||{},by=x.by&&names[x.by]?names[x.by].split(" ")[0]:"";
         const why=[x.reason||"On hold",x.note].filter(Boolean).join(" — "),when=[x.at?"since "+fmtS(iso(new Date(x.at)),{month:"short",day:"numeric"}):"",by?"by "+by:"",x.resumeOn?"back on "+fmtS(x.resumeOn,{weekday:"short",month:"short",day:"numeric"}):"",ho.whole?"":"all "+ho.tasks.length+" open task"+(ho.tasks.length>1?"s":"")+" held"].filter(Boolean).join(" · ");
         const resume=async e=>{e.stopPropagation();if(!MGR())return;if(ho.whole)await resumeHold(j);else for(const tk of ho.tasks)await resumeHold(S.jobs.find(y=>y.id===j.id)||j,tk);};
@@ -2464,7 +2474,7 @@ function renderJobs(v){
         h("span",{class:"pct"+(pct==null?" na":"")},pct==null?"—":pct+"%"),
         (()=>{const canHold=MGR()&&!done&&!isQuick(j);if(!wk.length&&!nxt&&!canHold)return null;
           const hb=canHold?h("span",{class:"jholdbtn",role:"button",tabindex:"0",title:"Put this whole job on hold (it keeps its priority number)",onclick:e=>{e.stopPropagation();holdForm(j,null);},onkeydown:e=>{if(e.key==="Enter"){e.stopPropagation();holdForm(j,null);}}},"⏸ Hold job"):null;
-          return h("span",{class:"wkchips"},wk.slice(0,4).map(x=>chip(x,"▶ ")),wk.length>4?h("small",{class:"status"},"+"+(wk.length-4)+" more"):null,nxt?chip(nxt,"Up next: ","next"):null,hb);})());}).flat().filter(Boolean)));});
+          return h("span",{class:"wkchips"},wk.slice(0,4).map(x=>chip(x,"▶ ")),wk.length>4?h("small",{class:"status"},"+"+(wk.length-4)+" more"):null,nxt?chip(nxt,"Up next: ","next"):null,hb);})());})(j),partRows(j))).flat(2).filter(Boolean)));});
 }
 
 /* ===== TASKS (one job at a time, or all open) ===== */
@@ -2567,7 +2577,9 @@ function jobPanel(j){
   const tkAll=tasksOf(j),tk=fv?tkAll.filter(t=>t.doneOn||fvTask(j,t)):tkAll,ph=phasesOf(j);
   {const fb=fvToggle(j);if(fb)box.insertBefore(fb,box.children[1]||null);}
   {const lc=linkChips(j);if(lc&&(linksOf(j).length||MGR()))box.insertBefore(lc,box.children[1]||null);}
+  {const pb=safePart("Parts",()=>partsBox(j));if(pb)box.insertBefore(pb,box.children[1]||null);}
   {const fb=safePart("Fix-its",()=>fixBox(j));if(fb)box.append(fb);}
+  {const mb=safePart("Material checklists",()=>jobMatBox(j));if(mb)box.append(mb);}
   if(readyToClose(j))box.append(closePrompt(j));else if(tasksDoneCablesOpen(j))box.append(openStepsBar(j));
   {const sst=sectionStrip(j,d);if(sst)box.append(sst);}
   if(MGR()&&isCat6Job(j)&&!dropScanBusy.has(j.id)&&(j.scanCk||j.scanSteps||stepsOf(j).some(st=>/^scan_/.test(st.id)))){dropScanBusy.add(j.id);setTimeout(()=>dropScanSteps(j.id),0);}
@@ -2661,6 +2673,42 @@ function jpTouch(id){if(!id)return;const r=jpGet(JP_REC).filter(x=>x!==id);r.uns
 function jpTogglePin(id){const p=jpGet(JP_PIN);jpSet(JP_PIN,p.includes(id)?p.filter(x=>x!==id):[...p,id]);}
 const jpIcon=j=>isQuick(j)?"⚡":({fiber:"🧵",cat6:"🔌",racks:"🗄",other:"🧰"})[jobKindOf(j)]||"🧰";
 function goJob(id){taskJob=id;jpTouch(id);closeSheet();setTab("tasks",true);}
+/* ===== MAIN JOB + PARTS (Dec 24, Tim: "when we link them together they should become one"): a linked job can be a part of a main job
+   (j.partOf = main job id). Parts keep their own steps, check-offs and crew; on the Jobs list they show under the main job, and the
+   main job page lists them with their progress. Unlinking ends it. */
+const partMain=j=>j&&j.partOf?S.jobs.find(x=>x.id===j.partOf)||null:null;
+const jobPartsOf=j=>j?S.jobs.filter(x=>x.partOf===j.id&&x.id!==j.id):[];
+function partStat(x){const d=TODAY();if(isRackJob(x)){const st=stepsOf(x)[0],cs=cablesOf(x),n=st?cs.filter(c=>markOf(x,c.id,st.id)).length:0;return cs.length?n+"/"+cs.length+" "+(st?st.name.toLowerCase():"set"):"";}
+  const op=tasksOf(x).filter(t=>!t.doneOn&&!(t.state==="done")).length,who=membersOn(x,d);return [op?op+" open task"+(op>1?"s":""):"",who.length?"👷 "+who.map(t=>techName(t).split(" ")[0]).slice(0,3).join(", "):""].filter(Boolean).join(" · ");}
+function partRows(j){return jobPartsOf(j).filter(x=>!isQuick(x)).map(x=>{const pc=jobPct(x);return h("button",{type:"button",class:"jpart",onclick:()=>goJob(x.id)},
+  h("span",{},"↳ 🧩 "+(isRackJob(x)?"🗄 ":"🧵 ")+x.name,h("small",{class:"status"}," · part of "+j.name+(partStat(x)?" · "+partStat(x):"")+(x.doneOn?" · ✓ done":""))),
+  h("span",{class:"bar"},h("i",{style:"width:"+(pc||0)+"%"})),h("span",{class:"pct"},pc==null?"—":pc+"%"));});}
+function partsBox(j){const main=partMain(j),ps=jobPartsOf(j);if(!main&&!ps.length)return null;const m=MGR();
+  if(main)return h("div",{class:"partbar"},"🧩 Part of ",h("button",{type:"button",class:"linkbtn",onclick:()=>goJob(main.id)},main.name+" ›"),
+    m?h("button",{type:"button",class:"linkbtn",style:"margin-left:auto",onclick:()=>setPartOf(j.id,"")},"Make it separate"):null);
+  return h("div",{class:"partbox"},h("div",{class:"flabel"},"🧩 Parts of this job ("+ps.length+")"),
+    ps.map(x=>{const pc=jobPct(x);return h("div",{class:"partrow"},h("button",{type:"button",class:"linkbtn",style:"text-align:left",onclick:()=>goJob(x.id)},(isRackJob(x)?"🗄 ":"🧵 ")+x.name+(x.doneOn?" ✓":"")),
+      h("span",{class:"status"},partStat(x)),h("span",{class:"bar"},h("i",{style:"width:"+(pc||0)+"%"})),h("b",{},pc==null?"—":pc+"%"),
+      m?h("button",{type:"button",class:"btn ghost small",title:"Keep it linked but on its own",onclick:()=>setPartOf(x.id,"")},"Separate"):null);}));}
+async function setPartOf(partId,mainId){const x=S.jobs.find(y=>y.id===partId);if(!x||!MGR())return;
+  if(mainId){const mj=S.jobs.find(y=>y.id===mainId);if(!mj)return;if(mj.partOf===partId){await db.collection("jobs").doc(mainId).update({partOf:"",updatedAt:Date.now()});}
+    if(!linksOf(x).includes(mainId))await setLink(partId,mainId,true);}
+  await db.collection("jobs").doc(partId).update({partOf:mainId||"",updatedAt:Date.now()});
+  logEvent(mainId?x.name+" is now a part of "+jobName(mainId):x.name+" is its own job again",{ev:"job",jobId:partId});toast(mainId?"Now a part of "+jobName(mainId):"Separate job again");}
+/* ===== MATERIAL CHECKLISTS ON THE JOB PAGE (Dec 24, Tim: "a material checklist on the individual job screen") ===== */
+function jobMatBox(j){const ids=new Set([j.id,...jobPartsOf(j).map(x=>x.id)]),cl=CHECKLISTS.filter(x=>x.jobId&&ids.has(x.jobId)),m=MGR();
+  const sp=SPOOLS.filter(x=>!x.used&&x.jobId===j.id);if(!cl.length&&!sp.length&&!m)return null;
+  const loose=m?CHECKLISTS.filter(x=>!x.jobId):[];
+  return h("div",{class:"matbox"},h("div",{class:"flabel"},"☑ Material checklists"),
+    cl.map(x=>{const k=mclCount(x),left=k.n-k.have-k.miss,pc=k.n?Math.round((k.have+k.miss)*100/k.n):0;
+      return h("button",{type:"button",class:"matrow"+(k.miss?" bad":left?"":" ok"),onclick:()=>openChecklists(x.id)},
+        h("span",{},h("b",{},(left?"☐ ":k.miss?"⚠ ":"✓ ")+(x.name||"Checklist")),h("small",{class:"status"}," · "+[k.have+" of "+k.n+" have",k.miss?k.miss+" missing":"",left?left+" not checked":"all checked",k.extra?k.extra+" extra":"",x.jobId!==j.id?"from "+jobName(x.jobId):""].filter(Boolean).join(" · "))),
+        h("span",{class:"bar"},h("i",{style:"width:"+pc+"%"})),h("span",{class:"go"},"›"));}),
+    !cl.length?h("div",{class:"status"},"No checklist on this job yet."):null,
+    sp.length?h("button",{type:"button",class:"linkbtn",onclick:()=>openSpools(j.id)},"🧵 "+sp.length+" spool"+(sp.length===1?"":"s")+" for this job ›"):null,
+    m?h("div",{class:"chips",style:"gap:6px"},h("button",{type:"button",class:"btn ghost small",onclick:()=>mclImport(j.id)},"＋ Checklist from a file"),
+      loose.length?(()=>{const se=h("select",{"aria-label":"Put a checklist on this job"},h("option",{value:""},"Put an existing checklist here…"),loose.map(x=>h("option",{value:x.id},x.name||"Checklist")));
+        se.addEventListener("change",async()=>{if(!se.value)return;try{await db.collection("material").doc(se.value).update({jobId:j.id,updatedAt:Date.now()});toast("Checklist put on "+j.name);}catch(e){writeErr(e);}});return se;})():null):null);}
 function jpText(j){return [j.name,...Object.values(j).filter(v=>typeof v==="string"&&v.length<80),KIND_NAMES[jobKindOf(j)]||""].join(" ").toLowerCase();}
 function jpRow(j,redraw){const d=TODAY(),pct=jobPct(j),who=j.doneOn?[]:membersOn(j,d).map(t=>techName(t).split(" ")[0]),pin=jpPinned().includes(j.id),held=!j.doneOn&&heldOn(j,d);
   const sub=[j.client,j.site||j.building,j.doneOn?"✓ Done "+j.doneOn:pct!=null?pct+"%":"",held?"⏸ On hold":"",who.length?"👷 "+who.slice(0,4).join(", ")+(who.length>4?" +"+(who.length-4):""):""].filter(Boolean).join(" · ");
@@ -6192,6 +6240,9 @@ function renderMaterial(v){
 const SPOOL_CONNS=["MPO-12","MPO-24","LC","SC"];
 const spLen=s=>(s.len!=null&&s.len!==""?s.len:"?")+" "+(s.unit||"ft");
 const spItem=s=>"Spool "+spLen(s)+" · "+(s.conn||"?");
+/* Dec 24: where a spool came from — a checklist (fromCkName, or older ones by their note) or typed in */
+const spFromOf=x=>x.fromCkName||((String(x.note||"").match(/^From checklist “([^”]+)”/)||[])[1])||"";
+let spFrom="";
 function openSpools(jid){matSeg="spools";spJob=jid||"";try{localStorage.setItem("cl_matseg","spools");}catch(e){}closeSheet();setTab("material",true);render();}
 let spForm=null;
 function renderSpools(v){const m=MGR();
@@ -6230,16 +6281,29 @@ function renderSpools(v){const m=MGR();
   const si=h("input",{type:"search",placeholder:"Search connector, length, where, job",value:spSearch});
   const jf=h("select",{"aria-label":"Job"},h("option",{value:""},"All jobs"),h("option",{value:"-",selected:spJob==="-"},"Not for a job"),S.jobs.filter(j=>SPOOLS.some(x=>x.jobId===j.id)||j.id===spJob).sort(byPri).map(j=>h("option",{value:j.id,selected:j.id===spJob},j.name)));
   let showUsed=false;const usedCb=h("input",{type:"checkbox"});
-  v.append(h("div",{class:"crow",style:"margin-bottom:10px;align-items:center"},h("div",{class:"search"},si),jf,h("label",{class:"check"},usedCb,"Show used")));
+  const srcs=[...new Set(SPOOLS.map(spFromOf).filter(Boolean))].sort(natCmp);
+  const sf=h("select",{"aria-label":"Where they came from"},h("option",{value:""},"Any source"),srcs.map(n=>h("option",{value:n,selected:spFrom===n},"☑ From “"+n+"” ("+SPOOLS.filter(x=>spFromOf(x)===n&&!x.used).length+")")),h("option",{value:"-",selected:spFrom==="-"},"Typed in here"));
+  sf.addEventListener("change",()=>{spFrom=sf.value;draw();});
+  v.append(h("div",{class:"crow",style:"margin-bottom:10px;align-items:center"},h("div",{class:"search"},si),jf,srcs.length?sf:null,h("label",{class:"check"},usedCb,"Show used")));
+  if(m&&CHECKLISTS.length)v.append(h("div",{class:"chips",style:"margin:-4px 0 10px"},h("span",{class:"mglbl"},"📥 Import spools from a checklist"),CHECKLISTS.map(x=>h("button",{type:"button",class:"chipbtn",onclick:()=>mclToMat(x.id,{dest:"spools"})},"☑ "+(x.name||"Checklist")+(x.sentTo&&x.sentTo.spools?" · sent "+new Date(x.sentTo.spools.at).toLocaleDateString():"")))));
   const box=h("div",{class:"stack"});v.append(box);
   si.addEventListener("input",()=>{spSearch=si.value;draw();});jf.addEventListener("change",()=>{spJob=jf.value;if(spForm)spForm.job=spJob==="-"?"":spJob;draw();});usedCb.addEventListener("change",()=>{showUsed=usedCb.checked;draw();});
   function draw(){box.textContent="";const q=spSearch.trim().toLowerCase();
     let L=SPOOLS.filter(x=>showUsed||!x.used);if(spJob==="-")L=L.filter(x=>!x.jobId);else if(spJob)L=L.filter(x=>x.jobId===spJob);
+    if(spFrom==="-")L=L.filter(x=>!spFromOf(x));else if(spFrom)L=L.filter(x=>spFromOf(x)===spFrom);
     if(q)L=L.filter(x=>[x.conn,spLen(x),x.location,jobName(x.jobId),x.note,x.cond==="damaged"?"damaged":""].join(" ").toLowerCase().includes(q));
     if(!SPOOLS.length){box.append(h("div",{class:"empty"},h("strong",{},"No spools yet"),"Tap the connector and length on each spool's tag and add it. The list stays here, separate from the cables."));return;}
     if(!L.length){box.append(h("div",{class:"empty"},"Nothing matches."));return;}
     const good=L.filter(x=>x.cond!=="damaged"&&!x.used).length,bad=L.filter(x=>x.cond==="damaged"&&!x.used).length;
-    box.append(h("div",{class:"status"},L.length+" spool"+(L.length===1?"":"s")+" · "+good+" good"+(bad?" · "+bad+" damaged":"")));
+    box.append(h("div",{class:"status"},L.length+" spool"+(L.length===1?"":"s")+" · "+good+" good"+(bad?" · "+bad+" damaged":"")+(spFrom&&spFrom!=="-"?" · from “"+spFrom+"”":"")));
+    /* Dec 24 (Tim: spools from a checklist "put on a different job if needed"): move every spool shown (after the filters) to a job */
+    if(m){const mj=jobSelect("spMoveJob","");mj.prepend(h("option",{value:"_",selected:true},"Move these to…"));mj.value="_";
+      box.append(h("div",{class:"crow",style:"align-items:center;gap:8px"},h("span",{class:"status"},"🔁 Move the "+L.length+" spool"+(L.length===1?"":"s")+" shown to a job:"),mj,
+        h("button",{type:"button",class:"btn small",onclick:async()=>{const to=mj.value;if(to==="_"){toast("Pick the job first");return;}
+          const go=L.filter(x=>(x.jobId||"")!==to);if(!go.length){toast("They're already on that job");return;}
+          if(!confirm("Move "+go.length+" spool"+(go.length===1?"":"s")+" to "+(to?jobName(to):"No job")+"?"))return;
+          try{let b=db.batch(),n=0;for(const x of go){b.update(db.collection("material").doc(x.id),{jobId:to||"",updatedAt:Date.now(),updatedBy:myId||""});if(++n%400===0){await b.commit();b=db.batch();}}await b.commit();
+            logEvent(go.length+" spools moved to "+(to?jobName(to):"no job"),{ev:"doc",jobId:to||""});toast("Moved "+go.length+" to "+(to?jobName(to):"no job"));spJob=to||"-";render();}catch(e){writeErr(e);}}},"Move")));}
     const groups=new Map();L.forEach(x=>{const k=(x.conn||"?")+"|"+spLen(x);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(x);});
     [...groups.entries()].sort((a,b)=>natCmp(a[0],b[0])).forEach(([k,xs])=>{const [cn,ln]=k.split("|"),g=xs.filter(x=>x.cond!=="damaged"&&!x.used).length,dm=xs.filter(x=>x.cond==="damaged").length;
       box.append(h("details",{class:"panel"},h("summary",{},h("strong",{},cn+" · "+ln),h("span",{class:"status"}," — "+g+" good"+(dm?", "+dm+" damaged":"")+(xs.length-g-dm>0?", "+(xs.length-g-dm)+" used":""))),
@@ -6296,7 +6360,7 @@ async function mclFromFile(file){const X=await loadXlsx(),wb=X.read(await file.a
   let data=rows.slice(hi+1).map(r=>Array.from({length:width},(_,i)=>r[i]||""));
   const keep=cols.map((_,i)=>!!rows[hi][i]||data.some(r=>r[i]));cols=cols.filter((_,i)=>keep[i]);data=data.map(r=>r.filter((_,i)=>keep[i]));
   return {cols,data,sheet:best.n};}
-function mclImport(){if(!MGR())return;let parsed=null,name="",jid="",busy=false;const box=h("div",{class:"full stack",style:"gap:10px"});
+function mclImport(pre){if(!MGR())return;let parsed=null,name="",jid=typeof pre==="string"?pre:"",busy=false;const box=h("div",{class:"full stack",style:"gap:10px"});
   const fi=h("input",{type:"file",accept:".xlsx,.xls,.csv"});
   const draw=()=>{box.textContent="";const js=jobSelect("ckJob",jid);js.addEventListener("change",()=>{jid=js.value;});
     const nm=h("input",{type:"text",value:name,"aria-label":"Checklist name",placeholder:"Name, e.g. DC2 torpedo inventory",oninput:e=>{name=e.target.value;}});
@@ -6313,7 +6377,7 @@ function mclImport(){if(!MGR())return;let parsed=null,name="",jid="",busy=false;
 async function mclSaveRow(id,i,patch){const x=CHECKLISTS.find(y=>y.id===id);if(!x)return;const rows=(x.rows||[]).map((r,k)=>k===i?Object.assign({},r,patch,{by:myId||"",at:Date.now()}):r);
   x.rows=rows;try{await db.collection("material").doc(id).update({rows,updatedAt:Date.now(),updatedBy:myId||""});}catch(err){writeErr(err);}}
 function renderChecklists(v){const m=MGR(),x=mclOpen&&CHECKLISTS.find(y=>y.id===mclOpen);
-  if(!x){v.append(h("div",{class:"sechead"},h("h2",{},"Checklists"),m?h("button",{type:"button",class:"btn",onclick:mclImport},"＋ From an Excel file"):null));
+  if(!x){v.append(h("div",{class:"sechead"},h("h2",{},"Checklists"),m?h("button",{type:"button",class:"btn",onclick:()=>mclImport()},"＋ From an Excel file"):null));
     if(!CHECKLISTS.length){v.append(h("div",{class:"empty"},h("strong",{},"No checklists yet"),m?"Bring in an Excel list (like a torpedo inventory) and mark off what you have.":"Your lead hasn't added any."));return;}
     v.append(h("div",{class:"stack"},CHECKLISTS.map(y=>{const k=mclCount(y),left=k.n-k.have-k.miss;
       return h("button",{type:"button",class:"card",onclick:()=>{mclOpen=y.id;mclFilter="all";mclQ="";render();}},h("div",{class:"rail "+(k.miss?"bad":left?"plain":"p3")}),
@@ -6410,11 +6474,11 @@ async function mclExcel(id){const x=CHECKLISTS.find(y=>y.id===id);if(!x)return;
 /* Dec 21 (Tim: "a checklist should be able to be put into the materials list"): checklist rows → Material.
    Stock list = rows grouped into items with a count (picked columns name the item; same item + job already on the list gets the count added).
    Spools list = one spool per row (connector + length columns, the other columns go in the note). Remembers when it was sent (x.sentTo). */
-function mclToMat(id){const x0=CHECKLISTS.find(y=>y.id===id);if(!x0)return;const cols=x0.cols||[];
+function mclToMat(id,o){o=o||{};const x0=CHECKLISTS.find(y=>y.id===id);if(!x0)return;const cols=x0.cols||[];
   const vals=ci=>(x0.rows||[]).map(r=>String((r.c||[])[ci]==null?"":(r.c||[])[ci]).trim()).filter(Boolean);
   const uniq=ci=>{const v=vals(ci);return v.length>2&&new Set(v).size>=v.length*0.9;};
   const findCol=rx=>cols.findIndex(c=>rx.test(String(c)));
-  let dest="stock",which="have",loc="",jid=x0.jobId||"",busy=false,addTo=true;
+  let dest=o.dest||"stock",which="have",loc="",jid=x0.jobId||"",busy=false,addTo=true;
   let pick=new Set(cols.map((c,i)=>i).filter(i=>!uniq(i)&&vals(i).length));if(!pick.size)pick=new Set([0]);
   let conn=(()=>{const i=findCol(/dest.*conn|conn/i);return i<0?-1:i;})(),lenC=findCol(/length|\blen\b|\(m\)|\bft\b|feet/i),unit=lenC>=0&&/\(m\)|meter|\bm\b/i.test(cols[lenC])?"m":"ft";
   const box=h("div",{class:"full stack",style:"gap:10px"});
@@ -6448,14 +6512,14 @@ function mclToMat(id){const x0=CHECKLISTS.find(y=>y.id===id);if(!x0)return;const
               if(e2)b.update(db.collection("material").doc(e2.id),{qty:(+e2.qty||0)+n,updatedAt:now,updatedBy:myId||""});
               else b.set(db.collection("material").doc(),{item:nm,part:"",location:loc,qty:n,unit:"ea",per:"",min:"",jobId:jid||"",notes:note,updatedAt:now,updatedBy:myId||""});
               if(++ops>=400)await flush();}}
-          else{for(const r of rs){const lv=lenC>=0?xlNum(cell(r,lenC).replace(/,/g,"")):"",d={kind:"spool",conn:conn>=0?cell(r,conn):"",len:lv,unit,location:loc,cond:"ok",jobId:jid||"",used:false,
+          else{for(const r of rs){const lv=lenC>=0?xlNum(cell(r,lenC).replace(/,/g,"")):"",d={kind:"spool",fromCk:x.id,fromCkName:x.name||"Checklist",conn:conn>=0?cell(r,conn):"",len:lv,unit,location:loc,cond:"ok",jobId:jid||"",used:false,
                 note:[note,...cols.map((c,i)=>i!==conn&&i!==lenC&&cell(r,i)?c+": "+cell(r,i):"").filter(Boolean),r.note?"Note: "+r.note:""].filter(Boolean).join(" · "),qty:1,at:now,by:myId||"",updatedAt:now,updatedBy:myId||""};
               d.item=spItem(d);b.set(db.collection("material").doc(),d);if(++ops>=400)await flush();}}
           await flush();
           await db.collection("material").doc(id).update({["sentTo."+dest]:{at:now,by:myId||"",n:dest==="stock"?plan.length+" items":rs.length+" spools"},updatedAt:now});
           logEvent("Checklist “"+(x.name||"Checklist")+"” put in the "+(dest==="stock"?"stock list ("+plan.length+" items)":"spools list ("+rs.length+" spools)"),{ev:"doc",jobId:jid||""});
           toast(dest==="stock"?plan.length+" items on the stock list":rs.length+" spools added");closeSheet();
-          matSeg=dest==="stock"?"stock":"spools";try{localStorage.setItem("cl_matseg",matSeg);}catch(_){}render();}
+          matSeg=dest==="stock"?"stock":"spools";if(dest==="spools"){spFrom=x.name||"Checklist";spJob="";}try{localStorage.setItem("cl_matseg",matSeg);}catch(_){}render();}
         catch(err){writeErr(err);}finally{busy=false;}}},dest==="stock"?"📦 Put "+plan.length+" item"+(plan.length===1?"":"s")+" on the stock list":"🧵 Add "+rs.length+" spool"+(rs.length===1?"":"s")));};
   draw();openView("📦 Put this checklist in Material",[box]);}
 function mclToJob(id){let jid=(CHECKLISTS.find(y=>y.id===id)||{}).jobId||"",busy=false;const box=h("div",{class:"full stack",style:"gap:10px"});
@@ -11798,7 +11862,7 @@ function rackSetupSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())
 const linksOf=j=>Array.isArray(j&&j.links)?j.links.filter(id=>S.jobs.some(x=>x.id===id)):[];
 async function setLink(aId,bId,on){if(!aId||!bId||aId===bId)return;for(const [x,y] of [[aId,bId],[bId,aId]]){const jj=S.jobs.find(z=>z.id===x);if(!jj)continue;
     const cur=Array.isArray(jj.links)?jj.links:[],next=on?[...new Set([...cur,y])]:cur.filter(id=>id!==y);if(next.length===cur.length&&next.every((v,i)=>v===cur[i]))continue;
-    await db.collection("jobs").doc(x).update({links:next,updatedAt:Date.now()});}
+    const up={links:next,updatedAt:Date.now()};if(!on&&jj.partOf===y)up.partOf="";await db.collection("jobs").doc(x).update(up);}
   if(on)setTimeout(()=>{rackFillAfterLink(aId,bId).catch(()=>{});},900);}
 /* racks set on the linked rack jobs (first step = set) */
 function linkedRackInfo(j){const rj=linksOf(j).map(id=>S.jobs.find(x=>x.id===id)).filter(x=>x&&isRackJob(x));if(!rj.length)return null;let n=0,of=0;
@@ -11807,13 +11871,22 @@ function linkChips(j){const ls=linksOf(j).map(id=>S.jobs.find(x=>x.id===id)).fil
   return h("div",{class:"chips",style:"gap:6px;margin:4px 0"},ls.map(x=>h("button",{type:"button",class:"chipbtn",title:"Open "+x.name,onclick:()=>{taskJob=x.id;setTab("tasks",true);render();}},"🔗 "+(isRackJob(x)?"🗄 ":"🧵 ")+x.name+(isRackJob(x)?(()=>{const st=stepsOf(x)[0],cs=cablesOf(x),n=st?cs.filter(c=>markOf(x,c.id,st.id)).length:0;return " · "+n+"/"+cs.length+" set";})():""))),
     MGR()&&!j.doneOn?h("button",{type:"button",class:"linkbtn",onclick:()=>linkSheet(j.id)},ls.length?"Change links":"🔗 Link to another job"):null);}
 function linkSheet(jid){const j0=S.jobs.find(x=>x.id===jid);if(!j0||!MGR())return;const picked=new Set(linksOf(j0));let q="";const list=h("div",{class:"stack",style:"gap:4px"});
+  /* Dec 24: how each linked job fits — "part" = it's a part of this job, "main" = this job is a part of it, "sep" = side by side */
+  const rel={};S.jobs.forEach(x=>{rel[x.id]=x.partOf===jid?"part":j0.partOf===x.id?"main":picked.has(x.id)?"sep":(isRackJob(j0)&&!isRackJob(x)?"main":"part");});
   const qi=h("input",{type:"search",placeholder:"Find a job…","aria-label":"Find a job",oninput:()=>{q=qi.value.trim().toLowerCase();draw();}});
   const draw=()=>{list.textContent="";const js=S.jobs.filter(x=>x.id!==jid&&!isQuick(x)&&(!q||String(x.name||"").toLowerCase().includes(q))).sort((a,b)=>(picked.has(b.id)?1:0)-(picked.has(a.id)?1:0)||(a.doneOn?1:0)-(b.doneOn?1:0)||(isRackJob(b)!==isRackJob(j0)?1:0)-(isRackJob(a)!==isRackJob(j0)?1:0)||String(a.name).localeCompare(String(b.name)));
-    js.slice(0,40).forEach(x=>{const cb=h("input",{type:"checkbox",checked:picked.has(x.id),onchange:()=>{cb.checked?picked.add(x.id):picked.delete(x.id);}});
-      list.append(h("label",{class:"check",style:"text-transform:none;letter-spacing:0"},cb," "+(isRackJob(x)?"🗄 ":"🧵 ")+x.name,h("small",{class:"status"}," "+(isRackJob(x)?"rack install":"pulls")+(x.doneOn?" · done":""))));});};
+    js.slice(0,40).forEach(x=>{const cb=h("input",{type:"checkbox",checked:picked.has(x.id),onchange:()=>{cb.checked?picked.add(x.id):picked.delete(x.id);draw();}});
+      const rs=picked.has(x.id)?(()=>{const se=h("select",{"aria-label":"How "+x.name+" fits",style:"max-width:260px"},[["part","🧩 Part of this job ("+j0.name+" is the main job)"],["main","🧩 This job is a part of "+x.name],["sep","Separate, just linked"]].map(([k,l])=>h("option",{value:k,selected:rel[x.id]===k},l)));se.addEventListener("change",()=>{rel[x.id]=se.value;});return se;})():null;
+      list.append(h("div",{class:"crow",style:"align-items:center;gap:8px"},h("label",{class:"check",style:"text-transform:none;letter-spacing:0"},cb," "+(isRackJob(x)?"🗄 ":"🧵 ")+x.name,h("small",{class:"status"}," "+(isRackJob(x)?"rack install":"pulls")+(x.doneOn?" · done":""))),rs));});};
   draw();
-  openSheet("🔗 Link jobs · "+j0.name,[h("p",{class:"status full",style:"margin:0"},isRackJob(j0)?"Link this rack install to the pull job(s) that port into these racks. Both jobs show the link, and the pull job shows how many racks are set.":"Link this job to the rack install job(s) for its racks. Both jobs show the link and how many racks are set."),h("div",{class:"field full"},qi),h("div",{class:"full"},list)],
-    async()=>{const had=new Set(linksOf(S.jobs.find(x=>x.id===jid)||j0));try{for(const id of picked)if(!had.has(id))await setLink(jid,id,true);for(const id of had)if(!picked.has(id))await setLink(jid,id,false);toast("Links saved");}catch(e){writeErr(e);return false;}});}
+  openSheet("🔗 Link jobs · "+j0.name,[h("p",{class:"status full",style:"margin:0"},"Tick the jobs that go with this one, then pick how each fits. 🧩 A part shows inside its main job (and under it on the Jobs list) but keeps its own steps, check-offs and crew."),h("div",{class:"field full"},qi),h("div",{class:"full"},list)],
+    async()=>{const had=new Set(linksOf(S.jobs.find(x=>x.id===jid)||j0));try{for(const id of picked)if(!had.has(id))await setLink(jid,id,true);for(const id of had)if(!picked.has(id))await setLink(jid,id,false);
+      const mainNow=(S.jobs.find(x=>x.id===jid)||j0).partOf||"";
+      for(const id of picked){const x=S.jobs.find(y=>y.id===id);if(!x)continue;const r=rel[id];
+        if(r==="part"&&x.partOf!==jid)await setPartOf(id,jid);
+        else if(r==="main"&&mainNow!==id)await setPartOf(jid,id);
+        else if(r==="sep"){if(x.partOf===jid)await setPartOf(id,"");if(mainNow===id)await setPartOf(jid,"");}}
+      toast("Links saved");}catch(e){writeErr(e);return false;}});}
 /* ===== CHANGE JOB TYPE (Dec 7) ===== */
 const KIND_NAMES={fiber:"Fiber pulls",cat6:"Cat6 pulls",racks:"Rack install",other:"Other work"};
 function jobKindOf(j){return isRackJob(j)?"racks":isCat6Job(j)?"cat6":j.kind==="fiber"?"fiber":j.kind||"other";}
