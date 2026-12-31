@@ -1009,7 +1009,7 @@ small.needwarn{color:var(--over)!important;font-weight:600}small.needok{color:va
 .qcgo{width:100%;min-height:52px;font-size:1.02rem;margin:6px 0}
 .nudge{display:grid;gap:2px;width:100%;text-align:left;padding:14px;border-radius:14px;border:2px solid var(--likely);background:color-mix(in srgb,var(--likely) 14%,var(--panel));color:var(--ink);font:inherit;margin-bottom:10px;cursor:pointer}
 #practiceBar{position:relative;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:6px 10px;background:#f5b301;color:#1a1300;font-size:13px}#practiceBar span{opacity:.85}#practiceBar .pb-btns{margin-left:auto;display:flex;gap:6px;opacity:1}#practiceBar button{border:0;border-radius:6px;padding:4px 8px;background:#1a1300;color:#f5b301;font-weight:600}
-.bdblock{padding:10px;border:1px solid var(--line);border-radius:12px}.bdrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:none;color:inherit;text-align:left;font:inherit}.bdrow span:first-child{display:flex;flex-direction:column}.bdrow small{opacity:.7}.bdrow.on{border-color:var(--accent,#2563eb)}.invlink{padding:10px;border-radius:8px;background:var(--soft,rgba(127,127,127,.12));word-break:break-all;font-size:13px}.welcome{max-width:480px;margin:20px auto}
+.bdblock{padding:10px;border:1px solid var(--line);border-radius:12px}.bdrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:none;color:inherit;text-align:left;font:inherit}.bdrow span:first-child{display:flex;flex-direction:column}.bdrow small{opacity:.7}.bdrow.on{border-color:var(--accent,#2563eb)}.qrbox{display:flex;justify-content:center;padding:8px}.qrbox canvas{width:min(280px,80vw);height:auto;border-radius:10px;image-rendering:pixelated}.invlink{padding:10px;border-radius:8px;background:var(--soft,rgba(127,127,127,.12));word-break:break-all;font-size:13px}.welcome{max-width:480px;margin:20px auto}
 .spl td{text-align:left!important;font-family:inherit!important}
 .gltiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-bottom:10px}
 .glt{display:grid;grid-template-columns:auto 1fr;grid-template-areas:"ic big" "lbl lbl" "sub sub";align-items:center;gap:0 8px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);text-align:left;font:inherit;cursor:pointer;min-width:0;box-shadow:0 1px 2px rgba(16,24,40,.05);transition:transform .08s,border-color .15s}
@@ -2106,9 +2106,36 @@ function feedbackList(){const box=h("div",{class:"full stack",style:"gap:8px"});
       box.append(h("div",{class:"arow"+(m.done?" isdone":"")},h("span",{},h("strong",{},((FB_CATS.find(c=>c[0]===m.cat)||["",""])[1])+" · "+(names[m.by]||"Someone")),h("small",{},fmtS(iso(new Date(m.at)),{month:"short",day:"numeric"})+" "+fmtTime(m.at)+(m.where?" · "+m.where:"")),m.text?h("span",{style:"white-space:pre-wrap;margin-top:4px"},m.text):null),
         h("span",{style:"display:flex;gap:6px"},fd?h("button",{type:"button",class:"btn ghost small",onclick:()=>openDoc(fd,()=>feedbackList())},"📷"):null,!m.done?h("button",{type:"button",class:"btn ghost small",title:"Mark handled",onclick:async()=>{try{await db.collection("messages").doc(m.id).update({done:true,doneBy:myId||"",doneAt:Date.now()});}catch(e){writeErr(e);}}},"✓"):null)));});};
   draw();openView("💬 Feedback",[box]);liveSheet=draw;}
+/* Dec 30 (Tim: "a QR code to this app… tired of trying to find it to send the link to other devices… unless we can make a share button"):
+   appShare() = QR code (qr.js, kept in the repo, nothing sent anywhere) + Share / Copy. Managers on a company crew can switch to the crew's invite link. */
+let qrLib=null;
+function loadQR(){if(window.qrcode)return Promise.resolve(window.qrcode);if(qrLib)return qrLib;
+  qrLib=new Promise((ok,no)=>{const sc=document.createElement("script");sc.src="qr.js";sc.onload=()=>window.qrcode?ok(window.qrcode):no(new Error("QR maker missing"));sc.onerror=()=>{qrLib=null;no(new Error("Couldn't load the QR maker"));};document.head.appendChild(sc);});return qrLib;}
+function shareUrl(){return location.origin+location.pathname.replace(/index\.html$/,"");}
+function qrBox(link,px){const box=h("div",{class:"qrbox"},h("span",{class:"status"},"Making the QR code…"));
+  loadQR().then(qr=>{const q=qr(0,"M");q.addData(link);q.make();const n=q.getModuleCount(),m=4,cell=Math.max(2,Math.floor((px||260)/(n+m*2))),W=(n+m*2)*cell;
+    const cv=document.createElement("canvas");cv.width=W;cv.height=W;const g=cv.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,W,W);g.fillStyle="#000";
+    for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(q.isDark(r,c))g.fillRect((c+m)*cell,(r+m)*cell,cell,cell);
+    cv.setAttribute("aria-label","QR code for "+link);box.replaceChildren(cv);box._cv=cv;}).catch(e=>box.replaceChildren(h("span",{class:"status"},"⚠ "+e.message)));
+  return box;}
+function appShare(){const canInv=MGR()&&BOARD&&BOARD.o&&typeof inviteLink==="function";let mode="app";
+  const wrap=h("div",{class:"full stack"});
+  const draw=()=>{const link=mode==="inv"?inviteLink():shareUrl(),title=mode==="inv"?"Join "+BOARD.crew+" on Crew Lookahead":"Crew Lookahead";
+    const qb=qrBox(link,280);
+    wrap.replaceChildren(
+      canInv?h("div",{class:"chips"},h("button",{type:"button",class:"chipbtn","aria-pressed":String(mode==="app"),onclick:()=>{mode="app";draw();}},"📱 Just the app"),h("button",{type:"button",class:"chipbtn","aria-pressed":String(mode==="inv"),onclick:()=>{mode="inv";draw();}},"✉ Invite to "+BOARD.crew)):null,
+      h("p",{class:"status",style:"margin:0"},mode==="inv"?"For someone new: they sign in and show up under Crew → Waiting for you to approve.":"Point another phone's camera at this code to open the app. They still have to sign in, so it's safe to show."),
+      qb,
+      h("div",{class:"invlink"},link),
+      h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},
+        navigator.share?h("button",{type:"button",class:"btn",onclick:async()=>{try{await navigator.share({title,text:title+":",url:link});}catch(e){if(e&&e.name!=="AbortError")copyText(link,"Link copied");}}},"📤 Share"):null,
+        h("button",{type:"button",class:navigator.share?"btn ghost":"btn",onclick:()=>copyText(link,"Link copied. Paste it in a text.")},"📋 Copy link"),
+        h("button",{type:"button",class:"btn ghost",onclick:()=>{const cv=qb._cv;if(!cv)return;cv.toBlob(b=>dlBlob(b,(mode==="inv"?"Crew Lookahead invite":"Crew Lookahead")+" QR.png"));}},"⬇ Save QR picture")),
+      h("p",{class:"status",style:"margin:0;font-size:.85em"},"Tip: save the QR picture and print it or keep it on your phone's photos. On a phone, “Add to Home Screen” (📲 Set up this device) puts the app on the home screen like a real app."));};
+  draw();openView("📲 Share the app",[wrap]);}
 function acctSheet(){
   const fbN=S.messages.filter(m=>isFeedback(m)&&!m.done).length;
-  openView("You",[h("div",{class:"full stack"},h("div",{class:"status"},"Signed in as "+meName()),boardsBlock(),alertsToggle(),
+  openView("You",[h("div",{class:"full stack"},h("div",{class:"status"},"Signed in as "+meName()),h("button",{type:"button",class:"btn",onclick:()=>{closeSheet();setTimeout(appShare,60);}},"📲 Share the app · QR code"),boardsBlock(),alertsToggle(),
     MGR()?h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(sheetSyncSheet,60);}},"📋 Attendance sheet (Google)"+(crewDoc.sheetSync&&crewDoc.sheetSync.key&&!crewDoc.sheetSync.off?" · on":"")):null,
     h("button",{type:"button",class:"btn ghost",onclick:()=>feedbackForm()},"💬 Send feedback"),
     MGR()?h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(feedbackList,60);}},"📥 Crew feedback"+(fbN?" ("+fbN+" new)":"")):null,
@@ -2125,6 +2152,7 @@ function quickAdd(){const can=CAN_POST(),m=MGR(),go=fn=>()=>{closeSheet();setTim
     can&&scanJobs().length?["📷","Scan a cable","Fiber scan steps",scanAny]:null,
     can?["⚑","Flag a problem","Alerts the lead right away",()=>flagForm()]:null,
     m?["＋","New job","Step-by-step job setup",()=>jobWizard()]:null,
+    ["📲","Share the app","QR code + link for another phone",()=>appShare()],
     m?["⧉","Copy a past job","Same steps, systems, tools, crew needs",()=>copyPastJob()]:null,
     m?["⚡","Quick task","One-off ask, not part of a job",()=>quickForm(null)]:null,
     can?["✎","Note or ask","Note for the crew or ask the boss",()=>{msgSeg="notes";setTab("messages",true);setTimeout(()=>{const t=document.getElementById("msgText");if(t)t.focus();},150);}]:null,
@@ -2158,7 +2186,7 @@ function quickAdd(){const can=CAN_POST(),m=MGR(),go=fn=>()=>{closeSheet();setTim
   q.addEventListener("input",draw);draw();openView("Add",[box]);}
 /* screens and tools to jump to by name (used by the + menu search and 🔍 search) */
 function FEATURES(){const m=MGR(),go=(t,pre)=>()=>{if(pre)pre();setTab(t,true);};
-  return [["💬",m?"Crew feedback":"Feedback you sent","Feedback sent from the app (+ → Send feedback)",()=>feedbackList(),"feedback ideas bugs problems sent"],m?["📋","Attendance sheet","Send roll call + recharge to the Google attendance sheet",()=>sheetSyncSheet(),"timesheet attendance google sheet labor tracker"]:null,["🏷","Labels from screenshots","EZ-Mark label files from run sheets",()=>shotLabels(),"labels ezmark"],
+  return [["📲","Share the app","QR code and link to open it on another device",()=>appShare(),"share qr code link send install other phone device"],["💬",m?"Crew feedback":"Feedback you sent","Feedback sent from the app (+ → Send feedback)",()=>feedbackList(),"feedback ideas bugs problems sent"],m?["📋","Attendance sheet","Send roll call + recharge to the Google attendance sheet",()=>sheetSyncSheet(),"timesheet attendance google sheet labor tracker"]:null,["🏷","Labels from screenshots","EZ-Mark label files from run sheets",()=>shotLabels(),"labels ezmark"],
     ["🧵","Spools","Spool list (Material → Spools)",()=>openSpools(""),"spool fiber reel"],["☑","Material checklists","Mark off an inventory list, save to a job",()=>openChecklists(""),"checklist inventory torpedo count have missing"],["📦","Material","Stock list",go("material",()=>{matSeg="stock";}),"stock parts"],
     m?["↕","Priorities","Order jobs and tasks",()=>openPrioBoard(),"priority order"]:null,m?["🧲","Crew board","Drag people onto tasks",go("crew",()=>{crewSeg="board";}),"assign move people"]:null,
     ["▦","Tasks board","Ready / In progress / On hold / Done today",go("tasks",()=>{taskJob="";try{localStorage.setItem("cl_taskview","board");}catch(e){}}),"status"],
