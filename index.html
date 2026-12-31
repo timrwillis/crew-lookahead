@@ -1009,6 +1009,7 @@ small.needwarn{color:var(--over)!important;font-weight:600}small.needok{color:va
 .qcgo{width:100%;min-height:52px;font-size:1.02rem;margin:6px 0}
 .nudge{display:grid;gap:2px;width:100%;text-align:left;padding:14px;border-radius:14px;border:2px solid var(--likely);background:color-mix(in srgb,var(--likely) 14%,var(--panel));color:var(--ink);font:inherit;margin-bottom:10px;cursor:pointer}
 #practiceBar{position:relative;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:6px 10px;background:#f5b301;color:#1a1300;font-size:13px}#practiceBar span{opacity:.85}#practiceBar .pb-btns{margin-left:auto;display:flex;gap:6px;opacity:1}#practiceBar button{border:0;border-radius:6px;padding:4px 8px;background:#1a1300;color:#f5b301;font-weight:600}
+.mvtab{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.mvtab th,.mvtab td{padding:6px 8px;text-align:right;border-bottom:1px solid var(--line)}.mvtab th:first-child,.mvtab td:first-child{text-align:left}.mvtab td:last-child{white-space:nowrap}.mvtab tr.bad td{color:var(--red,#e5484d);font-weight:700}
 .bdblock{padding:10px;border:1px solid var(--line);border-radius:12px}.bdrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:none;color:inherit;text-align:left;font:inherit}.bdrow span:first-child{display:flex;flex-direction:column}.bdrow small{opacity:.7}.bdrow.on{border-color:var(--accent,#2563eb)}.qrbox{display:flex;justify-content:center;padding:8px}.qrbox canvas{width:min(280px,80vw);height:auto;border-radius:10px;image-rendering:pixelated}.invlink{padding:10px;border-radius:8px;background:var(--soft,rgba(127,127,127,.12));word-break:break-all;font-size:13px}.welcome{max-width:480px;margin:20px auto}
 .spl td{text-align:left!important;font-family:inherit!important}
 .gltiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;margin-bottom:10px}
@@ -1438,23 +1439,118 @@ async function allCrewsView(){const box=h("div",{class:"full stack"},h("p",{clas
           h("span",{},h("strong",{},(isQuick(j)?"⚡ ":"")+j.name),h("small",{},[pct!=null?pct+"%":"",held?"⏸ On hold":"",on?"👷 "+on:"nobody on it today"].filter(Boolean).join(" · "))),
           pct!=null?h("span",{class:"mbar",style:"min-width:90px"},h("span",{class:"bar"},h("i",{style:"width:"+pct+"%"}))):h("span"));})));});}
 
-/* copy the whole top-level board into a new company + crew, then point everyone there */
+/* Copy the whole top-level board into a new company + crew, check it, then point everyone there.
+   Order matters: nothing is switched until every record is on the new board and matches. A move that stopped partway
+   leaves its crew doc at moving:true, and the next try finds that copy and finishes it (no second company). */
 const MOVE_COLS=["jobs","projects","files","fileparts","trash","techs","timeoff","messages","material","asks","people","offreq","profiles","attendance"];
-function moveSheet(){openSheet("Move this board into a company",[
-  h("p",{class:"full status",style:"margin:0"},"Copies every job, person, message and file into a company space so you can add more crews and sell the app later. The old copy stays as a backup. Everyone on the crew is moved over automatically next time they open the app. Paste the new database rules first."),
-  field({id:"mvOrg",label:"Company name",full:true}),field({id:"mvCrew",label:"This crew's name",value:"Tim's crew",full:true}),
-  h("div",{class:"full status",id:"mvLog"})],
-  async()=>{const on=val("mvOrg"),cn=val("mvCrew");if(!on||!cn){formErr("Fill in both names.");return false;}
-    const log=t=>{const e=document.getElementById("mvLog");if(e)e.textContent=t;};
-    try{const o=newId(),c=newId(),b=crewBase(o,c),now=Date.now();
-      await RAWDB.doc("orgs/"+o).set({name:on,ownerUid:myId,createdAt:now});
-      await RAWDB.doc("orgs/"+o+"/crews/"+c).set({name:cn,by:myId,createdAt:now,movedFrom:"top",moving:true});
-      for(const t of ["config","roles","crew","hooks"]){try{const s=await RAWDB.doc("team/"+t).get();if(s.exists)await RAWDB.doc(b+"team/"+t).set(Object.assign({},s.data(),t==="config"?{ownerUid:myId,movedTo:null}:{}));}catch(e){}}
-      let n=0;for(const col of MOVE_COLS){let snap;try{snap=await RAWDB.collection(col).get();}catch(e){continue;}
-        for(let i=0;i<snap.docs.length;i+=300){const bt=RAWDB.batch();snap.docs.slice(i,i+300).forEach(d=>bt.set(RAWDB.doc(b+col+"/"+d.id),d.data()));await bt.commit();n+=Math.min(300,snap.docs.length-i);log("Copied "+n+" items…");}}
-      await RAWDB.doc("orgs/"+o+"/crews/"+c).set({moving:false},{merge:true});await addBoard(o,c,true);await RAWDB.doc("team/config").set({movedTo:boardKey(o,c),movedAt:Date.now()},{merge:true});
-      toast("Moved "+n+" items. Opening the new board…");setTimeout(()=>location.reload(),900);}
-    catch(err){writeErr(err);return false;}});}
+const MOVE_TEAM=["config","roles","crew","hooks"];
+const MOVE_LBL={team:"Crew setup",jobs:"Jobs",projects:"Projects",files:"Documents & photos",fileparts:"Photo & file pieces",trash:"Recently deleted & saved copies",techs:"Crew list",timeoff:"Time off",messages:"Messages",material:"Material",asks:"Asks",people:"People with logins",offreq:"Time-off requests",profiles:"Job profiles",attendance:"Roll calls"};
+/* Firestore refuses a write request over 10 MiB; stay far under it */
+const MOVE_MAXB=4e6,MOVE_MAXN=200,MOVE_PAGE={fileparts:8,jobs:20,trash:20};
+const mvStop=t=>Object.assign(new Error(t),{mv:true});
+/* about how big a value is once it's on the wire */
+function mvBytes(v){if(v==null||typeof v==="boolean")return 24;if(typeof v==="number")return 45;
+  if(typeof v==="string"){let n=v.length+24;for(let i=0;i<v.length;i++){const c=v.charCodeAt(i);if(c>127)n+=2;else if(c<32||c===34||c===92)n+=5;}return n;}
+  if(typeof v.toMillis==="function")return 70;if(Array.isArray(v))return v.reduce((s,x)=>s+mvBytes(x)+1,40);
+  return Object.keys(v).reduce((s,k)=>s+mvBytes(k)+mvBytes(v[k])+4,40);}
+const mvCanon=v=>v===undefined?"u":v===null||typeof v!=="object"?JSON.stringify(v):typeof v.toMillis==="function"?"T"+v.seconds+"."+v.nanoseconds:Array.isArray(v)?"["+v.map(mvCanon).join()+"]":"{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+mvCanon(v[k])).join()+"}";
+/* fingerprint of a record, so old and new can be compared without keeping every photo in memory */
+function mvPrint(v){const s=mvCanon(v);let a=0xdeadbeef,b=0x41c6ce57;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,2654435761);b=Math.imul(b^c,1597334677);}return s.length+"."+(a>>>0).toString(36)+"."+(b>>>0).toString(36);}
+function mvReadErr(e,what){const c=e&&e.code;return mvStop(c==="permission-denied"?"Firebase wouldn't let the app read "+what+". Paste the latest firestore.rules into Firebase → Firestore → Rules, tap Publish, then try again.":c==="resource-exhausted"?"Firebase's daily limit is used up. Try again tomorrow; it picks up where it stopped.":"Couldn't read "+what+" from the server. Check your connection and try again.");}
+/* always from the server: a plain get() quietly falls back to this device's saved copy when the signal drops */
+async function mvGet(path,what){try{return await RAWDB.doc(path).get({source:"server"});}catch(e){throw mvReadErr(e,what);}}
+async function mvEach(path,col,fn,tick){const size=MOVE_PAGE[col]||200,by=firebase.firestore.FieldPath.documentId();let last=null;
+  for(;;){let q=RAWDB.collection(path).orderBy(by);if(last)q=q.startAfter(last);let s;try{s=await q.limit(size).get({source:"server"});}catch(e){throw mvReadErr(e,MOVE_LBL[col]);}
+    for(const d of s.docs)await fn(d);if(tick)tick(s.docs.length);if(s.docs.length<size)return;last=s.docs[s.docs.length-1];}}
+async function mvCommit(ops){const bt=RAWDB.batch();ops.forEach(o=>o.del?bt.delete(o.ref):bt.set(o.ref,o.data));
+  try{await bt.commit();}catch(e){const c=e&&e.code;
+    if(ops.length>1&&(c==="permission-denied"||c==="invalid-argument")){const m=ops.length>>1;await mvCommit(ops.slice(0,m));await mvCommit(ops.slice(m));return;}
+    throw mvStop(c==="permission-denied"?"Firebase wouldn't let the app copy "+MOVE_LBL[ops[0].col]+" (record "+ops[0].id+"). Paste the latest firestore.rules into Firebase → Firestore → Rules, tap Publish, then try again.":c==="resource-exhausted"?"Firebase's daily limit is used up. Try again tomorrow; it picks up where it stopped.":c==="invalid-argument"?"Firebase refused one record in "+MOVE_LBL[ops[0].col]+" (record "+ops[0].id+"). Send this message to Claude.":"Couldn't save "+MOVE_LBL[ops[0].col]+". Check your connection and try again; it picks up where it stopped.");}}
+/* make the new board's collection match the old one. Records already there and the same are left alone. The rules don't allow
+   overwriting photo pieces or other people's profiles, so a changed record is taken out and put back. */
+async function mvSync(b,col,o){o=o||{};const have=new Map(),seen=new Map();let ops=[],size=0,changes=0;
+  await mvEach(b+col,col,d=>{have.set(d.id,mvPrint(d.data()));});
+  const flush=async()=>{if(!ops.length)return;const x=ops;ops=[];size=0;const re=x.filter(p=>have.has(p.id));if(re.length)await mvCommit(re.map(p=>({del:true,ref:p.ref,col,id:p.id})));await mvCommit(x);if(o.tick)o.tick(seen.size);};
+  await mvEach(col,col,async d=>{const data=d.data(),p=mvPrint(data);seen.set(d.id,p);if(o.each)o.each(d.id,data);if(have.get(d.id)===p)return;
+    const n=mvBytes(data)+300;if(ops.length&&(size+n>MOVE_MAXB||ops.length>=MOVE_MAXN))await flush();
+    ops.push({ref:RAWDB.doc(b+col+"/"+d.id),data,col,id:d.id});size+=n;changes++;});
+  await flush();
+  const gone=[...have.keys()].filter(id=>!seen.has(id));changes+=gone.length;
+  for(let i=0;i<gone.length;i+=MOVE_MAXN)await mvCommit(gone.slice(i,i+MOVE_MAXN).map(id=>({del:true,ref:RAWDB.doc(b+col+"/"+id),col,id})));
+  return {seen,changes};}
+/* read the new board back and compare every record with what the old board had */
+async function mvCheck(b,col,seen){let n=0,same=0;await mvEach(b+col,col,d=>{n++;if(seen.get(d.id)===mvPrint(d.data()))same++;});return {col,old:seen.size,now:n,ok:n===seen.size&&same===n};}
+async function mvTeam(b){let old=0,now=0,same=0;for(const t of MOVE_TEAM){const s=await mvGet("team/"+t,"the crew setup ("+t+")");if(!s.exists)continue;old++;
+    const want=Object.assign({},s.data(),t==="config"?{ownerUid:myId,movedTo:null}:{}),p=mvPrint(want),c=await mvGet(b+"team/"+t,"the new board");
+    if(!c.exists||mvPrint(c.data())!==p)await mvCommit([{ref:RAWDB.doc(b+"team/"+t),data:want,col:"team",id:t}]);
+    const r=await mvGet(b+"team/"+t,"the new board");if(r.exists){now++;if(mvPrint(r.data())===p)same++;}}
+  return {col:"team",old,now,ok:old===now&&same===old};}
+/* a move that didn't finish: this person's company whose crew is still moving:true (or has no crew yet) */
+async function mvUnfinished(){let out=[];try{const os=await RAWDB.collection("orgs").where("ownerUid","==",myId).get({source:"server"});
+    for(const d of os.docs){const cs=await RAWDB.collection("orgs/"+d.id+"/crews").get({source:"server"}),x=d.data()||{};const m=cs.docs.find(c=>(c.data()||{}).moving===true&&(c.data()||{}).movedFrom==="top");
+      if(m||!cs.docs.length)out.push({o:d.id,c:m?m.id:"",org:x.name||"",crew:m?(m.data()||{}).name||"":"",at:x.createdAt||0});}}
+  catch(e){throw mvReadErr(e,"your companies");}
+  return out.sort((a,b)=>!!b.c-!!a.c||b.at-a.at)[0]||null;}
+let mvBox=null,mvBusy=false;
+function mvOpen(){openView("Move this board into a company",[mvBox]);const g=()=>mvBusy&&mvBox&&mvBox.isConnected;closeGuard=g;}
+async function moveSheet(){if(mvBusy){mvOpen();return;}
+  let u=null;try{u=await mvUnfinished();}catch(e){toast(e.message);return;}
+  openSheet("Move this board into a company",[
+    h("p",{class:"full status",style:"margin:0"},"Copies every job, person, message and file into a company space so you can add more crews. It checks the copy against this board and shows you the counts before anything switches. The old copy stays as a backup."),
+    h("p",{class:"full status",style:"margin:0"},"Do it on a quiet evening with everyone else's app closed, on good Wi-Fi, and keep this screen open. Paste the latest database rules first."),
+    u?h("p",{class:"full",style:"margin:0"},"↻ A move was started before and didn't finish. This picks it up where it stopped."):null,
+    field({id:"mvOrg",label:"Company name",value:u?u.org:"",full:true}),field({id:"mvCrew",label:"This crew's name",value:(u&&u.crew)||(TIM()==="your lead"?"":TIM()+"'s crew"),full:true})],
+    async()=>{const on=val("mvOrg"),cn=val("mvCrew");if(!on||!cn){formErr("Fill in both names.");return false;}moveRun(on,cn);return false;});
+  const b=$("#saveBtn");if(b)b.textContent=u?"Finish the move":"Start copying";}
+async function moveRun(on,cn){if(mvBusy)return;mvBusy=true;
+  const line=h("strong",{role:"status"},"Checking this board…"),sub=h("div",{class:"status"},"Keep this screen open. Nothing switches until you say so."),body=h("div",{class:"stack"});
+  mvBox=h("div",{class:"full stack"},line,sub,body);mvOpen();
+  let beat=Date.now(),lock=null;const say=t=>{beat=Date.now();line.textContent=t;sub.textContent="Keep this screen open. Nothing switches until you say so.";};
+  const slow=setInterval(()=>{if(Date.now()-beat>45000)sub.textContent="Still waiting on Firebase. Check your signal and leave this open. If it doesn't move, close the app and try later; it picks up where it stopped.";},5000);
+  const done=()=>{mvBusy=false;clearInterval(slow);if(lock)try{lock.release();}catch(e){}};
+  const fail=e=>{done();line.textContent="⚠ Stopped. Nothing switched.";sub.textContent="Everyone is still on this board and nothing here changed.";body.textContent="";
+    body.append(h("p",{class:"err",style:"margin:0"},e&&e.mv?e.message:"Something went wrong ("+((e&&(e.code||e.message))||"unknown")+")."),h("div",{},h("button",{type:"button",class:"btn",onclick:()=>moveRun(on,cn)},"Try again")));if(!mvBox.isConnected)mvOpen();};
+  try{if(navigator.wakeLock)lock=await navigator.wakeLock.request("screen");}catch(e){}
+  try{if(RAWDB.waitForPendingWrites)await RAWDB.waitForPendingWrites();
+    /* read a little of everything first, so a rules problem stops this before a company is made */
+    const cfg0=await mvGet("team/config","the crew setup");if((cfg0.data()||{}).movedTo)throw mvStop("This board was already moved. Close the app and open it again.");
+    for(const t of MOVE_TEAM)await mvGet("team/"+t,"the crew setup ("+t+")");
+    for(const col of MOVE_COLS)try{await RAWDB.collection(col).limit(1).get({source:"server"});}catch(e){throw mvReadErr(e,MOVE_LBL[col]);}
+    const now=Date.now(),u=await mvUnfinished(),o=u?u.o:newId(),c=(u&&u.c)||newId(),b=crewBase(o,c);
+    try{if(!u)await RAWDB.doc("orgs/"+o).set({name:on,ownerUid:myId,createdAt:now});else if(u.org!==on)await RAWDB.doc("orgs/"+o).update({name:on});
+      if(!u||!u.c)await RAWDB.doc("orgs/"+o+"/crews/"+c).set({name:cn,by:myId,createdAt:now,movedFrom:"top",moving:true});else if(u.crew!==cn)await RAWDB.doc("orgs/"+o+"/crews/"+c).update({name:cn});}
+    catch(e){throw mvStop(e&&e.code==="permission-denied"?"Firebase wouldn't let the app set up the company. Paste the latest firestore.rules into Firebase → Firestore → Rules, tap Publish, then try again.":"Couldn't set up the company. Check your connection and try again.");}
+    const rows=[],seen={};say("Copying "+MOVE_LBL.team+"…");rows.push(await mvTeam(b));
+    for(let i=0;i<MOVE_COLS.length;i++){const col=MOVE_COLS[i],at=(i+1)+" of "+MOVE_COLS.length+" · "+MOVE_LBL[col];say("Copying "+at+"…");
+      const r=await mvSync(b,col,{tick:n=>say("Copying "+at+" ("+n+")…")});seen[col]=r.seen;say("Checking "+at+"…");rows.push(await mvCheck(b,col,r.seen));}
+    done();mvResult({o,c,b,on,cn,rows,parts:seen.fileparts},{line,sub,body,fail,on,cn});
+  }catch(e){fail(e);}}
+function mvTable(rows){return h("table",{class:"mvtab"},h("thead",{},h("tr",{},h("th",{},""),h("th",{},"This board"),h("th",{},"New copy"),h("th",{},""))),
+  h("tbody",{},rows.filter(r=>r.old||r.now).map(r=>h("tr",{class:r.ok?"":"bad"},h("td",{},MOVE_LBL[r.col]),h("td",{},String(r.old)),h("td",{},String(r.now)),h("td",{},r.ok?"✓":r.old===r.now?"✗ differs":"✗")))));}
+function mvResult(m,ui){const {line,sub,body}=ui,ok=m.rows.every(r=>r.ok);body.textContent="";body.append(mvTable(m.rows));
+  if(!ok){line.textContent="⚠ The copy doesn't match yet. Nothing switched.";sub.textContent="Everyone is still on this board. Try again: it only fixes what's different.";
+    body.append(h("div",{},h("button",{type:"button",class:"btn",onclick:()=>moveRun(m.on,m.cn)},"Try again")));}
+  else{line.textContent="✓ Everything copied and matches";sub.textContent="Nobody has switched yet. If this looks right, switch everyone to "+m.on+" · "+m.cn+". This board stays as a backup.";
+    body.append(h("div",{},h("button",{type:"button",class:"btn",onclick:()=>mvSwitch(m,ui)},"✓ Switch everyone to the new board")),h("div",{class:"status"},"Not ready? Just close this. You can finish later from the same menu."));}
+  if(!mvBox.isConnected)mvOpen();}
+/* pick up anything that changed since the copy, then switch in one all-or-nothing save */
+async function mvSwitch(m,ui){if(mvBusy)return;mvBusy=true;const {line,sub,body}=ui;body.textContent="";line.textContent="Picking up any last changes…";sub.textContent="Keep this screen open.";
+  try{const rows=[await mvTeam(m.b)],files=[];
+    for(const col of MOVE_COLS.filter(x=>x!=="fileparts"&&x!=="files").concat("files")){line.textContent="Last check · "+MOVE_LBL[col]+"…";
+      const r=await mvSync(m.b,col,col==="files"?{each:(id,d)=>{if(d.kind!=="link")files.push([id,d.parts||1]);}}:{});
+      rows.push(r.changes?await mvCheck(m.b,col,r.seen):{col,old:r.seen.size,now:r.seen.size,ok:true});}
+    /* photos added since the copy: a piece never changes once it's saved, so only the new ones are needed */
+    for(const [id,n] of files)for(let i=0;i<n;i++){const pid=id+"_"+i;if(m.parts.has(pid))continue;const s=await mvGet("fileparts/"+pid,"a photo piece");if(!s.exists)continue;
+      const ref=RAWDB.doc(m.b+"fileparts/"+pid),t=await mvGet(m.b+"fileparts/"+pid,"the new board");if(!t.exists)await mvCommit([{ref,data:s.data(),col:"fileparts",id:pid}]);m.parts.set(pid,mvPrint(s.data()));}
+    if(!rows.every(r=>r.ok)){mvBusy=false;mvResult(Object.assign({},m,{rows}),ui);return;}
+    const cf=await mvGet("team/config","the crew setup");if((cf.data()||{}).movedTo)throw mvStop("This board was already moved. Close the app and open it again.");
+    line.textContent="Switching…";const k=boardKey(m.o,m.c),at=Date.now(),bt=RAWDB.batch();
+    bt.set(RAWDB.doc("team/config"),{movedTo:k,movedAt:at},{merge:true});
+    bt.set(RAWDB.doc("orgs/"+m.o+"/crews/"+m.c),{moving:false},{merge:true});
+    bt.set(RAWDB.doc("users/"+myId),{boards:{[k]:{org:m.on,crew:m.cn,at}},cur:k},{merge:true});
+    try{await bt.commit();}catch(e){throw mvStop(e&&e.code==="permission-denied"?"Firebase wouldn't let the app switch the board. Paste the latest firestore.rules into Firebase → Firestore → Rules, tap Publish, then try again.":"Couldn't switch. Check your connection and try again.");}
+    line.textContent="✓ Moved. Opening the new board…";sub.textContent="";setTimeout(()=>location.reload(),900);
+  }catch(e){mvBusy=false;ui.fail(e);}}
 const TIM=()=>{const n=(ownerUid&&((typeof techByUid==="function"&&techByUid(ownerUid)||{}).name||names[ownerUid]))||"";return n?n.split(" ")[0]:"your lead";};
 const myRole=()=>isOwner?"lead":roleFor(myId);
 /* temporary helpers: access ends after their last day */
