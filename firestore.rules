@@ -197,8 +197,10 @@ service cloud.firestore {
     // A crew inside a company has its own full board, with the same rules as the original board.
     // The company owner is an owner on every crew.
     match /orgs/{o}/crews/{c} {
+      // the company owner, and the company managers he picks (orgs/<o>.admins, e.g. the super), run every crew
       function orgOwner() {
-        return signedIn() && get(/databases/$(database)/documents/orgs/$(o)).data.get('ownerUid', '') == me();
+        return signedIn() && (get(/databases/$(database)/documents/orgs/$(o)).data.get('ownerUid', '') == me()
+          || get(/databases/$(database)/documents/orgs/$(o)).data.get('admins', {}).keys().hasAny([me()]));
       }
       allow read: if signedIn();
       allow create, update: if orgOwner();

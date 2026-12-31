@@ -1289,7 +1289,7 @@ function roleFor(id){if(!id)return"pending";const r=(roles[id]||{}).role;if(r===
    Each company (orgs/<o>) has crews (orgs/<o>/crews/<c>); a crew's whole board lives under that path.
    users/<uid> = this person's list of boards {boards:{"o~c":{org,crew,at}},cur}. Live Google Sheet feeds stay at the top (random keys).
    The original board at the top level is the "legacy" board until its owner moves it into a company (team/config.movedTo). */
-let BASE="",RAWDB=null,BOARD=null,noBoard=false,orgDoc=null,myBoards={},orgOwner=false;
+let BASE="",RAWDB=null,BOARD=null,noBoard=false,orgDoc=null,myBoards={},orgOwner=false,orgBoss=false;
 const GLOBAL_COLS=new Set(["feeds"]);
 const pre=p=>GLOBAL_COLS.has(String(p).split("/")[0])?p:BASE+p;
 function scopeDb(r){return{collection:n=>r.collection(pre(n)),doc:p=>r.doc(pre(p)),batch:()=>r.batch(),runTransaction:f=>r.runTransaction(f),enablePersistence:o=>r.enablePersistence(o)};}
@@ -1301,7 +1301,7 @@ async function addBoard(o,c,set){const os=await RAWDB.doc("orgs/"+o).get(),cs=aw
   const k=boardKey(o,c),b={org:(os.data()||{}).name||"Company",crew:(cs.data()||{}).name||"Crew",at:Date.now()};myBoards[k]=b;
   await RAWDB.doc("users/"+myId).set(Object.assign({boards:{[k]:b}},set?{cur:k}:{}),{merge:true});return k;}
 /* decide which board to open; returns false when the person has none yet (welcome screen) */
-async function pickBoard(){BASE="";BOARD=null;noBoard=false;orgDoc=null;orgOwner=false;myBoards={};
+async function pickBoard(){BASE="";BOARD=null;noBoard=false;orgDoc=null;orgOwner=false;orgBoss=false;myBoards={};
   const qs=new URLSearchParams(location.search),join=qs.get("join");let cur="";
   try{const us=await RAWDB.doc("users/"+myId).get();if(us.exists){myBoards=(us.data()||{}).boards||{};cur=(us.data()||{}).cur||"";}}catch(e){}
   if(join&&/^[\w-]+~[\w-]+$/.test(join)){try{const [o,c]=join.split("~");cur=await addBoard(o,c,true);toast("You joined "+myBoards[cur].crew+". Fill in your profile so they can approve you.");}catch(e){toast(e.message||"Couldn't open that invite link.");}
@@ -1313,7 +1313,7 @@ async function pickBoard(){BASE="";BOARD=null;noBoard=false;orgDoc=null;orgOwner
     if(!cur||!myBoards[cur])cur=Object.keys(myBoards).find(k=>k!=="legacy")||"";}
   if(!cur){noBoard=true;return false;}
   const [o,c]=cur.split("~");BOARD={o,c,key:cur,org:myBoards[cur].org,crew:myBoards[cur].crew};BASE=crewBase(o,c);
-  try{const os=await RAWDB.doc("orgs/"+o).get();orgDoc=os.exists?os.data():null;orgOwner=!!(orgDoc&&orgDoc.ownerUid===myId);
+  try{const os=await RAWDB.doc("orgs/"+o).get();orgDoc=os.exists?os.data():null;orgBoss=!!(orgDoc&&orgDoc.ownerUid===myId);orgOwner=orgBoss||!!(orgDoc&&(orgDoc.admins||{})[myId]);
     const cs=await RAWDB.doc("orgs/"+o+"/crews/"+c).get();if(cs.exists){BOARD.crew=(cs.data()||{}).name||BOARD.crew;}if(orgDoc)BOARD.org=orgDoc.name||BOARD.org;}catch(e){}
   return true;}
 /* the original top-level board: is this person on it, and has it moved? */
@@ -1324,11 +1324,12 @@ async function legacyState(){const out={ok:false,moved:""};try{const c=await RAW
   if(!out.ok&&!out.moved)out.ok=true;/* not moved yet: keep today's behavior (new people wait for approval) */
   }catch(e){}return out;}
 function switchBoard(k){RAWDB.doc("users/"+myId).set({cur:k},{merge:true}).then(()=>location.reload()).catch(writeErr);}
-async function createCrew(o,crewName,leadName){const c=newId(),b=crewBase(o,c),now=Date.now(),bt=RAWDB.batch();
+async function createCrew(o,crewName,leadName,lead){const c=newId(),b=crewBase(o,c),now=Date.now(),bt=RAWDB.batch();
   bt.set(RAWDB.doc("orgs/"+o+"/crews/"+c),{name:crewName,by:myId,createdAt:now});
   bt.set(RAWDB.doc(b+"team/config"),{ownerUid:myId,createdAt:now});
-  bt.set(RAWDB.doc(b+"team/roles"),{roles:{[myId]:{role:"lead",techId:""}},updatedAt:now});
-  bt.set(RAWDB.doc(b+"team/crew"),{members:{},declined:{},updatedAt:now});
+  bt.set(RAWDB.doc(b+"team/roles"),{roles:Object.assign({[myId]:{role:"lead",techId:""}},lead?{[lead.uid]:{role:"lead",techId:""}}:{}),updatedAt:now});
+  bt.set(RAWDB.doc(b+"team/crew"),{members:lead?{[lead.uid]:{techId:"",by:myId,at:now}}:{},declined:{},updatedAt:now});
+  if(lead)bt.set(RAWDB.doc(b+"people/"+lead.uid),{name:lead.name,joinedAt:now},{merge:true});
   bt.set(RAWDB.doc(b+"people/"+myId),{name:leadName||meName(),joinedAt:now},{merge:true});
   await bt.commit();return c;}
 async function createCompany(orgName,crewName,leadName){const o=newId();
@@ -1357,11 +1358,86 @@ function boardsBlock(){const ks=Object.keys(myBoards);
   return h("div",{class:"stack bdblock"},h("div",{class:"lbl"},BOARD?(BOARD.org||"Company"):"Board"),
     ks.length>1?h("div",{class:"stack"},rows):h("div",{class:"status"},BOARD?BOARD.crew:"Current board"),
     BOARD&&MGR()?h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(inviteSheet,60);}},"🔗 Invite people to "+BOARD.crew):null,
+    BOARD&&orgOwner?orgCrewList():null,
+    BOARD&&orgOwner?h("button",{type:"button",class:"btn",onclick:()=>{closeSheet();setTimeout(allCrewsView,60);}},"🏢 All crews at a glance"):null,
     BOARD&&orgOwner?h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(addCrewSheet,60);}},"＋ Add a crew to "+(BOARD.org||"the company")):null,
+    BOARD&&orgOwner?h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(moveTechsSheet,60);}},"👥 Move people to another crew"):null,
+    BOARD&&orgBoss?h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(orgAdminsSheet,60);}},"🛡 Company managers (see every crew)"):null,
     !BOARD&&isOwner&&!window.CL_PRACTICE?h("button",{type:"button",class:"btn ghost",onclick:()=>{closeSheet();setTimeout(moveSheet,60);}},"🏢 Move this board into a company"):null);}
-function addCrewSheet(){openSheet("Add a crew",[field({id:"acName",label:"Crew name",placeholder:"e.g. Building 3 crew",full:true}),
-  h("p",{class:"full status",style:"margin:0"},"You'll be the lead on it. Invite its foreman with the crew's invite link, then make him a Lead under Crew → People.")],
-  async()=>{const n=val("acName");if(!n){formErr("Name the crew.");return false;}const c=await createCrew(BOARD.o,n,meName());await addBoard(BOARD.o,c,true);location.reload();});}
+function addCrewSheet(){const ppl=crewAccounts();
+  const sel=h("select",{id:"acLead"},h("option",{value:""},"Me for now (pick a lead later)"),...ppl.map(p=>h("option",{value:p.uid},p.name)));
+  openSheet("Add a crew",[field({id:"acName",label:"Crew name",placeholder:"e.g. Building 2",full:true}),
+    h("label",{class:"full"},h("span",{class:"lbl"},"Who leads it (can add jobs and run the crew)"),sel),
+    h("p",{class:"full status",style:"margin:0"},"It gets its own board: jobs, crew, roll call. You"+(Object.keys((orgDoc||{}).admins||{}).length?", the company managers":"")+" and its lead see it. After you save, send the lead the link it shows; he's in right away, no approving.")],
+    async()=>{const n=val("acName");if(!n){formErr("Name the crew.");return false;}const lu=val("acLead"),lp=ppl.find(p=>p.uid===lu);
+      const c=await createCrew(BOARD.o,n,meName(),lp);toast(n+" added");
+      if(lp){closeSheet();const link=location.origin+location.pathname+"?join="+BOARD.o+"~"+c;
+        openView("Send "+lp.name.split(" ")[0]+" his link",[h("div",{class:"full stack"},h("p",{class:"status",style:"margin:0"},lp.name+" is set as the lead of "+n+". Text him this link; opening it puts "+n+" on his app. You switch boards from your avatar menu (🏢 All crews at a glance shows both)."),
+          h("div",{class:"invlink"},link),h("div",{style:"display:flex;gap:8px;flex-wrap:wrap"},
+            h("button",{type:"button",class:"btn",onclick:async()=>{try{if(navigator.share&&isPhone()){await navigator.share({title:"Lead "+n,text:"You're the lead on "+n+" in Crew Lookahead:",url:link});return;}}catch(e){if(e&&e.name==="AbortError")return;}copyText(link,"Link copied. Paste it in a text.");}},"📤 Send link"),
+            h("button",{type:"button",class:"btn ghost",onclick:()=>copyText(link,"Link copied")},"Copy")))]);return false;}
+      await addBoard(BOARD.o,c,true);location.reload();});}
+/* people on this board who have an app login (for picking a crew lead / company manager) */
+function crewAccounts(){const m=new Map();Object.entries(roles||{}).forEach(([u,r])=>{if(u&&u!==myId)m.set(u,{uid:u,name:realName(u)||names[u]||"Someone",role:r.role});});
+  Object.keys((crewDoc||{}).members||{}).forEach(u=>{if(u&&u!==myId&&!m.has(u))m.set(u,{uid:u,name:realName(u)||names[u]||"Someone",role:"crew"});});
+  return [...m.values()].filter(p=>p.name&&p.name!=="Someone").sort((a,b)=>(a.role==="crew")-(b.role==="crew")||a.name.localeCompare(b.name));}
+/* every crew in the company (company managers), tap to open it */
+function orgCrewList(){const box=h("div",{class:"stack"},h("div",{class:"status"},"Loading crews…"));
+  RAWDB.collection("orgs/"+BOARD.o+"/crews").get().then(qs=>{box.textContent="";const mine=new Set(Object.keys(myBoards));
+    const docs=qs.docs.filter(d=>!mine.has(boardKey(BOARD.o,d.id)));
+    if(!docs.length)return;box.append(h("div",{class:"lbl"},"Other crews in "+(BOARD.org||"the company")),
+      ...docs.map(d=>h("button",{type:"button",class:"bdrow",onclick:async()=>{try{await addBoard(BOARD.o,d.id,true);location.reload();}catch(e){writeErr(e);}}},h("span",{},h("strong",{},(d.data()||{}).name||"Crew")),h("span",{class:"status"},"Open"))));}).catch(()=>{box.textContent="";});
+  return box;}
+/* Dec 30: split the crew. Copies the picked techs to another crew of the company (same record + login), then marks them not active here. */
+async function moveTechsSheet(){let crews=[];try{crews=(await RAWDB.collection("orgs/"+BOARD.o+"/crews").get()).docs.filter(d=>d.id!==BOARD.c);}catch(e){writeErr(e);return;}
+  if(!crews.length){toast("Add the other crew first (＋ Add a crew)");return;}
+  const pick=new Set();let to=crews[0].id;const ppl=S.techs.filter(t=>t.active!==false).sort((a,b)=>a.name.localeCompare(b.name));
+  const draw=()=>[h("label",{class:"full"},h("span",{class:"lbl"},"Move to"),h("select",{onchange:e=>{to=e.target.value;}},...crews.map(d=>h("option",{value:d.id,selected:d.id===to},(d.data()||{}).name||"Crew")))),
+    h("p",{class:"full status",style:"margin:0"},"Pick who goes. They come off "+BOARD.crew+" (kept as not active, with their history) and show up on the other crew's board with their login. Their open assignments here end today."),
+    h("div",{class:"full",style:"display:flex;flex-wrap:wrap;gap:6px"},ppl.map(t=>h("button",{type:"button",class:"skill","aria-pressed":String(pick.has(t.id)),onclick:()=>{pick.has(t.id)?pick.delete(t.id):pick.add(t.id);liveSheet&&liveSheet();}},t.name+(isLeadTech(t)?" ⭐":"")))),
+    h("div",{class:"full",style:"position:sticky;bottom:0;background:var(--panel);padding:8px 0"},h("button",{type:"button",class:"btn",disabled:!pick.size,onclick:async e=>{e.currentTarget.disabled=true;const cd=crews.find(d=>d.id===to),tn=(cd.data()||{}).name||"crew",base="orgs/"+BOARD.o+"/crews/"+to+"/";
+      if(!confirm("Move "+pick.size+" "+(pick.size===1?"person":"people")+" to "+tn+"?"))return;
+      try{const tgt=await RAWDB.doc(base+"team/crew").get(),mem=Object.assign({},(tgt.exists&&tgt.data().members)||{}),now=Date.now();
+        for(const id of pick){const t=S.techs.find(x=>x.id===id);if(!t)continue;const copy=Object.assign({},t);delete copy.id;copy.active=true;copy.movedFrom={crew:BOARD.crew,at:now,by:myId};
+          await RAWDB.doc(base+"techs/"+id).set(copy,{merge:true});if(t.uid)mem[t.uid]={techId:id,by:myId,at:now};
+          await db.collection("techs").doc(id).update({active:false,leftOn:TODAY(),movedTo:{crew:tn,o:BOARD.o,c:to,at:now}});}
+        await RAWDB.doc(base+"team/crew").set({members:mem,updatedAt:now},{merge:true});
+        logEvent("Moved "+pick.size+" to "+tn,{ev:"crew"});toast(pick.size+" moved to "+tn);
+        const link=location.origin+location.pathname+"?join="+BOARD.o+"~"+to;closeSheet();
+        openView("Tell them",[h("div",{class:"full stack"},h("p",{class:"status",style:"margin:0"},"Send this link in your group text. Opening it switches their app to "+tn+" (they're already approved)."),h("div",{class:"invlink"},link),
+          h("button",{type:"button",class:"btn",onclick:()=>copyText(link,"Link copied")},"Copy link")) ]);}catch(err){writeErr(err);}}},"Move "+(pick.size||"")+" to the other crew"))];
+  openView("👥 Move people to another crew",draw());liveSheet=()=>{const f=$("#form");const act=f.querySelector(".actions");f.textContent="";draw().forEach(n=>f.append(n));if(act)f.append(act);};}
+/* owner picks company managers (e.g. the super): they see and run every crew */
+function orgAdminsSheet(){const draw=()=>{const ad=Object.assign({},(orgDoc||{}).admins||{}),ppl=crewAccounts();
+    return [h("p",{class:"full status",style:"margin:0"},"Company managers see and run every crew board, like you: e.g. the super, or another foreman who oversees both buildings. Crew leads only see their own crew."),
+      h("div",{class:"full stack",style:"gap:6px"},ppl.length?ppl.map(p=>h("label",{class:"moreitem",style:"display:flex;gap:10px;align-items:center"},
+        h("input",{type:"checkbox",checked:!!ad[p.uid],onchange:async e=>{const nx=Object.assign({},(orgDoc||{}).admins||{});if(e.target.checked)nx[p.uid]={name:p.name,at:Date.now()};else delete nx[p.uid];
+          try{await RAWDB.doc("orgs/"+BOARD.o).update({admins:nx});orgDoc=Object.assign({},orgDoc,{admins:nx});toast(p.name+(e.target.checked?" can now see every crew":" sees only his own crew"));}catch(err){e.target.checked=!e.target.checked;writeErr(err);}}}),
+        h("span",{},h("strong",{},p.name),h("small",{}," "+(p.role==="boss"?"Super":p.role==="lead"?"Lead":"Crew"))))):h("p",{class:"status"},"Nobody else on this crew has signed in to the app yet."))];};
+  openView("🛡 Company managers",draw());}
+/* Dec 30: both buildings at once. Reads each crew's open jobs + today's roll call (company managers). Tap a job to open it on its board. */
+async function allCrewsView(){const box=h("div",{class:"full stack"},h("p",{class:"status"},"Loading every crew…"));openView("🏢 All crews · "+(BOARD.org||"Company"),[box]);
+  const d=TODAY();let crews=[];try{crews=(await RAWDB.collection("orgs/"+BOARD.o+"/crews").get()).docs;}catch(e){box.textContent="";box.append(h("p",{class:"status"},"Couldn't load the crews. "+(e.message||"")));return;}
+  const out=await Promise.all(crews.map(async cd=>{const base="orgs/"+BOARD.o+"/crews/"+cd.id+"/";const r={id:cd.id,name:(cd.data()||{}).name||"Crew",jobs:[],techs:[],att:null,lead:"",err:""};
+    try{const [js,ts,at,rl]=await Promise.all([RAWDB.collection(base+"jobs").get(),RAWDB.collection(base+"techs").get(),RAWDB.doc(base+"attendance/"+d).get().catch(()=>null),RAWDB.doc(base+"team/roles").get().catch(()=>null)]);
+      r.jobs=js.docs.map(x=>Object.assign({id:x.id},x.data())).filter(j=>!j.deleted&&!j.doneOn&&!j.isProject);r.techs=ts.docs.map(x=>Object.assign({id:x.id},x.data())).filter(t=>t.active!==false);
+      r.att=at&&at.exists?at.data():null;const ro=rl&&rl.exists?(rl.data().roles||{}):{};r.lead=Object.entries(ro).filter(([u,v])=>v.role==="lead").map(([u])=>realName(u)||names[u]||"").filter(Boolean).join(", ");}catch(e){r.err=e.message||"no access";}
+    return r;}));
+  box.textContent="";
+  out.forEach(r=>{const here=r.att?Object.values(r.att.marks||{}).filter(m=>m&&(m.s==="here"||m.s==="late")).length:0,out_=r.att?Object.values(r.att.marks||{}).filter(m=>m&&m.s==="out").length:0;
+    const cur=BOARD&&BOARD.c===r.id;
+    box.append(h("div",{class:"panel",style:"padding:10px 12px"+(cur?";border-color:var(--accent)":"")},
+      h("div",{style:"display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"},h("strong",{style:"font-size:1.1rem"},"🏢 "+r.name+(cur?" (open now)":"")),
+        h("span",{class:"status"},(r.lead?"Lead: "+r.lead+" · ":"")+r.techs.length+" on the crew · "+(r.att?here+" here"+(out_?" · "+out_+" out":""):"roll call not done"))),
+      r.err?h("p",{class:"status"},"Can't read this crew ("+r.err+"). Ask "+TIM()+" to make you a company manager."):null,
+      !r.err&&!r.jobs.length?h("p",{class:"status"},"No open jobs."):null,
+      ...r.jobs.sort((a,b)=>(a.name||"").localeCompare(b.name||"")).map(j=>{let pct=null,on=0;try{pct=jobPct(j);}catch(e){}try{on=membersOn(j,d).length;}catch(e){}
+        const held=!!(j.hold&&j.hold.at)||!!j.heldOn;
+        return h("button",{type:"button",class:"moreitem",style:"display:flex;justify-content:space-between;gap:8px;align-items:center;text-align:left",onclick:async()=>{try{localStorage.setItem("cl_openjob",j.id);}catch(e){}
+            if(cur){closeSheet();goJob(j.id);return;}try{await addBoard(BOARD.o,r.id,true);location.reload();}catch(e){writeErr(e);}}},
+          h("span",{},h("strong",{},(isQuick(j)?"⚡ ":"")+j.name),h("small",{},[pct!=null?pct+"%":"",held?"⏸ On hold":"",on?"👷 "+on:"nobody on it today"].filter(Boolean).join(" · "))),
+          pct!=null?h("span",{class:"mbar",style:"min-width:90px"},h("span",{class:"bar"},h("i",{style:"width:"+pct+"%"}))):h("span"));})));});}
+
 /* copy the whole top-level board into a new company + crew, then point everyone there */
 const MOVE_COLS=["jobs","projects","files","fileparts","trash","techs","timeoff","messages","material","asks","people","offreq","profiles","attendance"];
 function moveSheet(){openSheet("Move this board into a company",[
@@ -2289,7 +2365,12 @@ function segStrip(cur,opts,set,label){const el=h("div",{class:"gstrip",role:"tab
 function subnav(cur,opts,set){return h("div",{class:"subnav",role:"group"},opts.filter(Boolean).map(([k,l,n,calm])=>h("button",{type:"button","aria-pressed":String(cur===k),onclick:()=>{set(k);render();}},l,n?h("span",{class:"badge"+(calm?" calm":"")},n):null)));}
 
 /* ---------- render ---------- */
-function render(){memo={};navTrack();renderTabs();renderNotifPill();if(teamLoaded&&myId){try{sheetTick();}catch(e){console.error("sheetTick",e);}}const v=$("#view");
+/* job picked on "All crews at a glance" from another board: open it once that board's jobs load (Dec 30) */
+let openJobT0=Date.now();
+function openPendingJob(){let id="";try{id=localStorage.getItem("cl_openjob")||"";}catch(e){}if(!id)return;
+  if(S.jobs&&S.jobs.some(j=>j.id===id)){try{localStorage.removeItem("cl_openjob");}catch(e){}setTimeout(()=>goJob(id),30);return;}
+  if(Date.now()-openJobT0>20000){try{localStorage.removeItem("cl_openjob");}catch(e){}}}
+function render(){try{openPendingJob();}catch(e){}memo={};navTrack();renderTabs();renderNotifPill();if(teamLoaded&&myId){try{sheetTick();}catch(e){console.error("sheetTick",e);}}const v=$("#view");
   if(tab==="chat"&&chatEl&&v.contains(chatEl)&&teamLoaded&&myId&&!expiredUid(myId)){markTabSeen("chat");drawChat();return;}document.querySelector(".wrap").classList.toggle("wide",tab!=="chat");const y=window.scrollY;v.textContent="";
   const tabsEl=$("#tabs");
   if(!myId){tabsEl.hidden=true;return;}
